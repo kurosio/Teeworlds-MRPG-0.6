@@ -102,7 +102,7 @@ void CMobAI::OnRewardPlayer(CPlayer* pPlayer, vec2 Force) const
 
 	// drop item's
 	{
-		const auto ActiveLuckyDrop = pPlayer->GetTotalAttributeChance(AttributeIdentifier::LuckyDropItem).value_or(0.f);
+		const float LuckyScale = 1.0f + pPlayer->GetTotalAttributeChance(AttributeIdentifier::LuckyDropItem).value_or(0.f) / 100.0f;
 
 		for(int i = 0; i < MAX_DROPPED_FROM_MOBS; i++)
 		{
@@ -112,9 +112,7 @@ void CMobAI::OnRewardPlayer(CPlayer* pPlayer, vec2 Force) const
 				continue;
 
 			const auto* pItemInfo = GS()->GetItemInfo(DropID);
-			const float BaseDropChance = m_pMobInfo->m_aRandomItem[i];
-			const float LuckyDropBonus = BaseDropChance * (ActiveLuckyDrop / 100.0f);
-			const float FinalChance = clamp(BaseDropChance + LuckyDropBonus, 0.0f, 100.0f);
+			const float FinalChance = minimum(m_pMobInfo->m_aRandomItem[i] * LuckyScale, 100.0f);
 			pPlayer->Account()->GetBonusManager().ApplyBonuses(MultiplierType::MobDrop, &DropValue);
 
 			// currency -> direct inventory
