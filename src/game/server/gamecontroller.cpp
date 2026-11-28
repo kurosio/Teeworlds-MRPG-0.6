@@ -112,13 +112,47 @@ bool IsSpawnPointValid(CGS* pGS, const vec2& SpawnPoint)
 
 void IGameController::EvaluateSpawnType(CSpawnEval* pEval, int SpawnType, std::pair<vec2, float> LimiterSpread) const
 {
+	const auto& vSpawnPoints = m_aaSpawnPoints[SpawnType];
+	const bool Limited = LimiterSpread.second >= 1.f;
+	const auto InRange = [&](const vec2& Pos) { return !Limited || distance(LimiterSpread.first, Pos) <= LimiterSpread.second; };
+
+	// no spawn points inside the area (e.g. a mob spawn radius): spawn randomly
+	// around the area center, skipping positions blocked by solid/death/unhook tiles
+	// and positions cut off from the center by them, so the mob is always reachable
+	if(Limited && std::ranges::none_of(vSpawnPoints, InRange))
+	{
+		constexpr int SPAWN_BLOCK_MASK = CCollision::COLFLAG_SOLID | CCollision::COLFLAG_DEATH | CCollision::COLFLAG_NOHOOK;
+		const auto* pCollision = GS()->Collision();
+		const auto IsFree = [&](const vec2& Pos)
+		{
+			return !pCollision->CheckPoint(Pos, SPAWN_BLOCK_MASK) && IsSpawnPointValid(GS(), Pos);
+		};
+
+		for(int Try = 0; Try < 16 && !pEval->m_Got; ++Try)
+		{
+			const vec2 Pos = random_range_pos(LimiterSpread.first, LimiterSpread.second);
+			if(!IsFree(Pos) || pCollision->IntersectLine(LimiterSpread.first, Pos, nullptr, nullptr, SPAWN_BLOCK_MASK))
+				continue;
+
+			pEval->m_Got = true;
+			pEval->m_Pos = Pos;
+		}
+
+		// last resort: the area center itself, if it is not blocked
+		if(!pEval->m_Got && IsFree(LimiterSpread.first))
+		{
+			pEval->m_Got = true;
+			pEval->m_Pos = LimiterSpread.first;
+		}
+	}
+
 	for(int j = 0; j < 2 && !pEval->m_Got; ++j)
 	{
 		// Iterate through spawn points for the given type
-		for(const auto& SpawnPoint : m_aaSpawnPoints[SpawnType])
+		for(const auto& SpawnPoint : vSpawnPoints)
 		{
 			vec2 P = SpawnPoint;
-			if(LimiterSpread.second >= 1.f && distance(LimiterSpread.first, P) > LimiterSpread.second)
+			if(!InRange(P))
 			{
 				// Skip if outside the limiter range
 				continue;
