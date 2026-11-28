@@ -116,9 +116,6 @@ void IGameController::EvaluateSpawnType(CSpawnEval* pEval, int SpawnType, std::p
 	const bool Limited = LimiterSpread.second >= 1.f;
 	const auto InRange = [&](const vec2& Pos) { return !Limited || distance(LimiterSpread.first, Pos) <= LimiterSpread.second; };
 
-	// no spawn points inside the area (e.g. a mob spawn radius): spawn randomly
-	// around the area center, skipping positions blocked by solid/death/unhook tiles
-	// and positions cut off from the center by them, so the mob is always reachable
 	if(Limited && std::ranges::none_of(vSpawnPoints, InRange))
 	{
 		constexpr int SPAWN_BLOCK_MASK = CCollision::COLFLAG_SOLID | CCollision::COLFLAG_DEATH | CCollision::COLFLAG_NOHOOK;
@@ -138,7 +135,6 @@ void IGameController::EvaluateSpawnType(CSpawnEval* pEval, int SpawnType, std::p
 			pEval->m_Pos = Pos;
 		}
 
-		// last resort: the area center itself, if it is not blocked
 		if(!pEval->m_Got && IsFree(LimiterSpread.first))
 		{
 			pEval->m_Got = true;

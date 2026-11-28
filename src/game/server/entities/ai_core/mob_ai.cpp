@@ -102,8 +102,6 @@ void CMobAI::OnRewardPlayer(CPlayer* pPlayer, vec2 Force) const
 
 	// drop item's
 	{
-		// lucky drop is a relative multiplier: the bonus is normalized to the
-		// rarity of the drop itself, so a rare item never gets a flat +N%
 		const float LuckyScale = 1.0f + pPlayer->GetTotalAttributeChance(AttributeIdentifier::LuckyDropItem).value_or(0.f) / 100.0f;
 
 		for(int i = 0; i < MAX_DROPPED_FROM_MOBS; i++)
