@@ -374,11 +374,12 @@ void CQuestManager::ShowQuestInfo(CPlayer* pPlayer, CQuestDescription* pQuest, b
 	const int ClientID = pPlayer->GetCID();
 	auto* pPlayerQuest = pPlayer->GetQuest(pQuest->GetID());
 
-	// detailed information
+	// Use the same reward calculation as quest completion.
+	const auto Reward = pQuest->Reward().CalculateFor(pPlayer);
 	VoteWrapper VInfo(ClientID, VWF_STYLE_STRICT_BOLD, "\u2690 Quest Details");
 	VInfo.Add("Name: {}", pQuest->GetName());
-	VInfo.Add("Experience: {}", pQuest->Reward().GetExperience());
-	VInfo.Add("Gold: {$}", pQuest->Reward().GetGold());
+	VInfo.Add("Experience: {}", Reward.GetExperience());
+	VInfo.Add("Gold: {$}", Reward.GetGold());
 	VInfo.Add("Total Steps: {}", pQuest->m_vObjectives.size());
 	VInfo.Add("Status: {}", (pPlayerQuest->IsAccepted() ? "Accepted" : "Not Accepted"));
 	VoteWrapper::AddEmptyline(ClientID);

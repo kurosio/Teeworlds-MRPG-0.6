@@ -107,6 +107,10 @@ MACRO_CONFIG_INT(SvWarehouseProductsCanTake, sv_warehouse_products_can_take, 50,
 MACRO_CONFIG_INT(SvGatheringEntitiesPerTile, sv_gathering_entities_per_tile, 2, 1, 4, CFGFLAG_SERVER, "Number of entities that can be gathering from a single tile")
 MACRO_CONFIG_INT(SvUpdateEntityTextNames, sv_update_ent_text_names, 50, 25, 1000, CFGFLAG_SERVER, "Frequency of updating entity text names")
 
+// Quest reward scaling: independent rates, shared level-based formula.
+MACRO_CONFIG_INT(SvQuestExperiencePercentPerLevel, sv_quest_experience_percent_per_level, 40, 0, 1000, CFGFLAG_SERVER, "Extra quest experience percent per level after level 1 (0 disables scaling)")
+MACRO_CONFIG_INT(SvQuestGoldPercentPerLevel, sv_quest_gold_percent_per_level, 40, 0, 1000, CFGFLAG_SERVER, "Extra quest gold percent per level after level 1 (0 disables scaling)")
+
 MACRO_CONFIG_INT(SvActivityCoinMainQuestReward, sv_activity_coin_main_quest, 10, 1, 100000, CFGFLAG_SERVER, "Activity Coin reward for completing a main quest")
 MACRO_CONFIG_INT(SvActivityCoinSideQuestReward, sv_activity_coin_side_quest, 10, 1, 100000, CFGFLAG_SERVER, "Activity Coin reward for completing a side quest")
 MACRO_CONFIG_INT(SvActivityCoinRepeatableQuestReward, sv_activity_coin_repeat_quest, 5, 1, 100000, CFGFLAG_SERVER, "Activity Coin reward for completing a repeatable quest")

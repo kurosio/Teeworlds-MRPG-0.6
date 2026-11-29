@@ -33,23 +33,21 @@ enum
 class CQuestDescription : public MultiworldIdentifiableData < std::map< int, CQuestDescription* > >
 {
 public:
-	/* -------------------------------------
-	 * Quest reward impl
-	 * ------------------------------------- */
 	class CReward
 	{
 		int m_Experience {};
 		int m_Gold {};
 
 	public:
-		CReward() = default;
 		void Init(int Experience, int Gold)
 		{
 			m_Experience = Experience;
 			m_Gold = Gold;
 		}
+
 		int GetExperience() const { return m_Experience; }
 		int GetGold() const { return m_Gold; }
+		CReward CalculateFor(CPlayer* pPlayer) const;
 		void ApplyReward(CPlayer* pPlayer) const;
 	};
 
