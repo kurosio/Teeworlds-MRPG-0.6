@@ -334,6 +334,11 @@ test('статическая согласованность AI ergonomics: OpenA
   const aiIndex = read('ai/index.php');
   assert.ok(!aiIndex.includes('stdioFallback'), 'ai/index.php не должен содержать невалидное поле stdioFallback в MCP JSON');
   assert.ok(aiIndex.includes('llms_txt'), 'ai/index.php должен ссылаться на llms.txt');
+  for (const rpcMethod of ['initialize', 'tools/list', 'tools/call']) {
+    assert.ok(aiIndex.includes(`'${rpcMethod}'`), `Проверка соединения должна вызывать MCP ${rpcMethod}`);
+  }
+  assert.ok(aiIndex.includes('tools_count: tools?.tools?.length'), 'Проверка соединения должна подтверждать список инструментов MCP');
+  assert.ok(aiIndex.includes('Authenticated manifest check failed.'), 'Проверка соединения должна явно отклонять неуспешную аутентификацию');
   for (const tab of ['mcp-http', 'mcp-stdio', 'chat-prompt', 'curl']) {
     assert.ok(aiIndex.includes(`data-tab="${tab}"`), `ai/index.php должен содержать вкладку ${tab}`);
   }
