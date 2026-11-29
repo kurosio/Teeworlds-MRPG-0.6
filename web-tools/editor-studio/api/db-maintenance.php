@@ -124,10 +124,10 @@ function find_binary(string $bin): string
     return '';
 }
 
-function run_process(string $cmd, array $env = []): array
+function run_process(string $cmd, array $env = [], ?string $stdinFile = null): array
 {
     $descriptors = [
-        0 => ['pipe', 'r'],
+        0 => $stdinFile !== null ? ['file', $stdinFile, 'r'] : ['pipe', 'r'],
         1 => ['pipe', 'w'],
         2 => ['pipe', 'w'],
     ];
@@ -136,35 +136,9 @@ function run_process(string $cmd, array $env = []): array
         return ['ok' => false, 'error' => 'Не удалось запустить процесс'];
     }
 
-    fclose($pipes[0]);
-    $stdout = stream_get_contents($pipes[1]);
-    $stderr = stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-
-    $code = proc_close($process);
-    if ($code !== 0) {
-        return [
-            'ok'     => false,
-            'error'  => trim((string)$stderr) ?: 'Command failed (exit code ' . $code . ')',
-            'stdout' => trim((string)$stdout),
-        ];
+    if ($stdinFile === null && isset($pipes[0])) {
+        fclose($pipes[0]);
     }
-    return ['ok' => true, 'stdout' => trim((string)$stdout)];
-}
-
-function run_restore(string $cmd, string $file, array $env = []): array
-{
-    $descriptors = [
-        0 => ['file', $file, 'r'],
-        1 => ['pipe', 'w'],
-        2 => ['pipe', 'w'],
-    ];
-    $process = proc_open($cmd, $descriptors, $pipes, null, $env ?: null);
-    if (!is_resource($process)) {
-        return ['ok' => false, 'error' => 'Не удалось запустить процесс'];
-    }
-
     $stdout = stream_get_contents($pipes[1]);
     $stderr = stream_get_contents($pipes[2]);
     fclose($pipes[1]);
@@ -512,7 +486,7 @@ function handle_restore_dump(): never
     $bin = find_binary('mysql');
     if ($bin !== '') {
         $cmd = build_mysql_cmd($bin, $conn);
-        $res = run_restore($cmd, $path, env_with_password($conn['pass']));
+        $res = run_process($cmd, env_with_password($conn['pass']), $path);
         if (!$res['ok']) {
             respond(['ok' => false, 'error' => $res['error'] ?? 'Не удалось восстановить базу'], 500);
         }
@@ -552,6 +526,7 @@ $action = (string)($_GET['action'] ?? '');
 
 // Восстановление и удаление дампов меняют данные — только JSON-POST своего узла.
 guard_write_actions($action, ['create_dump', 'restore_dump', 'delete_dump']);
+editor_release_session_lock();
 
 $handlers = [
     'download'     => 'handle_download',

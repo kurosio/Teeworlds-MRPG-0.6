@@ -819,6 +819,8 @@
     const doSave = async () => {
       if (busy) return;
       busy = true;
+      $('btn-save').disabled = true;
+      $('btn-test').disabled = true;
 
       try {
         const p = active();
@@ -836,6 +838,7 @@
         F.pass.value = '';
         applyMapTokenState(p);
         save();
+        formWrite(p);
 
         const tr = await testConn(p);
         if (tr.ok) {
@@ -847,12 +850,16 @@
         }
       } finally {
         busy = false;
+        $('btn-save').disabled = false;
+        $('btn-test').disabled = false;
       }
     };
 
     const doTest = async () => {
       if (busy) return;
       busy = true;
+      $('btn-save').disabled = true;
+      $('btn-test').disabled = true;
 
       try {
         const p = active();
@@ -880,6 +887,8 @@
         }
       } finally {
         busy = false;
+        $('btn-save').disabled = false;
+        $('btn-test').disabled = false;
       }
     };
 

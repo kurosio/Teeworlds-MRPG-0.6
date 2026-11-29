@@ -16,6 +16,7 @@
   const cache = window.EditorCore.utils.createRequestCache({
     ttl: 5 * 60 * 1000,
     max: 200,
+    sharedKey: 'db:lookup',
   });
   const initScopes = new WeakMap();
   const initElements = new WeakMap();
@@ -49,12 +50,15 @@
   };
   const LOOKUP_CHANGE_KIND = '__editorChangeKind';
   const lookupOperationId = (op, request = null) => {
-    const previewId = Number(op?.previewId) || 0;
-    if (previewId > 0) return previewId;
+    const previewId = Number(op?.previewId);
+    if (Number.isSafeInteger(previewId) && previewId > 0) return previewId;
     if (op?.type === 'create') {
-      return Number(request?.review?.idMap?.[op.tempId]) || Number(op.tempId) || 0;
+      const id = Number(request?.review?.idMap?.[op.tempId]) || Number(op.tempId);
+      return Number.isSafeInteger(id) && id > 0 ? id : null;
     }
-    return Number(op?.id) || 0;
+    if (op?.id === null || op?.id === undefined || String(op.id).trim() === '') return null;
+    const id = Number(op.id);
+    return Number.isSafeInteger(id) && id >= 0 ? id : null;
   };
 
   const lookupOverlay = async (source) => {
@@ -100,18 +104,20 @@
   };
 
   const lookupOperationMap = (overlay) => {
+    const minId = overlay?.spec?.resource === 'worlds' ? 0 : 1;
     const byId = new Map();
     for (const op of overlay?.operations || []) {
       const id = lookupOperationId(op, overlay.request);
-      if (id > 0) byId.set(String(id), op);
+      if (id !== null && Number.isSafeInteger(id) && id >= minId) byId.set(String(id), op);
     }
     return byId;
   };
 
   const lookupOperationRow = (op, overlay) => {
     if (!op) return null;
+    const minId = overlay?.spec?.resource === 'worlds' ? 0 : 1;
     const id = lookupOperationId(op, overlay?.request);
-    if (!id) return null;
+    if (id === null || !Number.isSafeInteger(id) || id < minId) return null;
     const before = op.before && typeof op.before === 'object' ? op.before : {};
     const data = op.data && typeof op.data === 'object' ? op.data : {};
     const row = { ...before, [overlay.spec.id]: id, ...data };
@@ -160,10 +166,11 @@
     if (!overlay || !Array.isArray(response?.items)) return response;
 
     const spec = overlay.spec;
+    const minId = source === 'worlds' ? 0 : 1;
     const baseRows = response.items.map((item) => ({
       [spec.id]: Number(item?.value),
       [spec.label]: String(item?.label ?? ''),
-    })).filter((row) => Number.isSafeInteger(row[spec.id]) && row[spec.id] > 0);
+    })).filter((row) => Number.isSafeInteger(row[spec.id]) && row[spec.id] >= minId);
     const baseIds = new Set(baseRows.map((row) => String(row[spec.id])));
     const byId = lookupOperationMap(overlay);
     let rows = overlay.overlayRows(baseRows, { search: '', offset: Number(options.offset) || 0 }) || baseRows;
@@ -185,7 +192,7 @@
     const items = [];
     for (const row of rows) {
       const id = Number(row?.[spec.id]);
-      if (!Number.isSafeInteger(id) || id <= 0) continue;
+      if (!Number.isSafeInteger(id) || id < minId) continue;
       const key = String(id);
       if (seen.has(key)) continue;
       seen.add(key);
@@ -270,18 +277,23 @@
     return { key, values: [value] };
   };
 
+  const isAllowZeroSelect = (el) => el?.dataset?.allowZero === '1'
+    || String(el?.dataset?.datasource || '').toLowerCase() === 'worlds'
+    || String(el?.dataset?.dbSelect || '').toLowerCase() === 'world';
+
   const getSelectedValue = (el, { bindInputPath, root }) => {
+    const allowZero = isAllowZeroSelect(el);
     if (bindInputPath) {
       const input = root.querySelector(`[data-path="${cssEscape(bindInputPath)}"]`);
-      const v = input ? String(input.value || '') : '';
-      return v === '0' ? '' : v;
+      const v = input ? String(input.value ?? '') : '';
+      return (!allowZero && v === '0') ? '' : v;
     }
     // direct binding select
     const v = String(el.value || el.dataset.currentValue || '');
-    return v === '0' ? '' : v;
+    return (!allowZero && v === '0') ? '' : v;
   };
 
-  const ensureCurrentOption = async (db, source, el, { root, bindInputPath, labelMode }) => {
+  const ensureCurrentOption = async (db, source, el, { root, bindInputPath, labelMode, signal } = {}) => {
     const cur = getSelectedValue(el, { bindInputPath, root });
     if (!cur) return;
     if (Array.from(el.options).some(o => o.value === cur)) return;
@@ -348,11 +360,13 @@
       el.appendChild(fragment);
     };
 
+    const allowZero = isAllowZeroSelect(el);
+
     const syncSelectToInput = () => {
       if (!bindInputPath) return;
       const input = root.querySelector(`[data-path="${cssEscape(bindInputPath)}"]`);
       if (!input) return;
-      input.value = (el.value === '' ? '0' : String(el.value));
+      input.value = (el.value === '' ? (allowZero ? '' : '0') : String(el.value));
       input.dispatchEvent(new Event('input', { bubbles: true }));
       input.dispatchEvent(new Event('change', { bubbles: true }));
     };
@@ -361,10 +375,10 @@
       if (!bindInputPath) return;
       const input = root.querySelector(`[data-path="${cssEscape(bindInputPath)}"]`);
       if (!input) return;
-      const v = String(input.value || '0');
-      const has = Array.from(el.options).some(o => o.value === v);
+      const v = allowZero ? String(input.value ?? '').trim() : String(input.value || '0');
+      const has = v !== '' && Array.from(el.options).some(o => o.value === v);
       if (has) el.value = v;
-      else if (v === '0') el.value = '';
+      else if (v === '' || (!allowZero && v === '0')) el.value = '';
     };
 
     if (bindInputPath && el.dataset.dbBindInit !== '1') {
@@ -490,9 +504,7 @@
             }
             return [];
           })()
-        : (bindInputPath
-          ? getSelectedValue(el, { bindInputPath, root })
-          : String(el.value || el.dataset.currentValue || ''));
+        : getSelectedValue(el, { bindInputPath, root });
 
       el.innerHTML = '';
       if (!multiple) el.appendChild(new Option(placeholder, '', false, !prev));
@@ -532,10 +544,14 @@
         el.dataset.dbClientFilter = '1';
         const runFilter = () => {
           const q = (searchInput.value || '').trim().toLowerCase();
-          for (const opt of Array.from(el.options)) {
-            if (opt.value === '') { opt.hidden = false; continue; }
-            if (!q) { opt.hidden = false; continue; }
-            opt.hidden = !String(opt.text || '').toLowerCase().includes(q);
+          const opts = el.options;
+          for (let i = 0; i < opts.length; i++) {
+            const opt = opts[i];
+            if (opt.value === '' || !q) {
+              opt.hidden = false;
+            } else {
+              opt.hidden = !String(opt.text || '').toLowerCase().includes(q);
+            }
           }
         };
         searchInput.addEventListener('input', runFilter, { signal });
@@ -545,10 +561,11 @@
       // helper bind sync
       if (bindInputPath && el.dataset.dbBindInit !== '1') {
         el.dataset.dbBindInit = '1';
+        const allowZero = isAllowZeroSelect(el);
         const syncToInput = () => {
           const input = root.querySelector(`[data-path="${cssEscape(bindInputPath)}"]`);
           if (!input) return;
-          input.value = (el.value === '' ? '0' : String(el.value));
+          input.value = (el.value === '' ? (allowZero ? '' : '0') : String(el.value));
           input.dispatchEvent(new Event('input', { bubbles: true }));
           input.dispatchEvent(new Event('change', { bubbles: true }));
         };
@@ -558,10 +575,10 @@
         if (input && input.dataset.dbSelectSync !== '1') {
           input.dataset.dbSelectSync = '1';
           const syncToSelect = () => {
-            const v = String(input.value || '0');
-            const has = Array.from(el.options).some(o => o.value === v);
+            const v = allowZero ? String(input.value ?? '').trim() : String(input.value || '0');
+            const has = v !== '' && Array.from(el.options).some(o => o.value === v);
             if (has) el.value = v;
-            else if (v === '0') el.value = '';
+            else if (v === '' || (!allowZero && v === '0')) el.value = '';
           };
           input.addEventListener('input', syncToSelect, { signal });
           input.addEventListener('change', syncToSelect, { signal });
@@ -1219,13 +1236,13 @@
         bySource.get(groupKey).els.push(el);
       }
 
-      for (const { source, filter, els } of bySource.values()) {
-        // show loading
+      // Mark all selects loading synchronously before issuing parallel fetches.
+      for (const { els } of bySource.values()) {
         for (const el of els) {
           if (!active(el)) continue;
           const current = el.value || el.dataset.currentValue || '';
           if (!el.dataset.dbLoaded) {
-            const hasMeaningful = !!current && current !== '0';
+            const hasMeaningful = !!current && (isAllowZeroSelect(el) || current !== '0');
             // If FieldRenderer already rendered a selected placeholder option, keep it so the user sees the value.
             // Otherwise show a loading marker.
             if (!hasMeaningful && (!el.options || el.options.length <= 1)) {
@@ -1235,34 +1252,38 @@
           }
           el.disabled = true;
         }
+      }
 
+      const loadSelectGroup = async ({ source, filter, els }) => {
         const anySearchable = els.some(e => e.dataset.dbSearchable === '1');
 
         if (anySearchable) {
-          // Searchable selects are handled individually (they fetch their own pages).
+          const tasks = [];
           for (const el of els) {
-            if (el.dataset.dbSearchable === '1') {
-              if (active(el)) await initSearchableSelect(this, source, el, root, initElements.get(el).signal);
+            if (el.dataset.dbSearchable === '1' && active(el)) {
+              tasks.push(initSearchableSelect(this, source, el, root, initElements.get(el).signal));
             }
           }
-          // For non-searchable selects of the same source in the same root, also populate them (bulk).
           const bulkEls = els.filter(e => e.dataset.dbSearchable !== '1');
           if (bulkEls.length) {
-            const res = await list(source, { limit: 5000, offset: 0, filterKey: filter?.key, filterValues: filter?.values });
-            if (signal.aborted) return;
-            if (!res?.ok) {
-              for (const el of bulkEls.filter(active)) {
-                el.disabled = true;
-                el.innerHTML = '';
-                el.appendChild(new Option('No database connection', '', true, true));
-                const wrapper = el.closest('.editor-dbselect');
-                if (wrapper) wrapper.setAttribute('data-db-state', 'disconnected');
+            tasks.push((async () => {
+              const res = await list(source, { limit: 5000, offset: 0, filterKey: filter?.key, filterValues: filter?.values });
+              if (signal.aborted) return;
+              if (!res?.ok) {
+                for (const el of bulkEls.filter(active)) {
+                  el.disabled = true;
+                  el.innerHTML = '';
+                  el.appendChild(new Option('No database connection', '', true, true));
+                  const wrapper = el.closest('.editor-dbselect');
+                  if (wrapper) wrapper.setAttribute('data-db-state', 'disconnected');
+                }
+              } else {
+                initBulkSelect(source, bulkEls.filter(active), root, res.items || []);
               }
-            } else {
-              initBulkSelect(source, bulkEls.filter(active), root, res.items || []);
-            }
+            })());
           }
-          continue;
+          await Promise.all(tasks);
+          return;
         }
 
         // Bulk mode
@@ -1293,14 +1314,17 @@
             const wrapper = el.closest('.editor-dbselect');
             if (wrapper) wrapper.setAttribute('data-db-state', 'disconnected');
           }
-          continue;
+          return;
         }
 
         initBulkSelect(source, els.filter(active), root, items);
-      }
+      };
 
-      // Init new db_select combo widgets
-      await Promise.all(combos.filter(active).map((combo) => initDbCombo(this, combo, root, initElements.get(combo).signal)));
+      // Load all lookup selects and dbcombo widgets concurrently in one wave.
+      await Promise.all([
+        ...Array.from(bySource.values()).map(loadSelectGroup),
+        ...combos.filter(active).map((combo) => initDbCombo(this, combo, root, initElements.get(combo).signal)),
+      ]);
       if (!signal.aborted) window.EditorCore.RelatedRecords?.init(root);
     }
   };

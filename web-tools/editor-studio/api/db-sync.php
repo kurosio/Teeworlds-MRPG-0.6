@@ -103,6 +103,59 @@ function fetch_schema(mysqli $mysqli): array
 {
     $schema = [];
 
+    // Fast path: 2 batched metadata queries instead of 2N SHOW queries per table.
+    $colSql = "SELECT t.TABLE_NAME AS tbl, c.COLUMN_NAME AS col, c.COLUMN_TYPE AS col_type,
+                      c.IS_NULLABLE AS nullable, c.COLUMN_DEFAULT AS col_default,
+                      c.COLUMN_KEY AS col_key, c.EXTRA AS extra
+               FROM information_schema.TABLES t
+               LEFT JOIN information_schema.COLUMNS c
+                 ON c.TABLE_SCHEMA = t.TABLE_SCHEMA AND c.TABLE_NAME = t.TABLE_NAME
+               WHERE t.TABLE_SCHEMA = DATABASE() AND t.TABLE_TYPE = 'BASE TABLE'
+               ORDER BY t.TABLE_NAME ASC, c.ORDINAL_POSITION ASC";
+    $colsRes = @$mysqli->query($colSql);
+    if ($colsRes) {
+        while ($row = $colsRes->fetch_assoc()) {
+            $table = (string)($row['tbl'] ?? '');
+            if ($table === '') {
+                continue;
+            }
+            if (!isset($schema[$table])) {
+                $schema[$table] = ['columns' => [], 'pk' => []];
+            }
+            $colName = $row['col'] ?? null;
+            if ($colName !== null && $colName !== '') {
+                $schema[$table]['columns'][(string)$colName] = [
+                    'type'     => normalize_type((string)($row['col_type'] ?? '')),
+                    'nullable' => (($row['nullable'] ?? '') === 'YES'),
+                    'default'  => $row['col_default'],
+                    'key'      => (string)($row['col_key'] ?? ''),
+                    'extra'    => (string)($row['extra'] ?? ''),
+                ];
+            }
+        }
+        $colsRes->free();
+
+        if ($schema !== []) {
+            $pkSql = "SELECT TABLE_NAME AS tbl, COLUMN_NAME AS col
+                      FROM information_schema.STATISTICS
+                      WHERE TABLE_SCHEMA = DATABASE() AND INDEX_NAME = 'PRIMARY'
+                      ORDER BY TABLE_NAME ASC, SEQ_IN_INDEX ASC";
+            $pkRes = @$mysqli->query($pkSql);
+            if ($pkRes) {
+                while ($idx = $pkRes->fetch_assoc()) {
+                    $t = (string)($idx['tbl'] ?? '');
+                    $c = (string)($idx['col'] ?? '');
+                    if ($t !== '' && $c !== '' && isset($schema[$t])) {
+                        $schema[$t]['pk'][] = $c;
+                    }
+                }
+                $pkRes->free();
+                return $schema;
+            }
+            $schema = [];
+        }
+    }
+
     $tablesRes = $mysqli->query("SHOW FULL TABLES WHERE Table_type = 'BASE TABLE'");
     if (!$tablesRes) {
         return $schema;
@@ -286,27 +339,37 @@ function compare_schemas(array $sourceSchema, array $targetSchema, array $whitel
 
 // ── Operation validation & application ──────────────────────────────────────
 
-// Whitelist of allowed resources (must match db-crud.php $RESOURCES)
-// We re-declare it here to avoid coupling; this is intentional for security.
+// Derived from editor_resources() (db-resources.php) so schemas/columns stay in sync.
 function get_resource_whitelist(): array
 {
-    return [
-        'vouchers'   => ['table' => 'tw_voucher',    'pk' => 'ID', 'columns' => ['Code', 'Data', 'Multiple', 'ValidUntil'], 'json' => ['Data'], 'editor' => 'vouchers-editor.html'],
-        'bots_mobs'  => ['table' => 'tw_bots_mobs',  'pk' => 'ID', 'columns' => ['BotID','WorldID','PositionX','PositionY','Debuffs','Behavior','Level','Power','Number','Respawn','Radius','ActiveRadius','WanderRadius','Boss','it_drop_0','it_drop_1','it_drop_2','it_drop_3','it_drop_4','it_drop_count','it_drop_chance'], 'editor' => 'mobs-editor.html'],
-        'bots_info'  => ['table' => 'tw_bots_info',  'pk' => 'ID', 'columns' => ['Name','JsonTeeInfo','EquippedModules','SlotHammer','SlotGun','SlotShotgun','SlotGrenade','SlotRifle','SlotArmor'], 'editor' => 'bots-info-editor.html'],
-        'bots_npc'   => ['table' => 'tw_bots_npc',   'pk' => 'ID', 'columns' => ['BotID','PosX','PosY','GiveQuestID','DialogData','Function','Static','Emote','WorldID'], 'json' => ['DialogData'], 'editor' => 'bots-npc-editor.html'],
-        'crafts'     => ['table' => 'tw_crafts_list','pk' => 'ID', 'columns' => ['GroupName','ItemID','ItemValue','RequiredItems','Price','WorldID'], 'editor' => 'crafts-editor.html'],
-        'warehouses' => ['table' => 'tw_warehouses', 'pk' => 'ID', 'columns' => ['Name','Type','Trades','PosX','PosY','StorageData','Currency','WorldID'], 'editor' => 'warehouse-editor.html'],
-        'worlds'     => ['table' => 'tw_worlds',     'pk' => 'ID', 'columns' => ['Name','Path','Type','Flags','RespawnWorldID','JailWorldID','RequiredLevel'], 'editor' => 'worlds-editor.html'],
-        'nodes_collecting' => ['table' => 'tw_nodes_collecting', 'pk' => 'ID', 'columns' => ['SwitchID','Level','Health','Name','Properties','Type','WorldID'], 'editor' => 'nodes-collecting-editor.html'],
-        'aethers'    => ['table' => 'tw_aethers',    'pk' => 'ID', 'columns' => ['Name','WorldID','TeleX','TeleY'], 'editor' => 'aethers-editor.html'],
-        'items'      => ['table' => 'tw_items_list', 'pk' => 'ID', 'columns' => ['Comment','Name','Description','Group','Type','Flags','ScenarioMode','ScenarioData','InitialPrice','RequiresProducts','AT1','AT2','ATValue1','ATValue2','Data'], 'json' => ['Data'], 'editor' => 'items-editor.html'],
-        'dungeons'   => ['table' => 'tw_dungeons',   'pk' => 'ID', 'columns' => ['Level','DoorX','DoorY','Scenario','WorldID','TimeLimit'], 'editor' => 'dungeons-editor.html'],
-        'quests'     => ['table' => 'tw_quests_list','pk' => 'ID', 'columns' => ['NextQuestID','Name','Money','Exp','Flags'], 'editor' => 'quests-editor.html'],
-        'quest_boards' => ['table' => 'tw_quest_boards', 'pk' => 'ID', 'columns' => ['Name','PosX','PosY','WorldID'], 'editor' => 'quest-boards-editor.html'],
-        'quest_board_links' => ['table' => 'tw_quests_board_list', 'pk' => 'ID', 'columns' => ['QuestID','DailyBoardID'], 'editor' => 'quest-boards-editor.html'],
-        'quest_bots' => ['table' => 'tw_bots_quest', 'pk' => 'ID', 'columns' => ['BotID','QuestID','Step','WorldID','PosX','PosY','AutoFinish','DialogData','ScenarioData','TasksData'], 'json' => ['DialogData','TasksData'], 'editor' => 'quests-editor.html'],
+    static $editorMap = [
+        'vouchers'          => 'vouchers-editor.html',
+        'bots_mobs'         => 'mobs-editor.html',
+        'bots_info'         => 'bots-info-editor.html',
+        'bots_npc'          => 'bots-npc-editor.html',
+        'crafts'            => 'crafts-editor.html',
+        'warehouses'        => 'warehouse-editor.html',
+        'worlds'            => 'worlds-editor.html',
+        'nodes_collecting'  => 'nodes-collecting-editor.html',
+        'aethers'           => 'aethers-editor.html',
+        'items'             => 'items-editor.html',
+        'dungeons'          => 'dungeons-editor.html',
+        'quests'            => 'quests-editor.html',
+        'quest_boards'      => 'quest-boards-editor.html',
+        'quest_board_links' => 'quest-boards-editor.html',
+        'quest_bots'        => 'quests-editor.html',
     ];
+    $out = [];
+    foreach (editor_resources() as $key => $res) {
+        $out[$key] = [
+            'table'   => $res['table'],
+            'pk'      => $res['pk'],
+            'columns' => $res['columns'],
+            'json'    => $res['json'] ?? [],
+            'editor'  => $editorMap[$key] ?? '',
+        ];
+    }
+    return $out;
 }
 
 function validate_operation(array $op, array $whitelist): ?string
@@ -325,9 +388,12 @@ function validate_operation(array $op, array $whitelist): ?string
     $R = $whitelist[$resource];
 
     if ($action === 'update' || $action === 'delete') {
-        $id = $op['id'] ?? null;
-        if ($id === null || !is_numeric($id) || (int)$id <= 0) {
-            return "Недопустимый ID для операции '{$action}': " . var_export($id, true);
+        $idRaw = $op['id'] ?? null;
+        $validId = $idRaw !== null
+            && (is_int($idRaw) || (is_string($idRaw) && preg_match('/^\d+$/D', $idRaw) === 1))
+            && crud_record_id((string)$idRaw, $resource) !== null;
+        if (!$validId) {
+            return "Недопустимый ID для операции '{$action}': " . var_export($idRaw, true);
         }
     }
 
@@ -350,14 +416,7 @@ function validate_operation(array $op, array $whitelist): ?string
 
 function encode_json_cols_sync(array $data, array $jsonCols): array
 {
-    foreach ($jsonCols as $col) {
-        if (!array_key_exists($col, $data)) continue;
-        $v = $data[$col];
-        if (is_array($v) || is_object($v)) {
-            $data[$col] = json_encode($v, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
-        }
-    }
-    return $data;
+    return encode_json_cols($data, $jsonCols);
 }
 
 /** Текущая строка цели сравнения (только чтение, prepared statement). */
@@ -376,21 +435,12 @@ function sync_fetch_row(mysqli $mysqli, array $R, int $id): ?array
 
 function bind_type_for_value_sync(mixed $value): string
 {
-    if ($value === null) return 's';
-    if (is_int($value)) return 'i';
-    if (is_float($value)) return 'd';
-    if (is_bool($value)) return 'i';
-    if (is_string($value) && preg_match('/^-?\d+$/', $value) === 1) return 'i';
-    if (is_string($value) && is_numeric($value)) return 'd';
-    return 's';
+    return bind_type_for_value($value);
 }
 
 function normalize_bind_value_sync(mixed $value, string $type): mixed
 {
-    if ($value === null) return null;
-    if ($type === 'i') return (int)$value;
-    if ($type === 'd') return (float)$value;
-    return (string)$value;
+    return normalize_bind_value($value, $type);
 }
 
 function apply_operations(mysqli $mysqli, array $operations, array $whitelist): array
@@ -424,6 +474,7 @@ function apply_operations(mysqli $mysqli, array $operations, array $whitelist): 
                     }
 
                     if ($table === 'tw_nodes_collecting') validate_collecting_node($data);
+                    if ($table === 'tw_quests_board_list') validate_quest_board_link($mysqli, $data);
                     $keys = array_keys($data);
                     $placeholders = implode(',', array_fill(0, count($keys), '?'));
                     $colSql = implode(',', array_map(fn($c) => '`' . $c . '`', $keys));
@@ -470,6 +521,7 @@ function apply_operations(mysqli $mysqli, array $operations, array $whitelist): 
                     // колонки, иначе NULL в целевой базе станет пустой строкой.
                     $current = sync_fetch_row($mysqli, $R, $id);
                     if ($table === 'tw_nodes_collecting') validate_collecting_node(array_replace($current ?? [], $data));
+                    if ($table === 'tw_quests_board_list') validate_quest_board_link($mysqli, array_replace($current ?? [], $data), $id);
                     if ($current) {
                         $currentValues = decode_json_cols($current, $jsonCols);
                         $data = array_filter(
@@ -1350,9 +1402,9 @@ function handle_pull_from_target(): never
 
         @set_time_limit(900);
 
-        // Session settings: strict types on the copy, no FK cascades into account tables.
+        // Session settings: strict types on the copy, preserve ID=0 (tw_worlds), no FK cascades into account tables.
         $local->query("SET SESSION FOREIGN_KEY_CHECKS = 0");
-        $local->query("SET SESSION sql_mode = CONCAT_WS(',', @@SESSION.sql_mode, 'STRICT_TRANS_TABLES')");
+        $local->query("SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@SESSION.sql_mode, ''), 'STRICT_TRANS_TABLES', 'NO_AUTO_VALUE_ON_ZERO')");
 
         $tablesResult = [];
         $totalRows    = 0;
@@ -1424,6 +1476,7 @@ $action = (string)($_GET['action'] ?? '');
 
 // Синхронизация пишет в целевую базу — только JSON-POST своего узла.
 guard_write_actions($action, ['save_target', 'set_as_target', 'apply_operations', 'pull_from_target']);
+editor_release_session_lock();
 
 $handlers = [
     'list_profiles'    => 'handle_list_profiles',

@@ -456,7 +456,7 @@ function mcp_prompt_message(string $name, array $args): string
         'create_mrpg_item' => "MRPG Item Authoring Workflow (concept: {$argTxt}):\n"
             . "1. Read `mrpg://cookbook` and call `get_schema(resource='items')` + `get_references(source='attributes')`.\n"
             . "2. Call `find_similar(resource='items', name=...)` and `search_editor(query=...)` to avoid duplicates and match existing stat/price balance.\n"
-            . "3. Ensure `Group` and `Type` match valid MRPG pairs (e.g. Equipment -> Equip sword/gun/armor, Resource -> Resource mineable/harvestable/fishes, Potion -> Equip potion HP/MP).\n"
+            . "3. Ensure `Group` and `Type` match valid MRPG pairs (e.g. Equipment -> Equip hammer/gun/armor, Resource -> Resource mineable/harvestable/fishes, Potion -> Equip potion HP/MP).\n"
             . "4. To also create a craft recipe or shop entry in the same Change Request, set `\"ref\": \"new_item\"` on the item `create` op and reference `\"\$new_item\"` in `crafts.ItemID` or `\"[\$new_item/1(100)]\"` in `warehouses.Trades`.\n"
             . "5. Run `validate_operations` -> `preview_operations` -> `propose_changes` with a concise Russian/English summary.",
         'create_mrpg_quest_scene' => "MRPG Quest & Scenario Authoring Workflow ({$argTxt}):\n"
@@ -635,6 +635,9 @@ if (in_array($rpcMethod, $publicMethods, true)) {
 // All data/execution MCP methods require authenticated guest/token/admin access.
 $ROLE = bootstrap_editor_api_roles([EDITOR_ROLE_ADMIN, EDITOR_ROLE_GUEST], true);
 $IS_ADMIN = $ROLE === EDITOR_ROLE_ADMIN;
+if ($rpcMethod !== 'tools/call' || (string)($rpcParams['name'] ?? '') !== 'preview_operations') {
+    editor_release_session_lock();
+}
 $account = $IS_ADMIN ? null : editor_guest_user();
 $guestCfg = guest_cfg();
 $effectiveLimits = $IS_ADMIN
@@ -831,6 +834,29 @@ try {
 
         if ($resource === 'scenarios') {
             $all = scenario_list_files($search);
+            $filter = is_array($args['filter'] ?? null) ? $args['filter'] : [];
+            if ($filter !== []) {
+                $allowedScenarioFilters = ['scenario_mode', 'valid_json'];
+                foreach (array_keys($filter) as $fk) {
+                    if (!in_array((string)$fk, $allowedScenarioFilters, true)) {
+                        mcp_respond_rpc($rpcId, mcp_tool_result([
+                            'ok' => false,
+                            'code' => 'unknown_filter_field',
+                            'error' => "Неизвестное поле фильтрации «{$fk}» для ресурса «scenarios».",
+                            'allowed' => $allowedScenarioFilters,
+                        ], true));
+                    }
+                }
+                $all = array_values(array_filter($all, static function (array $item) use ($filter): bool {
+                    if (array_key_exists('scenario_mode', $filter) && (($item['summary']['scenario_mode'] ?? null) !== $filter['scenario_mode'])) {
+                        return false;
+                    }
+                    if (array_key_exists('valid_json', $filter) && ((bool)$item['valid_json'] !== (bool)$filter['valid_json'])) {
+                        return false;
+                    }
+                    return true;
+                }));
+            }
             $page = ai_paginate_slice(array_slice($all, $offset, $limit), count($all), $limit, $offset, $maxBytes);
             mcp_respond_rpc($rpcId, mcp_tool_result(array_merge(['ok' => true, 'resource' => 'scenarios'], $page)));
         }
@@ -842,12 +868,20 @@ try {
             }
             if ($resource === 'maps') {
                 $worldsR = editor_resources()['worlds'];
-                $wData = ai_query_db_list($db, $worldsR, ['search' => $search, 'filter' => $args['filter'] ?? [], 'limit' => $limit, 'offset' => $offset, 'max_bytes' => $maxBytes, 'decode' => true]);
+                $wData = ai_query_db_list($db, $worldsR, ['search' => $search, 'filter' => is_array($args['filter'] ?? null) ? $args['filter'] : [], 'limit' => $limit, 'offset' => $offset, 'max_bytes' => $maxBytes, 'decode' => true]);
                 $rows = [];
                 foreach ($wData['rows'] as $w) {
                     $wid = (int)$w['ID'];
                     $loaded = ai_map_load_bytes($db, $wid, null);
-                    $rows[] = ['world_id' => $wid, 'name' => (string)($w['Name'] ?? ''), 'path' => (string)($w['Path'] ?? ''), 'type' => (string)($w['Type'] ?? ''), 'available' => (bool)$loaded['available'], 'source' => $loaded['source']];
+                    $rows[] = [
+                        'world_id' => $wid,
+                        'name' => (string)($w['Name'] ?? ''),
+                        'path' => (string)($w['Path'] ?? ''),
+                        'type' => (string)($w['Type'] ?? ''),
+                        'available' => (bool)$loaded['available'],
+                        'source' => $loaded['source'],
+                        'bytes' => is_string($loaded['bytes']) ? strlen($loaded['bytes']) : null,
+                    ];
                 }
                 $page = ai_paginate_slice($rows, $wData['total'], $wData['limit'], $wData['offset'], $maxBytes);
                 mcp_respond_rpc($rpcId, mcp_tool_result(array_merge(['ok' => true, 'resource' => 'maps'], $page)));
@@ -884,8 +918,14 @@ try {
                 mcp_respond_rpc($rpcId, mcp_tool_result(['ok' => false, 'code' => $read['code'] ?? 'scenario_not_found', 'error' => $read['error']], true));
             }
             $out = [
-                'ok' => true, 'resource' => 'scenarios', 'id' => $read['filename'],
-                'filename' => $read['filename'], 'sha256' => $read['sha256'], 'summary' => $read['summary'],
+                'ok' => true,
+                'resource' => 'scenarios',
+                'id' => $read['filename'],
+                'filename' => $read['filename'],
+                'bytes' => $read['bytes'],
+                'sha256' => $read['sha256'],
+                'updated_at' => $read['updated_at'],
+                'summary' => $read['summary'],
             ];
             if (empty($args['summary_only'])) {
                 $out['content'] = $read['content'];
@@ -907,7 +947,7 @@ try {
                 }
                 $loaded = ai_map_load_bytes($db, $worldId, $pathArg);
                 if (empty($loaded['available']) || !is_string($loaded['bytes'])) {
-                    mcp_respond_rpc($rpcId, mcp_tool_result(['ok' => true, 'resource' => 'maps', 'available' => false, 'reason' => $loaded['reason'] ?? 'Карта недоступна']));
+                    mcp_respond_rpc($rpcId, mcp_tool_result(['ok' => true, 'resource' => 'maps', 'world' => $loaded['world'], 'available' => false, 'reason' => $loaded['reason'] ?? 'Карта недоступна']));
                 }
                 $effectiveWid = $worldId ?? (isset($loaded['world']['ID']) ? (int)$loaded['world']['ID'] : null);
                 $parsed = ai_map_parse_datafile(
@@ -921,13 +961,40 @@ try {
                     null,
                     ['include_minimap' => !empty($args['include_minimap'])]
                 );
-                mcp_respond_rpc($rpcId, mcp_tool_result(['ok' => true, 'resource' => 'maps', 'available' => true, 'world' => $loaded['world'], 'map' => $parsed]));
+                mcp_respond_rpc($rpcId, mcp_tool_result([
+                    'ok' => true,
+                    'resource' => 'maps',
+                    'world' => $loaded['world'],
+                    'available' => true,
+                    'source' => $loaded['source'],
+                    'filename' => $loaded['basename'] ?? null,
+                    'map' => $parsed,
+                ]));
+            }
+            if (isset(ai_schema_lookups()[$resource])) {
+                $recId = crud_record_id((string)($args['id'] ?? ''), $resource);
+                if ($recId === null) {
+                    mcp_respond_rpc($rpcId, mcp_tool_result(['ok' => false, 'code' => 'invalid_id', 'error' => 'Некорректный ID записи справочника.'], true));
+                }
+                $L = ai_schema_lookups()[$resource];
+                $tbl = editor_identifier($L['table'], 'table');
+                $cols = implode(', ', array_map(static fn(string $c): string => '`' . editor_identifier($c, 'c') . '`', $L['columns']));
+                $stmt = $db->prepare("SELECT $cols FROM `$tbl` WHERE `ID` = ? LIMIT 1");
+                $stmt->bind_param('i', $recId);
+                $stmt->execute();
+                $row = $stmt->get_result()->fetch_assoc();
+                $stmt->close();
+                if (!$row) {
+                    mcp_respond_rpc($rpcId, mcp_tool_result(['ok' => false, 'code' => 'record_not_found', 'error' => "Запись {$resource} #{$recId} не найдена."], true));
+                }
+                mcp_respond_rpc($rpcId, mcp_tool_result(['ok' => true, 'resource' => $resource, 'id' => $recId, 'record' => $row]));
             }
             if (!empty($args['ids']) && is_array($args['ids'])) {
                 $R = editor_resources()[$resource] + ['key' => $resource];
                 $batch = ai_query_db_batch_get($db, $R, $args['ids'], [
                     'fields' => $args['fields'] ?? null,
-                    'decode' => true,
+                    'decode' => array_key_exists('decode', $args) ? (bool)$args['decode'] : true,
+                    'max_bytes' => $args['max_bytes'] ?? null,
                 ]);
                 mcp_respond_rpc($rpcId, mcp_tool_result(array_merge(['ok' => true, 'resource' => $resource, 'batch' => true], $batch)));
             }
@@ -940,7 +1007,10 @@ try {
             if ($row === null) {
                 mcp_respond_rpc($rpcId, mcp_tool_result(['ok' => false, 'code' => 'record_not_found', 'error' => "Запись {$R['title']} #{$recId} не найдена."], true));
             }
-            $decoded = ai_project_record_fields(decode_json_cols($row, $R['json'] ?? []), $R, $args['fields'] ?? null);
+            $decoded = (!array_key_exists('decode', $args) || (bool)$args['decode'])
+                ? decode_json_cols($row, $R['json'] ?? [])
+                : $row;
+            $decoded = ai_project_record_fields($decoded, $R, $args['fields'] ?? null);
             $out = ['ok' => true, 'resource' => $resource, 'id' => $recId, 'record' => $decoded];
             if ($incRefs) {
                 $out['references'] = ai_references_inspect($db, $resource, $recId, $ROLE, null, null, $row);
@@ -984,7 +1054,29 @@ try {
             }
         }
         $allowed = ai_allowed_resources($ROLE, null, false);
-        mcp_respond_rpc($rpcId, mcp_tool_result(['ok' => true, 'mode' => 'schema', 'resources' => array_keys($allowed)]));
+        $refSchema = editor_reference_schema();
+        $tableMap = ai_table_to_resource_map();
+        $graph = [];
+        foreach ($allowed as $key => $info) {
+            if (($info['kind'] ?? '') !== 'database') {
+                continue;
+            }
+            $R = editor_resources()[$key];
+            $rev = array_values(array_filter(
+                editor_reverse_refs($R['table']),
+                static function (array $r) use ($allowed, $tableMap): bool {
+                    $resKey = $tableMap[$r['table']] ?? '';
+                    return $resKey !== '' && isset($allowed[$resKey]);
+                }
+            ));
+            $graph[$key] = [
+                'table' => $R['table'],
+                'direct_refs' => $R['refs'] ?? [],
+                'embedded_rules' => $refSchema[$key] ?? [],
+                'inbound_foreign_keys' => $rev,
+            ];
+        }
+        mcp_respond_rpc($rpcId, mcp_tool_result(['ok' => true, 'mode' => 'schema', 'resources' => array_keys($allowed), 'graph' => $graph]));
     }
 
     if ($toolName === 'analyze_scenario') {
@@ -1163,33 +1255,7 @@ try {
                 $actorId = (string)($account['id'] ?? '');
                 $actorName = (string)($account['name'] ?? ($account['login'] ?? 'MCP Agent'));
                 $nextMessage = $msg !== '' ? cr_validate_message($msg) : null;
-                $updated = cr_with_lock(function () use ($requestId, $expectedVersion, $kept, $analysis, $nextMessage, $actorId, $actorName) {
-                    $req = cr_load_visible($requestId, false);
-                    if ($req['status'] !== 'pending') {
-                        throw new CrInputError('Можно изменить только ожидающий запрос.', 409, ['code' => 'request_not_pending']);
-                    }
-                    $curVer = max(1, (int)($req['version'] ?? 1));
-                    if ($expectedVersion !== $curVer) {
-                        throw new CrInputError('Запрос уже изменён.', 409, ['code' => 'version_conflict', 'version' => $curVer]);
-                    }
-                    $nextVer = $curVer + 1;
-                    $at = cr_now();
-                    $enriched = ai_enrich_analysis_diffs(cr_public_analysis($analysis));
-                    $fieldsChanged = (int)($enriched['summary']['fields'] ?? 0);
-                    if ($nextMessage !== null) $req['message'] = $nextMessage;
-                    $req['operations'] = $kept;
-                    $req['analysis'] = $enriched;
-                    $req['version'] = $nextVer;
-                    $req['updatedAt'] = $at;
-                    $req['lastRevision'] = ['version' => $nextVer, 'role' => 'guest', 'by' => $actorName, 'at' => $at];
-                    $req['revisions'] = array_slice(array_merge(is_array($req['revisions'] ?? null) ? $req['revisions'] : [], [[
-                        'version' => $nextVer, 'role' => 'guest', 'by' => $actorName, 'at' => $at,
-                        'operations' => count($kept), 'fields' => $fieldsChanged,
-                    ]]), -20);
-                    cr_save($req);
-                    cr_msg_add($requestId, 'guest', $actorId, $actorName, "Обновлён запрос через MCP: версия {$nextVer}, операций: " . count($kept) . '.');
-                    return $req;
-                });
+                $updated = ai_cr_revise($requestId, $expectedVersion, $kept, $analysis, $nextMessage, $actorId, $actorName, 'MCP');
                 editor_audit('mcp.propose.revise', $requestId, ['version' => (int)$updated['version'], 'ops' => count($kept)]);
                 mcp_respond_rpc($rpcId, mcp_tool_result([
                     'ok' => true,
@@ -1201,6 +1267,10 @@ try {
                 ]));
             }
 
+            $idemKey = trim((string)($args['idempotency_key'] ?? ($args['idempotencyKey'] ?? '')));
+            if ($idemKey !== '' && !preg_match('/^[A-Za-z0-9_-]{8,80}$/', $idemKey)) {
+                mcp_respond_rpc($rpcId, mcp_tool_result(['ok' => false, 'code' => 'invalid_idempotency_key', 'error' => 'Некорректный формат idempotency_key (ожидается 8–80 символов A-Za-z0-9_-).'], true));
+            }
             if ($msg === '') {
                 $msg = $toolName === 'copy_record' ? 'Копирование объекта через MCP'
                     : ($toolName === 'patch_json_record' ? 'Безопасный JSON-патч через MCP' : 'Изменения через MCP');
@@ -1210,55 +1280,26 @@ try {
             if (cr_strlen($nickCleaned) < CR_NICK_MIN) $nickCleaned = 'MCP Agent';
             $nickname = cr_validate_nickname($nickCleaned);
 
-            $idemKey = trim((string)($args['idempotency_key'] ?? ''));
             $keyHash = $idemKey !== '' ? hash('sha256', (string)($account['id'] ?? '') . '|' . $idemKey) : '';
+            $acctCooldownKey = 'ai-submit|' . (string)($account['id'] ?? '');
+            $lastAccount = store_rate_get($acctCooldownKey);
+            if ((int)$effectiveLimits['cooldown'] > 0 && $lastAccount + (int)$effectiveLimits['cooldown'] > time()) {
+                $leftEarly = $lastAccount + (int)$effectiveLimits['cooldown'] - time();
+                mcp_respond_rpc($rpcId, mcp_tool_result(['ok' => false, 'code' => 'rate_limited', 'error' => 'Слишком частая отправка запросов.', 'retry_after' => $leftEarly], true));
+            }
 
-            $res = cr_with_lock(function () use ($keyHash, $account, $effectiveLimits, $nickname, $message, $kept, $analysis, $ip) {
-                if ($keyHash !== '') {
-                    $existingId = store_submit_key_get($keyHash);
-                    if ($existingId !== null) {
-                        $existing = cr_load($existingId);
-                        if ($existing && cr_guest_owns($existing, $account)) {
-                            return ['req' => $existing, 'duplicate' => true];
-                        }
-                    }
-                }
-                $pendingMine = cr_pending_count((string)($account['id'] ?? ''));
-                if ($pendingMine >= (int)$effectiveLimits['max_pending']) {
-                    throw new CrInputError("Превышен лимит ожидающих запросов ({$effectiveLimits['max_pending']}).", 429, ['code' => 'too_many_pending']);
-                }
-                $left = cr_ip_cooldown_left($ip, (int)$effectiveLimits['cooldown'], true);
-                if ($left > 0) {
-                    throw new CrInputError('Слишком частая отправка запросов.', 429, ['code' => 'rate_limited', 'retry_after' => $left]);
-                }
-                $now = cr_now();
-                $req = [
-                    'id' => cr_new_id(),
-                    'status' => 'pending',
-                    'version' => 1,
-                    'createdAt' => $now,
-                    'updatedAt' => $now,
-                    'author' => [
-                        'nickname' => $nickname,
-                        'guestId' => (string)($account['id'] ?? ''),
-                        'guestLogin' => (string)($account['login'] ?? ''),
-                        'guestName' => (string)($account['name'] ?? ''),
-                        'ip' => $ip,
-                        'userAgent' => 'MCP/' . MCP_SERVER_VERSION,
-                        'via' => 'mcp',
-                    ],
-                    'message' => $message,
-                    'operations' => $kept,
-                    'analysis' => ai_enrich_analysis_diffs(cr_public_analysis($analysis)),
-                    'review' => null,
-                ];
-                cr_save($req);
-                if ($keyHash !== '') {
-                    store_submit_key_put($keyHash, (string)$req['id'], (string)($account['id'] ?? ''));
-                    store_submit_keys_prune();
-                }
-                return ['req' => $req, 'duplicate' => false];
-            });
+            $res = ai_cr_submit(
+                $keyHash,
+                $account,
+                $effectiveLimits,
+                $nickname,
+                $message,
+                $kept,
+                $analysis,
+                $ip,
+                'MCP/' . MCP_SERVER_VERSION,
+                'mcp'
+            );
             if (!$res['duplicate']) {
                 store_rate_touch('ai-submit|' . (string)($account['id'] ?? ''), time());
                 editor_audit('mcp.propose', (string)$res['req']['id'], ['ops' => count($kept), 'tool' => $toolName]);
@@ -1339,14 +1380,7 @@ try {
             if ($last > 0 && $last + 3 > $now) {
                 mcp_respond_rpc($rpcId, mcp_tool_result(['ok' => false, 'code' => 'rate_limited', 'error' => 'Слишком быстро — подождите несколько секунд.', 'retry_after' => $last + 3 - $now], true));
             }
-            $msg = cr_with_lock(function () use ($req, $msgRole, $authorId, $authorName, $text) {
-                $created = cr_msg_add((string)$req['id'], $msgRole, $authorId, $authorName, $text);
-                cr_msg_mark_read((string)$req['id'], $msgRole);
-                $fresh = cr_load((string)$req['id']) ?? $req;
-                $fresh['updatedAt'] = cr_now();
-                cr_save($fresh);
-                return $created;
-            });
+            $msg = ai_cr_reply($req, $msgRole, $authorId, $authorName, $text);
             store_rate_touch($rateKey, $now);
             editor_audit('mcp.request.reply', (string)$req['id'], ['role' => $msgRole]);
             mcp_respond_rpc($rpcId, mcp_tool_result(['ok' => true, 'action' => 'reply', 'request_id' => (string)$req['id'], 'message' => $msg]));
@@ -1356,16 +1390,7 @@ try {
         if (!$IS_ADMIN && !ai_actor_has_scope('update') && !ai_actor_has_scope('delete')) {
             ai_require_scope('delete');
         }
-        $updated = cr_with_lock(function () use ($reqId, $IS_ADMIN) {
-            $req = cr_load_visible($reqId, $IS_ADMIN);
-            if ($req['status'] !== 'pending') {
-                throw new CrInputError('Можно отозвать только запрос на рассмотрении.', 409, ['code' => 'request_not_pending']);
-            }
-            $req['status'] = 'withdrawn';
-            $req['updatedAt'] = cr_now();
-            cr_save($req);
-            return $req;
-        });
+        $updated = ai_cr_withdraw($reqId, $IS_ADMIN);
         editor_audit('mcp.request.withdraw', (string)$updated['id']);
         mcp_respond_rpc($rpcId, mcp_tool_result(['ok' => true, 'action' => 'withdraw', 'request' => cr_full_view($updated, $IS_ADMIN)]));
     }

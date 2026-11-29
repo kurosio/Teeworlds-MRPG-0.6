@@ -124,6 +124,27 @@ $ok((int)store_db()->query('PRAGMA user_version')->fetchColumn() === EDITOR_STOR
 $ok((bool)store_db()->query("SELECT name FROM sqlite_master WHERE type='table' AND name='db_history'")->fetchColumn(), 'history table recreated');
 $ok((bool)store_db()->query("SELECT name FROM sqlite_master WHERE type='table' AND name='ai_tokens'")->fetchColumn(), 'ai_tokens table created');
 
+// Settings cache: per-process memoization, invalidation on write / rollback / path switch.
+store_settings_save(['db_host' => 'alpha', 'db_port' => 3306]);
+$ok(store_settings_load()['db_host'] === 'alpha', 'settings initial load');
+// Direct out-of-band SQL write proves store_settings_load() returns memoized snapshot until invalidated.
+store_db()->prepare("UPDATE settings SET value=? WHERE key=?")->execute([json_encode('beta'), 'db_host']);
+$ok(store_settings_load()['db_host'] === 'alpha', 'settings load memoized in-process');
+store_settings_set('db_port', 3307);
+$ok(store_settings_load()['db_host'] === 'beta' && store_settings_load()['db_port'] === 3307, 'settings write invalidates cache');
+try {
+  store_tx(function () {
+    store_settings_set('db_host', 'rolled-back');
+    throw new RuntimeException('boom');
+  });
+} catch (RuntimeException $e) {}
+$ok(store_settings_load()['db_host'] === 'beta', 'rollback clears settings cache');
+putenv('EDITOR_STUDIO_SQLITE=/studio/data/test2.sqlite');
+store_settings_save(['db_host' => 'second-db']);
+$ok(store_settings_load()['db_host'] === 'second-db', 'path change reloads settings cache');
+putenv('EDITOR_STUDIO_SQLITE=/studio/data/test.sqlite');
+$ok(store_settings_load()['db_host'] === 'beta', 'switching path back restores original DB settings');
+
 echo $fail ? ('FAIL: ' . implode(' | ', $fail) . "\\n") : "store history: ok\\n";
 `;
 const out = await php.run({ code });

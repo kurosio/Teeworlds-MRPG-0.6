@@ -1035,6 +1035,7 @@
       expandedQuests: new Set(),
       stepTab: 'mob',
       nextTempStepId: -1,
+      saving: false,
       lookups: { bots: new Map(), worlds: new Map(), botSkins: new Map() },
       skinsApi: ''
     };
@@ -2980,6 +2981,7 @@
     };
 
     const saveAll = async () => {
+      if (STATE.saving) return;
       const questIds = [...STATE.dirtyQuests];
       const newIds = [...STATE.newSteps];
       const updateIds = [...STATE.dirtySteps].filter((id) => !STATE.newSteps.has(id));
@@ -2987,6 +2989,7 @@
         EditorCore.UI.toast('No changes to save', 'info');
         return;
       }
+      STATE.saving = true;
       DOM.save.disabled = true;
       try {
         await withRequestBatch(async () => {
@@ -3058,6 +3061,7 @@
         if (window.EditorCore?.RequestContext?.isEditing?.()) await loadData();
         EditorCore.UI.toast(err.message || 'Save failed', 'error');
       } finally {
+        STATE.saving = false;
         DOM.save.disabled = false;
       }
     };
@@ -3102,7 +3106,10 @@
       }
     });
 
-    DOM.refresh.addEventListener('click', loadData);
+    DOM.refresh.addEventListener('click', async () => {
+      if (!await EditorCore.Page.confirmDiscard(isDirty)) return;
+      await loadData();
+    });
     DOM.save.addEventListener('click', saveAll);
     DOM.newQuest.addEventListener('click', createQuest);
     DOM.toggleAllQuests?.addEventListener('click', () => {

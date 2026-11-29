@@ -135,7 +135,7 @@
           options: TYPES.map((type) => ({ value: type, label: type }))
         }
       },
-      RequiredLevel: { type: 'number', label: 'Minimum level', ui: { min: 1, step: 1 } },
+      RequiredLevel: { type: 'number', label: 'Minimum level', ui: { min: 0, step: 1 } },
       RespawnWorldID: {
         type: 'db_select',
         label: 'Respawn world',
@@ -191,18 +191,18 @@
         Path: String(row?.Path || ''),
         Type: String(row?.Type || 'default'),
         Flags: parseFlags(row?.Flags),
-        RespawnWorldID: Number(row?.RespawnWorldID || 0),
-        JailWorldID: Number(row?.JailWorldID || 0),
-        RequiredLevel: Number(row?.RequiredLevel || 1),
+        RespawnWorldID: Number(row?.RespawnWorldID ?? 0),
+        JailWorldID: Number(row?.JailWorldID ?? 0),
+        RequiredLevel: Math.max(0, Number(row?.RequiredLevel ?? 1)),
       }),
       modelToPayload: (model) => ({
         Name: String(model?.Name || ''),
         Path: String(model?.Path || ''),
         Type: String(model?.Type || 'default'),
         Flags: serializeFlags(model?.Flags),
-        RespawnWorldID: Number(model?.RespawnWorldID || 0),
-        JailWorldID: Number(model?.JailWorldID || 0),
-        RequiredLevel: Math.max(1, Number(model?.RequiredLevel || 1)),
+        RespawnWorldID: Number(model?.RespawnWorldID ?? 0),
+        JailWorldID: Number(model?.JailWorldID ?? 0),
+        RequiredLevel: Math.max(0, Number(model?.RequiredLevel ?? 1)),
       }),
       listItem: (row) => ({
         title: row?.Name || `World #${row?.ID || 0}`,

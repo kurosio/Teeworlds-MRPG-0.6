@@ -37,6 +37,7 @@ try {
   // запроса: любая запись в игровую базу — только JSON-POST своего узла.
   guest_action_guard($ROLE, $action, ['list', 'get']);
   guard_write_actions($action, ['create', 'update', 'delete', 'rename_group']);
+  editor_release_session_lock();
   if ($ROLE === EDITOR_ROLE_GUEST) {
     // Two independent gates: the resource must be guest-visible at all AND the
     // administrator must have granted the matching editor tab to this account.

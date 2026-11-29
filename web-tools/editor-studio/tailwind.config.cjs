@@ -34,5 +34,5 @@ module.exports = {
   };
 
 
-module.exports.content = ['./*.html', './editor-core/**/*.js', './scenarios/**/*.{html,js}'];
+module.exports.content = ['./*.html', './editor-core/**/*.js', './scenarios/**/*.{html,js}', './ai/**/*.php', './tools/**/*.html'];
 module.exports.plugins = [require('@tailwindcss/forms')];

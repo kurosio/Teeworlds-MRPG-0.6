@@ -152,6 +152,7 @@
       lastSelectedIdBeforeCreate: 0,
       model: null,
       persistedModel: null,
+      saving: false,
       skinsApi: '',
       forms: {
         basic: null,
@@ -352,13 +353,14 @@
       EditorCore.utils.setStatus(DOM.status, message, tone, { className: '' });
 
     const setButtons = (enabled) => {
-      const canCancel = enabled && !!dirty.isDirty?.();
-      if (DOM.save) DOM.save.disabled = !enabled;
+      const canAct = enabled && !STATE.saving;
+      const canCancel = canAct && !!dirty.isDirty?.();
+      if (DOM.save) DOM.save.disabled = !canAct;
       if (DOM.cancel) {
         DOM.cancel.disabled = !canCancel;
         DOM.cancel.classList.toggle('hidden', !canCancel);
       }
-      if (DOM.del) DOM.del.disabled = !enabled || !STATE.selectedId;
+      if (DOM.del) DOM.del.disabled = !canAct || !STATE.selectedId;
     };
 
     const esc = EditorCore.Page.esc;
@@ -516,6 +518,7 @@
     };
 
     const selectRow = async (row, { confirmDirty = false } = {}) => {
+      if (STATE.saving && confirmDirty) return;
       if (row && Number(row.ID || 0) === Number(STATE.selectedId) && STATE.model && confirmDirty) return;
       if (confirmDirty && !await canDiscardDirty()) return;
       if (!row) {
@@ -577,7 +580,7 @@
     };
 
     const createNew = async () => {
-      if (!await canDiscardDirty()) return;
+      if (STATE.saving || !await canDiscardDirty()) return;
       STATE.lastSelectedIdBeforeCreate = Number(STATE.selectedId || 0);
       STATE.selectedId = 0;
       STATE.model = emptyModel();
@@ -611,12 +614,15 @@
     };
 
     const save = async () => {
-      if (!STATE.model) return;
+      if (STATE.saving || !STATE.model) return;
+      STATE.saving = true;
+      setButtons(!!STATE.model);
       setStatus('Saving…');
       try {
         const payload = toPayload(STATE.model);
         if (STATE.selectedId) {
           await EditorCore.DBCrud.update('bots_info', STATE.selectedId, payload);
+          STATE.persistedModel = cloneData(STATE.model);
           setStatus('Changes saved.', 'ok');
           EditorCore.UI.toast('Saved', 'success');
         } else {
@@ -632,23 +638,31 @@
         const msg = err?.message || 'Save failed';
         setStatus(msg, 'err');
         EditorCore.UI.toast(msg, 'error');
+      } finally {
+        STATE.saving = false;
+        setButtons(!!STATE.model);
       }
     };
 
     const remove = async () => {
-      if (!STATE.selectedId) return;
+      if (STATE.saving || !STATE.selectedId) return;
       if (!await EditorCore.Page.confirm('Delete the record?')) return;
+      STATE.saving = true;
+      setButtons(!!STATE.model);
       setStatus('Deleting…');
       try {
         await EditorCore.DBCrud.remove('bots_info', STATE.selectedId);
         EditorCore.UI.toast('Deleted', 'success');
         setStatus('Deleted.', 'ok');
-        selectRow(null);
+        await selectRow(null);
         await loadList();
       } catch (err) {
         const msg = err?.message || 'Delete failed';
         setStatus(msg, 'err');
         EditorCore.UI.toast(msg, 'error');
+      } finally {
+        STATE.saving = false;
+        setButtons(!!STATE.model);
       }
     };
 

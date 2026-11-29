@@ -330,6 +330,10 @@
   </div>
 
   <script>
+    window.__editorStudioShell = true;
+    const clearSharedCaches = () => {
+      try { window.EditorCore?.utils?.clearSharedCaches?.(); } catch {}
+    };
     let frame = null;
     const openNewTab = document.getElementById('open-new-tab');
 
@@ -493,8 +497,11 @@
 
 
     const setRole = (role, label = '') => {
-      currentRole = role || null;
-      currentUserLabel = label || '';
+      const nextRole = role || null;
+      const nextLabel = label || '';
+      if (nextRole !== currentRole || nextLabel !== currentUserLabel) clearSharedCaches();
+      currentRole = nextRole;
+      currentUserLabel = nextLabel;
       restoreTabsForRole(currentRole);
       if (roleChip) {
         roleChip.classList.toggle('hidden', !currentRole);
@@ -831,6 +838,7 @@
     };
 
     const clearFrames = () => {
+      clearSharedCaches();
       for (const key of [...frames.keys()]) destroyFrame(key);
       tabOrder = [];
       closedTabs.length = 0;
@@ -1535,6 +1543,7 @@
         return;
       }
       if (data?.type === 'editor-shell:guest-account-changed') {
+        clearSharedCaches();
         // Admin changed this account's tabs/state → re-read the role from the server.
         ensureAuthorized().then((ok) => {
           if (!ok) return;
@@ -1554,6 +1563,7 @@
         return;
       }
       if (data?.type === 'editor-shell:reload-editor') {
+        clearSharedCaches();
         // Server data changed (e.g. an approved change request) → reload the
         // editor that asked (with keep-alive it may not be the visible one).
         const target = senderFrame || frame;

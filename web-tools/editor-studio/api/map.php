@@ -75,11 +75,6 @@ function map_api_token(): string
     return (string)(map_config()['map_api_token'] ?? '');
 }
 
-function map_candidates(string $env, array $relative, string $settingKey = ''): array
-{
-    return ddnet_map_candidates(map_config(), $env, $relative, $settingKey);
-}
-
 function map_dir(string $env, array $relative, string $settingKey = ''): ?string
 {
     return ddnet_map_first_dir(map_config(), $env, $relative, $settingKey);

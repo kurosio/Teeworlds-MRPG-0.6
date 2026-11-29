@@ -16,9 +16,18 @@ RUN apt-get update && apt-get install -y \
 # pdo_sqlite обязателен: настройки, гостевые аккаунты и запросы живут в
 # data/editor-studio.sqlite (api/store.php). pdo_mysql — для игровой базы.
 # gd — для серверного рендера PNG-скриншотов карт AI API / MCP (при отсутствии работает pure-PHP fallback).
-RUN docker-php-ext-install -j"$(nproc)" mysqli pdo_mysql pdo_sqlite gd
+RUN docker-php-ext-install -j"$(nproc)" mysqli pdo_mysql pdo_sqlite gd \
+    && docker-php-ext-enable opcache \
+    && { \
+        echo 'opcache.enable=1'; \
+        echo 'opcache.memory_consumption=128'; \
+        echo 'opcache.interned_strings_buffer=16'; \
+        echo 'opcache.max_accelerated_files=10000'; \
+        echo 'opcache.revalidate_freq=2'; \
+        echo 'opcache.validate_timestamps=1'; \
+    } > /usr/local/etc/php/conf.d/opcache-recommended.ini
 
-RUN a2enmod rewrite headers
+RUN a2enmod rewrite headers deflate expires
 
 WORKDIR /var/www/html
 

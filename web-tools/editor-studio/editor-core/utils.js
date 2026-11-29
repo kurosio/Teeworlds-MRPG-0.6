@@ -69,39 +69,92 @@
     }
   };
 
+  const getSharedBucket = (sharedKey) => {
+    if (!sharedKey || typeof window === 'undefined') return null;
+    try {
+      const topWin = window.top;
+      if (!topWin || topWin.__editorStudioShell !== true) return null;
+      const store = (topWin.__editorSharedCacheStore = topWin.__editorSharedCacheStore || new Map());
+      let bucket = store.get(sharedKey);
+      if (!bucket) {
+        bucket = { values: new Map(), generation: 0 };
+        store.set(sharedKey, bucket);
+      }
+      return bucket;
+    } catch {
+      return null;
+    }
+  };
+
+  const clearSharedCaches = () => {
+    if (typeof window === 'undefined') return;
+    try {
+      const topWin = window.top;
+      const store = topWin?.__editorSharedCacheStore;
+      if (!store || typeof store.values !== 'function') return;
+      for (const bucket of store.values()) {
+        bucket.generation += 1;
+        bucket.values.clear();
+      }
+    } catch { /* ignore cross-origin */ }
+  };
+
+  const packShared = (value) => {
+    try { return { json: JSON.stringify(value) }; }
+    catch { return { raw: value }; }
+  };
+
+  const unpackShared = (packed) => {
+    if (packed && typeof packed.json === 'string') {
+      try { return JSON.parse(packed.json); } catch { return undefined; }
+    }
+    return packed?.raw;
+  };
+
   /**
    * Small bounded TTL cache with request de-duplication. clear() also advances
    * a generation, so an older request cannot repopulate stale data after a
-   * mutation invalidated the cache.
+   * mutation invalidated the cache. When `sharedKey` is supplied inside the
+   * Studio shell, resolved entries are shared across keep-alive editor iframes
+   * without retaining cross-frame object references.
    */
-  const createRequestCache = ({ ttl = 30000, max = 100, now = () => Date.now() } = {}) => {
-    const values = new Map();
+  const createRequestCache = ({ ttl = 30000, max = 100, now = () => Date.now(), sharedKey = '' } = {}) => {
+    const localState = { values: new Map(), generation: 0 };
     const pending = new Map();
-    let generation = 0;
+    const bucket = () => getSharedBucket(sharedKey) || localState;
 
     const get = (key) => {
-      const entry = values.get(key);
+      const state = bucket();
+      const entry = state.values.get(key);
       if (!entry) return undefined;
       if (now() - entry.ts >= ttl) {
-        values.delete(key);
+        state.values.delete(key);
         return undefined;
       }
       // Map iteration order doubles as an inexpensive LRU order.
-      values.delete(key);
-      values.set(key, entry);
-      return entry.value;
+      state.values.delete(key);
+      state.values.set(key, entry);
+      return state === localState ? entry.value : unpackShared(entry.packed);
     };
 
     const set = (key, value) => {
-      values.delete(key);
-      values.set(key, { ts: now(), value });
-      while (values.size > max) values.delete(values.keys().next().value);
+      const state = bucket();
+      state.values.delete(key);
+      if (state === localState) {
+        state.values.set(key, { ts: now(), value });
+      } else {
+        state.values.set(key, { ts: now(), packed: packShared(value) });
+      }
+      while (state.values.size > max) state.values.delete(state.values.keys().next().value);
       return value;
     };
 
     const clear = () => {
-      generation += 1;
-      values.clear();
+      const state = bucket();
+      state.generation += 1;
+      state.values.clear();
+      localState.generation += 1;
+      localState.values.clear();
       pending.clear();
     };
 
@@ -112,19 +165,20 @@
       }
       if (dedupe && pending.has(key)) return pending.get(key);
 
-      const requestGeneration = generation;
+      const state = bucket();
+      const requestGeneration = state.generation;
       const promise = Promise.resolve().then(loader);
       if (dedupe) pending.set(key, promise);
       try {
         const value = await promise;
-        if (cache && generation === requestGeneration && shouldCache(value)) set(key, value);
+        if (cache && bucket() === state && state.generation === requestGeneration && shouldCache(value)) set(key, value);
         return value;
       } finally {
         if (pending.get(key) === promise) pending.delete(key);
       }
     };
 
-    return { get, set, clear, load, size: () => values.size };
+    return { get, set, clear, load, size: () => bucket().values.size };
   };
 
   const toFiniteNumber = (value, fallback = 0) => {
@@ -541,30 +595,6 @@
     return ok;
   };
 
-  const downloadText = (filename, text, mime = 'text/plain') => {
-    const blob = new Blob([String(text)], { type: mime });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  };
-
-  const downloadJson = (filename, obj) => downloadText(filename, JSON.stringify(obj, null, 2), 'application/json');
-
-  const readJsonFile = (file) => new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      try { resolve(JSON.parse(String(reader.result || 'null'))); }
-      catch (e) { reject(e); }
-    };
-    reader.onerror = () => reject(reader.error || new Error('Could not read the file'));
-    reader.readAsText(file);
-  });
-
   /**
    * JSON-запрос с исключением при ошибке. Таймаут, 401 и разбор ответа —
    * в editor-core/http.js; здесь только привычное для старых вызовов поведение.
@@ -892,6 +922,7 @@
     getAtPath,
     setAtPath,
     createRequestCache,
+    clearSharedCaches,
     toFiniteNumber,
     toPositiveNumber,
     toPositiveInt,
@@ -922,9 +953,6 @@
     cssEscape,
     rafThrottle,
     copyText,
-    downloadText,
-    downloadJson,
-    readJsonFile,
     fetchJson,
     requestJson,
     renderSkinApiUrl,

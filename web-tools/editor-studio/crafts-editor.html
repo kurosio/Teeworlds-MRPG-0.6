@@ -327,6 +327,7 @@
       selected: null, // editor model
       originalSelected: null,
       isDirty: false,
+      saving: false,
       // Текущее место в каталоге: цепочка сегментов [{kind, name}].
       // Пустой путь — корень («Все рецепты»).
       navPath: storedNav?.path || [],
@@ -678,7 +679,7 @@
       const renderRow = (row, showPath) => {
         const active = String(row.ID) === String(STATE.selectedId);
         const item = getItemLabel(row.ItemID) || (row.ItemID ? `Item #${row.ItemID}` : '—');
-        const world = getWorldLabel(row.WorldID) || (row.WorldID ? `World #${row.WorldID}` : 'All worlds');
+        const world = getWorldLabel(row.WorldID) || ((row.WorldID !== null && row.WorldID !== undefined && row.WorldID !== '') ? `World #${row.WorldID}` : '—');
         const price = Number(row.Price || 0);
         const pathLine = showPath ? humanPath(rowSegments(row)) : '';
         return `<button type="button" class="editor-row${active ? ' editor-row-active' : ''}" data-id="${row.ID}">
@@ -822,7 +823,7 @@
       const itemLabel = getItemLabel(STATE.selected.ItemID) || (STATE.selected.ItemID ? `Item #${STATE.selected.ItemID}` : 'New recipe');
       els.title.textContent = itemLabel;
       const groupName = buildGroupName(STATE.selected.MainGroup, STATE.selected.Group, STATE.selected.SubGroup);
-      const worldLabel = getWorldLabel(STATE.selected.WorldID) || (STATE.selected.WorldID ? `World #${STATE.selected.WorldID}` : 'All worlds');
+      const worldLabel = getWorldLabel(STATE.selected.WorldID) || ((STATE.selected.WorldID !== null && STATE.selected.WorldID !== undefined && STATE.selected.WorldID !== '') ? `World #${STATE.selected.WorldID}` : '—');
       els.subtitle.textContent = `${humanPath(EditorCore.utils.craftNavSegments(groupName)) || '(no group)'} · ${worldLabel}`;
       els.badgeId.textContent = STATE.selectedId ? `#${STATE.selectedId}` : 'new';
       els.badgeId.style.display = 'inline-flex';
@@ -889,7 +890,7 @@
     };
 
     const selectRow = async (id, { confirmDirty = true } = {}) => {
-      if (!id) return;
+      if (!id || STATE.saving) return;
       if (String(id) === String(STATE.selectedId) && STATE.selected) return;
       if (confirmDirty && !await canDiscardDirty()) return;
       try {
@@ -946,7 +947,7 @@
     };
 
     const save = async () => {
-      if (!STATE.selected) return;
+      if (STATE.saving || !STATE.selected) return;
       const groupName = buildGroupName(STATE.selected.MainGroup, STATE.selected.Group, STATE.selected.SubGroup);
       const payload = {
         GroupName: groupName,
@@ -957,19 +958,23 @@
         WorldID: Number(STATE.selected.WorldID || 0),
       };
 
+      STATE.saving = true;
+      els.save.disabled = true;
+      els.del.disabled = true;
       try {
-        els.save.disabled = true;
         setStatus('Saving…');
         if (STATE.selectedId) {
           await EditorCore.DBCrud.update(RESOURCE, STATE.selectedId, payload);
           EditorCore.UI.toast('Saved', 'success');
+          STATE.originalSelected = JSON.parse(JSON.stringify(STATE.selected));
         } else {
           const created = await EditorCore.DBCrud.create(RESOURCE, payload);
           EditorCore.UI.toast('Created', 'success');
           STATE.lastSelectedIdBeforeCreate = null;
+          markDirty(false);
           // Reload list and open created row
           await loadRows();
-          if (created?.id) await selectRow(created.id);
+          if (created?.id) await selectRow(created.id, { confirmDirty: false });
         }
         markDirty(false);
         // refresh list row values
@@ -982,7 +987,10 @@
       } catch (e) {
         setStatus(String(e?.message || e), 'err');
         EditorCore.UI.toast(String(e?.message || e), 'error');
-        els.save.disabled = false;
+      } finally {
+        STATE.saving = false;
+        els.del.disabled = !STATE.selectedId;
+        markDirty(STATE.isDirty);
       }
     };
 
@@ -1044,8 +1052,11 @@
     };
 
     const remove = async () => {
-      if (!STATE.selectedId) return;
+      if (STATE.saving || !STATE.selectedId) return;
       if (!await EditorCore.Page.confirm('Delete craft #' + STATE.selectedId + '?')) return;
+      STATE.saving = true;
+      els.save.disabled = true;
+      els.del.disabled = true;
       try {
         setStatus('Deleting…');
         await EditorCore.DBCrud.remove(RESOURCE, STATE.selectedId);
@@ -1056,6 +1067,10 @@
       } catch (e) {
         setStatus(String(e?.message || e), 'err');
         EditorCore.UI.toast(String(e?.message || e), 'error');
+      } finally {
+        STATE.saving = false;
+        els.del.disabled = !STATE.selectedId;
+        markDirty(STATE.isDirty);
       }
     };
 
@@ -1179,7 +1194,10 @@
       const recordId = Number(params.get('record')) || 0;
       const inRequest = !!params.get('request');
       if (recordId) {
-        const row = STATE.rows.find((r) => Number(r.ID) === recordId);
+        let row = STATE.rows.find((r) => Number(r.ID) === recordId) || null;
+        if (!row && !inRequest && EditorCore.DeepLink?.active) {
+          row = await EditorCore.DeepLink.resolveRow(RESOURCE, STATE.rows);
+        }
         if (row) {
           STATE.navPath = rowSegments(row);
           if (inRequest) {
@@ -1189,6 +1207,10 @@
           }
           EditorCore.DeepLink?.markHandled?.();
           await selectRow(recordId, { confirmDirty: false });
+          return;
+        }
+        if (!inRequest) {
+          setSelected(null, false);
           return;
         }
       }

@@ -35,6 +35,9 @@ $action = (string)($_GET['action'] ?? '');
 guest_action_guard($ROLE, $action, ['config', 'preview', 'submit', 'mine', 'get', 'messages', 'mark_read', 'message', 'revise', 'withdraw']);
 
 $POST_ACTIONS = ['preview', 'submit', 'revise', 'withdraw', 'approve', 'reject', 'delete', 'bulk', 'save_settings', 'message', 'mark_read'];
+if (!in_array($action, ['preview', 'submit'], true)) {
+    editor_release_session_lock();
+}
 
 function cr_assert_token_scope(string $scope): void
 {

@@ -591,14 +591,20 @@ function ddnet_parse_quads_block(string $plain, int $numQuads, int $maxQuads = 2
 }
 
 /**
- * Full DDNet v4 binary map parser for rich AI map inspection and rendering.
- * Extracts INFO/settings, images, groups, ALL layers (game, front, switch, tele,
- * speedup, visual tile layers, visual quad layers), keeping heavy visual/image
- * data blocks lazy via $tables + ddnet_read_data_block().
+ * Validate and unpack the DDNet v4 binary datafile header & section offsets.
+ * Shared between ddnet_parse_full_map() and ddnet_parse_datafile().
  *
- * @return array<string, mixed>
+ * @return array{
+ *     length:int, version:int, size:int, swap_len:int,
+ *     num_types:int, num_items:int, num_data:int,
+ *     item_size:int, data_size:int,
+ *     types_start:int, types_end:int,
+ *     item_offsets_end:int, data_offsets_end:int, data_sizes_end:int,
+ *     item_start:int, data_start:int,
+ *     tables:array{num_data:int, data_offsets_start:int, data_sizes_start:int, data_start:int, data_size:int}
+ * }
  */
-function ddnet_parse_full_map(string $bytes, int $maxBytes, int $maxUncompressed): array
+function ddnet_parse_header(string $bytes, int $maxBytes): array
 {
     $length = strlen($bytes);
     if ($length < 36 || $length > $maxBytes || substr($bytes, 0, 4) !== 'DATA') {
@@ -635,13 +641,53 @@ function ddnet_parse_full_map(string $bytes, int $maxBytes, int $maxUncompressed
         throw new EditorUserError('Таблицы или размеры карты не согласованы.');
     }
 
-    $tables = [
+    return [
+        'length' => $length,
+        'version' => $version,
+        'size' => $size,
+        'swap_len' => $swapLen,
+        'num_types' => $numTypes,
+        'num_items' => $numItems,
         'num_data' => $numData,
-        'data_offsets_start' => $itemOffsetsEnd,
-        'data_sizes_start' => $dataOffsetsEnd,
-        'data_start' => $dataStart,
+        'item_size' => $itemSize,
         'data_size' => $dataSize,
+        'types_start' => $typesStart,
+        'types_end' => $typesEnd,
+        'item_offsets_end' => $itemOffsetsEnd,
+        'data_offsets_end' => $dataOffsetsEnd,
+        'data_sizes_end' => $dataSizesEnd,
+        'item_start' => $itemStart,
+        'data_start' => $dataStart,
+        'tables' => [
+            'num_data' => $numData,
+            'data_offsets_start' => $itemOffsetsEnd,
+            'data_sizes_start' => $dataOffsetsEnd,
+            'data_start' => $dataStart,
+            'data_size' => $dataSize,
+        ],
     ];
+}
+
+/**
+ * Full DDNet v4 binary map parser for rich AI map inspection and rendering.
+ * Extracts INFO/settings, images, groups, ALL layers (game, front, switch, tele,
+ * speedup, visual tile layers, visual quad layers), keeping heavy visual/image
+ * data blocks lazy via $tables + ddnet_read_data_block().
+ *
+ * @return array<string, mixed>
+ */
+function ddnet_parse_full_map(string $bytes, int $maxBytes, int $maxUncompressed): array
+{
+    $hdr = ddnet_parse_header($bytes, $maxBytes);
+    $length = $hdr['length'];
+    $numTypes = $hdr['num_types'];
+    $numItems = $hdr['num_items'];
+    $numData = $hdr['num_data'];
+    $itemSize = $hdr['item_size'];
+    $typesStart = $hdr['types_start'];
+    $typesEnd = $hdr['types_end'];
+    $itemStart = $hdr['item_start'];
+    $tables = $hdr['tables'];
 
     $info = [
         'author' => null,
@@ -1020,40 +1066,19 @@ function ddnet_parse_datafile(
     int $maxUncompressed,
     bool $verifyAllBlocks = false
 ): array {
-    $length = strlen($bytes);
-    if ($length < 36 || $length > $maxBytes || substr($bytes, 0, 4) !== 'DATA') {
-        throw new EditorUserError('Файл не является поддерживаемой картой DDNet.');
-    }
-    $version = ddnet_u32($bytes, 4);
-    $size = ddnet_u32($bytes, 8);
-    $swapLen = ddnet_u32($bytes, 12);
-    $numTypes = ddnet_u32($bytes, 16);
-    $numItems = ddnet_u32($bytes, 20);
-    $numData = ddnet_u32($bytes, 24);
-    $itemSize = ddnet_u32($bytes, 28);
-    $dataSize = ddnet_u32($bytes, 32);
-    if (
-        $version !== 4
-        || $size !== $length - 16
-        || $numTypes > 65536
-        || $numItems > 2000000
-        || $numData > 100000
-        || $itemSize > $length
-        || $dataSize > $length
-    ) {
-        throw new EditorUserError('Структура карты DDNet повреждена или не поддерживается.');
-    }
-
-    $typesStart = 36;
-    $typesEnd = $typesStart + $numTypes * 12;
-    $itemOffsetsEnd = $typesEnd + $numItems * 4;
-    $dataOffsetsEnd = $itemOffsetsEnd + $numData * 4;
-    $dataSizesEnd = $dataOffsetsEnd + $numData * 4;
-    $itemStart = $dataSizesEnd;
-    $dataStart = $itemStart + $itemSize;
-    if ($dataStart > $length || $swapLen !== $dataStart - 16 || $dataStart + $dataSize !== $length) {
-        throw new EditorUserError('Таблицы или размеры карты не согласованы.');
-    }
+    $hdr = ddnet_parse_header($bytes, $maxBytes);
+    $length = $hdr['length'];
+    $numTypes = $hdr['num_types'];
+    $numItems = $hdr['num_items'];
+    $numData = $hdr['num_data'];
+    $itemSize = $hdr['item_size'];
+    $dataSize = $hdr['data_size'];
+    $typesStart = $hdr['types_start'];
+    $typesEnd = $hdr['types_end'];
+    $itemOffsetsEnd = $hdr['item_offsets_end'];
+    $dataOffsetsEnd = $hdr['data_offsets_end'];
+    $itemStart = $hdr['item_start'];
+    $dataStart = $hdr['data_start'];
 
     $game = null;
     $switch = null;

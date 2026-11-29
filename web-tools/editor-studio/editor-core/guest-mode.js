@@ -105,7 +105,6 @@
   const refreshStatus = () => { statusPromise = null; return ready(); };
   const cachedRole = () => status?.role ?? (safeSession?.getItem(ROLE_CACHE_KEY) || null);
   const isGuest = () => cachedRole() === 'guest';
-  const isAdmin = () => cachedRole() === 'admin';
   /** Current guest account. Falls back to the session cache while a refresh is in flight. */
   const account = () => {
     if (status?.role === 'guest') return status.guest || null;
@@ -1164,7 +1163,6 @@
     refreshStatus,
     status: () => status,
     isGuest,
-    isAdmin,
     cachedRole,
     account,
     accountId,

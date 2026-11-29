@@ -131,9 +131,9 @@ function guests_valid_pages(mixed $raw): array
     return array_values(array_intersect($keys, $pages));
 }
 
-function guests_assert_login_free(array $cfg, string $login, string $exceptId = ''): void
+function guests_assert_login_free(string $login, string $exceptId = ''): void
 {
-    $existing = guest_user_by_login($cfg, $login);
+    $existing = store_guest_user_by_login($login);
     if ($existing !== null && $existing['id'] !== $exceptId) {
         respond(['ok' => false, 'error' => 'Такой логин уже занят другим гостевым аккаунтом.'], 409);
     }
@@ -158,6 +158,7 @@ try {
     } elseif (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'GET') {
         respond(['ok' => false, 'error' => 'Метод запроса не поддерживается'], 405);
     }
+    editor_release_session_lock();
 
     if ($action === 'list') {
         $cfg = load_cfg();
@@ -198,9 +199,7 @@ try {
         $now = gmdate('Y-m-d\TH:i:s\Z');
         $newId = guest_new_id();
 
-        if (store_guest_user_by_login($login) !== null) {
-            respond(['ok' => false, 'error' => 'Такой логин уже занят другим гостевым аккаунтом.'], 409);
-        }
+        guests_assert_login_free($login);
         try {
             store_guest_user_insert([
                 'id' => $newId,
@@ -239,10 +238,7 @@ try {
 
         if (array_key_exists('login', $body)) {
             $login = guests_valid_login($body['login']);
-            $other = store_guest_user_by_login($login);
-            if ($other !== null && $other['id'] !== $id) {
-                respond(['ok' => false, 'error' => 'Такой логин уже занят другим гостевым аккаунтом.'], 409);
-            }
+            guests_assert_login_free($login, $id);
             $fields['login'] = $login;
         }
         if (array_key_exists('name', $body)) {

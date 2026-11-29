@@ -137,7 +137,7 @@
       const base = Array.isArray(extraSpeakers)
         ? extraSpeakers.map((opt) => Number(opt?.value)).filter((v) => Number.isFinite(v))
         : [];
-      const entries = map instanceof Map
+      const entries = (map && typeof map.entries === 'function')
         ? Array.from(map.entries())
           .map(([id]) => Number(id))
           .filter((id) => Number.isFinite(id) && id > 0)

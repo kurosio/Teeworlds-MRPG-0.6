@@ -75,6 +75,8 @@
       this.groupEls = new Map();     // groupId -> frame element
       this.pinOut = new Map();       // `${stepId}:${componentId}:${field}` -> { pin, row }
       this.stepGroup = new Map();    // stepId -> groupId | null
+      this._wireMeta = new WeakMap();
+      this._dropGroupId = null;
 
       this.view = { x: 80, y: 80, scale: 1 };
       this.active = false;
@@ -94,8 +96,34 @@
       this.lastPointerType = 'mouse';
       document.addEventListener('pointerdown', (e) => { this.lastPointerType = e.pointerType || 'mouse'; }, true);
 
+      this.bindWireEvents();
       this.bindCanvasEvents();
       this.bindMinimap();
+    }
+
+    bindWireEvents() {
+      if (!this.wires) return;
+      this.wires.addEventListener('mouseover', (ev) => {
+        const meta = this._wireMeta.get(ev.target);
+        if (meta?.path) meta.path.classList.add('is-highlight');
+      });
+      this.wires.addEventListener('mouseout', (ev) => {
+        const meta = this._wireMeta.get(ev.target);
+        if (meta?.path) meta.path.classList.remove('is-highlight');
+      });
+      this.wires.addEventListener('click', (ev) => {
+        const meta = this._wireMeta.get(ev.target);
+        if (!meta) return;
+        ev.stopPropagation();
+        this.flashNode(meta.to);
+      });
+      this.wires.addEventListener('dblclick', (ev) => {
+        const meta = this._wireMeta.get(ev.target);
+        if (!meta) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.clearLink(meta.from, meta.compId, meta.field);
+      });
     }
 
     // ---- pointer plumbing (mouse / touch / pen) ----------------
@@ -411,10 +439,19 @@
       this.render();
       // focus the new note
       requestAnimationFrame(() => {
-        const el = this.world.querySelector(`.bp-comment[data-comment-id="${cmt.id}"] [data-role="text"]`);
+        const el = this.findCommentEl(cmt.id)?.querySelector('[data-role="text"]');
         el?.focus();
       });
       return cmt.id;
+    }
+
+    findCommentEl(id) {
+      if (!this.world || id == null) return null;
+      const target = String(id);
+      for (const el of this.world.querySelectorAll('.bp-comment')) {
+        if (el.dataset.commentId === target) return el;
+      }
+      return null;
     }
 
     deleteComment(id) {
@@ -866,7 +903,7 @@
           : '';
         row.innerHTML = `
           ${orderChip}
-          <i class="bp-comp-icon ${info.icon}" title="Drag by the icon to move the component to another step"></i>
+          <i class="bp-comp-icon ${this.esc(info.icon)}" title="Drag by the icon to move the component to another step"></i>
           <div class="bp-comp-text">
             <div class="bp-comp-name">${this.esc(info.name)}${broken ? '<span class="bp-broken-tag">⚠</span>' : ''}${crossEventTag}</div>
             <div class="bp-comp-sum">${this.editor.getComponentSummary(comp) || ''}</div>
@@ -1218,22 +1255,6 @@
       while (this.wires.firstChild) this.wires.removeChild(this.wires.firstChild);
     }
 
-    nodeInPinPos(stepId) {
-      const node = this.nodeEls.get(stepId);
-      const pos = this.bp.positions[stepId];
-      if (!node || !pos) return null;
-      const header = node.querySelector('.bp-node-header');
-      const hy = header ? header.offsetHeight / 2 : 16;
-      return { x: pos.x - 2, y: pos.y + hy };
-    }
-
-    nodeOutCenter(stepId) {
-      const node = this.nodeEls.get(stepId);
-      const pos = this.bp.positions[stepId];
-      if (!node || !pos) return null;
-      return { x: pos.x + node.offsetWidth + 2, y: pos.y + node.offsetHeight / 2 };
-    }
-
     pinOutPos(stepId, componentId, field) {
       const entry = this.pinOut.get(`${stepId}:${componentId}:${field}`);
       const node = this.nodeEls.get(stepId);
@@ -1247,66 +1268,110 @@
     }
 
     drawWires() {
-      this.clearWires();
+      if (!this.wires) return;
       const allIds = new Set((this.editor.scenarioData.steps || []).map(s => s.id));
 
-      // implicit "by list order" arrows (dashed) — tinted with the colour of the
-      // event they belong to, so a dashed line never looks like it leaves its block
+      // Pass 1: read layout geometry once per node (eliminates interleaved read/write thrashing).
+      const metricsCache = new Map();
+      const getMetrics = (stepId) => {
+        if (metricsCache.has(stepId)) return metricsCache.get(stepId);
+        const node = this.nodeEls.get(stepId);
+        const pos = this.bp.positions[stepId];
+        if (!node || !pos) {
+          metricsCache.set(stepId, null);
+          return null;
+        }
+        const header = node.querySelector('.bp-node-header');
+        const m = {
+          x: pos.x,
+          y: pos.y,
+          w: node.offsetWidth,
+          h: node.offsetHeight,
+          hy: header ? header.offsetHeight / 2 : 16,
+        };
+        metricsCache.set(stepId, m);
+        return m;
+      };
+      const readInPin = (stepId) => {
+        const m = getMetrics(stepId);
+        return m ? { x: m.x - 2, y: m.y + m.hy } : null;
+      };
+      const readOutCenter = (stepId) => {
+        const m = getMetrics(stepId);
+        return m ? { x: m.x + m.w + 2, y: m.y + m.h / 2 } : null;
+      };
+      const readPinOut = (stepId, componentId, field) => {
+        const entry = this.pinOut.get(`${stepId}:${componentId}:${field}`);
+        const m = getMetrics(stepId);
+        if (!entry || !m) return null;
+        const { row, pin } = entry;
+        return {
+          x: m.x + m.w + 2,
+          y: m.y + row.offsetTop + pin.offsetTop + (pin.offsetHeight || 12) / 2,
+        };
+      };
+
+      const implicitSpecs = [];
       this.getImplicitEdges().forEach(({ from, to, eventKey }) => {
         if (!allIds.has(to)) return;
-        const a = this.nodeOutCenter(from);
-        const b = this.nodeInPinPos(to);
+        const a = readOutCenter(from);
+        const b = readInPin(to);
         if (!a || !b) return;
-        const path = document.createElementNS(SVG_NS, 'path');
-        path.setAttribute('d', this.bezier(a, b));
-        path.setAttribute('class', 'bp-wire bp-wire-implicit');
-        const style = this.eventStyle(eventKey);
-        if (style.isEvent) {
-          path.style.stroke = style.color;
-          path.style.opacity = '.55';
-        }
-        this.wires.appendChild(path);
+        implicitSpecs.push({ d: this.bezier(a, b), style: this.eventStyle(eventKey) });
       });
 
-      // explicit links
+      const explicitSpecs = [];
       this.getEdges().forEach(({ from, to, comp, field, crossEvent }) => {
-        // A link between two events can never fire (each event is its own
-        // scenario) — no wire is drawn for it. The source row and the pin show
-        // a warning marker instead, so the data problem stays visible.
         if (crossEvent) return;
         if (!allIds.has(to)) return;
-        const a = this.pinOutPos(from, comp.component_id, field);
-        const b = this.nodeInPinPos(to);
+        const a = readPinOut(from, comp.component_id, field);
+        const b = readInPin(to);
         if (!a || !b) return;
+        explicitSpecs.push({
+          from,
+          to,
+          compId: comp.component_id,
+          field,
+          color: WIRE_COLORS[field] || WIRE_COLORS._data,
+          d: this.bezier(a, b),
+        });
+      });
 
-        const color = WIRE_COLORS[field] || WIRE_COLORS._data;
-        const d = this.bezier(a, b);
+      // Pass 2: build all SVG paths inside a single DocumentFragment and swap atomically.
+      const frag = document.createDocumentFragment();
+      for (const spec of implicitSpecs) {
+        const path = document.createElementNS(SVG_NS, 'path');
+        path.setAttribute('d', spec.d);
+        path.setAttribute('class', 'bp-wire bp-wire-implicit');
+        if (spec.style.isEvent) {
+          path.style.stroke = spec.style.color;
+          path.style.opacity = '.55';
+        }
+        frag.appendChild(path);
+      }
 
+      for (const spec of explicitSpecs) {
         const hit = document.createElementNS(SVG_NS, 'path');
-        hit.setAttribute('d', d);
+        hit.setAttribute('d', spec.d);
         hit.setAttribute('class', 'bp-wire-hit');
 
         const path = document.createElementNS(SVG_NS, 'path');
-        path.setAttribute('d', d);
+        path.setAttribute('d', spec.d);
         path.setAttribute('class', 'bp-wire');
-        path.style.stroke = color;
-        path.style.color = color;
+        path.style.stroke = spec.color;
+        path.style.color = spec.color;
 
-        hit.addEventListener('mouseenter', () => path.classList.add('is-highlight'));
-        hit.addEventListener('mouseleave', () => path.classList.remove('is-highlight'));
-        // Single click = highlight the target step (no destructive action).
-        hit.addEventListener('click', (ev) => { ev.stopPropagation(); this.flashNode(to); });
-        // Double click = remove this link. Stop propagation so the canvas
-        // dblclick handler does NOT also create a step underneath the wire.
-        hit.addEventListener('dblclick', (ev) => {
-          ev.preventDefault();
-          ev.stopPropagation();
-          this.clearLink(from, comp.component_id, field);
-        });
+        this._wireMeta.set(hit, { path, from: spec.from, to: spec.to, compId: spec.compId, field: spec.field });
+        frag.appendChild(path);
+        frag.appendChild(hit);
+      }
 
-        this.wires.appendChild(path);
-        this.wires.appendChild(hit);
-      });
+      if (typeof this.wires.replaceChildren === 'function') {
+        this.wires.replaceChildren(frag);
+      } else {
+        this.clearWires();
+        this.wires.appendChild(frag);
+      }
     }
 
     bezier(a, b) {
@@ -1346,10 +1411,14 @@
         n.classList.toggle('is-event-mismatch', this.eventKeyOfStep(id) !== fromKey);
       });
 
+      const canvasRect = this.canvas.getBoundingClientRect();
       const toWorld = ev => ({
-        x: (ev.clientX - this.canvas.getBoundingClientRect().left - this.view.x) / this.view.scale,
-        y: (ev.clientY - this.canvas.getBoundingClientRect().top - this.view.y) / this.view.scale
+        x: (ev.clientX - canvasRect.left - this.view.x) / this.view.scale,
+        y: (ev.clientY - canvasRect.top - this.view.y) / this.view.scale
       });
+      let lastTargetNode = null;
+      let lastTargetClass = '';
+      let lastBlockedGroupFrame = null;
 
       this.startPointerDrag(e, {
         move: ev => {
@@ -1357,21 +1426,33 @@
           tmp.setAttribute('d', this.bezier(a, b));
           // hover highlight target node (only a step of the same event can take it)
           const node = this.nodeAtClient(ev.clientX, ev.clientY);
-          this.world.querySelectorAll('.bp-node.is-drop-target, .bp-node.is-drop-blocked')
-            .forEach(n => n.classList.remove('is-drop-target', 'is-drop-blocked'));
           const targetId = node?.dataset.stepId;
-          if (node && targetId && targetId !== stepId) {
-            node.classList.add(this.stepsShareEvent(stepId, targetId) ? 'is-drop-target' : 'is-drop-blocked');
+          const nextNode = (node && targetId && targetId !== stepId) ? node : null;
+          const nextClass = nextNode ? (this.stepsShareEvent(stepId, targetId) ? 'is-drop-target' : 'is-drop-blocked') : '';
+          if (lastTargetNode && (lastTargetNode !== nextNode || lastTargetClass !== nextClass)) {
+            lastTargetNode.classList.remove('is-drop-target', 'is-drop-blocked');
           }
+          if (nextNode && (lastTargetNode !== nextNode || lastTargetClass !== nextClass)) {
+            nextNode.classList.add(nextClass);
+          }
+          lastTargetNode = nextNode;
+          lastTargetClass = nextClass;
+
           // An empty spot inside a group of ANOTHER event cannot take the wire
           // either (dropping there would create a step in the wrong block).
           const hoverGroup = this.groupAtPoint(b.x, b.y);
           const groupBlocked = !!hoverGroup && this.groupEventKey(hoverGroup) !== fromKey;
-          this.groupEls.forEach((frame, gid) => {
-            frame.classList.toggle('is-drop-blocked', gid === hoverGroup && groupBlocked);
-          });
+          const nextBlockedFrame = groupBlocked ? (this.groupEls.get(hoverGroup) || null) : null;
+          if (lastBlockedGroupFrame && lastBlockedGroupFrame !== nextBlockedFrame) {
+            lastBlockedGroupFrame.classList.remove('is-drop-blocked');
+          }
+          if (nextBlockedFrame && nextBlockedFrame !== lastBlockedGroupFrame) {
+            nextBlockedFrame.classList.add('is-drop-blocked');
+          }
+          lastBlockedGroupFrame = nextBlockedFrame;
+
           // Let the temp wire show the answer before the user releases.
-          const blocked = groupBlocked || !!(node && targetId && !this.stepsShareEvent(stepId, targetId));
+          const blocked = groupBlocked || (nextClass === 'is-drop-blocked');
           tmp.style.stroke = blocked ? 'var(--bp-wire-false)' : color;
         },
         end: (ev, cancelled) => {
@@ -1704,9 +1785,9 @@
       box.classList.remove('is-empty');
       box.innerHTML = items.map(item => `
         <button type="button" class="bp-event-chip${item.isEvent ? ' is-event' : ''}${this._focusEventKey === item.key ? ' is-active' : ''}"
-                data-event-key="${this.esc(item.key)}" style="--event-color:${item.color}"
+                data-event-key="${this.esc(item.key)}" style="--event-color:${this.esc(item.color)}"
                 title="«${this.esc(item.label)}»: ${item.count} step(s) — click to focus. Steps of one event never link to another event.">
-          <i class="${item.icon}"></i><span>${this.esc(item.label)}</span><b>${item.count}</b>
+          <i class="${this.esc(item.icon)}"></i><span>${this.esc(item.label)}</span><b>${item.count}</b>
         </button>`).join('');
       box.querySelectorAll('.bp-event-chip').forEach(btn => {
         btn.addEventListener('pointerdown', e => e.stopPropagation());
@@ -1928,8 +2009,10 @@
         },
         end: () => {
           moveSet.stepIds.forEach(id => this.nodeEls.get(id)?.classList.remove('is-dragging'));
-          this.world.querySelectorAll('.bp-group.is-drop-target')
-            .forEach(g => g.classList.remove('is-drop-target'));
+          if (this._dropGroupId) {
+            this.groupEls.get(this._dropGroupId)?.classList.remove('is-drop-target');
+            this._dropGroupId = null;
+          }
           if (moved) {
             let changed = false;
             // Membership re-evaluation only for single-node drags (keeps multi-move simple & predictable).
@@ -1962,16 +2045,17 @@
 
     highlightDropGroup(node) {
       const c = this.nodeCenter(node);
-      this.world.querySelectorAll('.bp-group.is-drop-target')
-        .forEach(g => g.classList.remove('is-drop-target'));
-      if (!c) return;
       const stepId = node.dataset.stepId;
-      const gid = this.groupAtPoint(c.x, c.y, stepId);
+      const gid = c ? this.groupAtPoint(c.x, c.y, stepId) : null;
       const cur = this.stepGroup.get(stepId) || null;
-      if ((gid || null) !== cur) {
-        if (gid) this.groupEls.get(gid)?.classList.add('is-drop-target');
-        // also flag the current group as "leaving"
+      const nextId = (gid && gid !== cur) ? gid : null;
+      if (this._dropGroupId && this._dropGroupId !== nextId) {
+        this.groupEls.get(this._dropGroupId)?.classList.remove('is-drop-target');
       }
+      if (nextId && this._dropGroupId !== nextId) {
+        this.groupEls.get(nextId)?.classList.add('is-drop-target');
+      }
+      this._dropGroupId = nextId;
     }
 
     commitMembershipFromPosition(stepId, node) {
@@ -2201,10 +2285,6 @@
     }
 
     // ---- marquee selection ------------------------------------
-    toScreenForWorld(wx, wy) {
-      const r = this.canvas.getBoundingClientRect();
-      return { x: r.left + this.view.x + wx * this.view.scale, y: r.top + this.view.y + wy * this.view.scale };
-    }
     clientToWorld(cx, cy) {
       const r = this.canvas.getBoundingClientRect();
       return { x: (cx - r.left - this.view.x) / this.view.scale, y: (cy - r.top - this.view.y) / this.view.scale };
@@ -2241,7 +2321,7 @@
           onGroup(frame, gid, inRect);
         });
         (this.bp.comments || []).forEach(c => {
-          const el = this.world.querySelector(`.bp-comment[data-comment-id="${c.id}"]`);
+          const el = this.findCommentEl(c.id);
           const inRect = !stepsOnly && this.rectsIntersect(rect, { x: c.x, y: c.y, w: c.w || 220, h: c.h || 120 });
           if (el) onComment(el, c, inRect);
         });
@@ -2316,7 +2396,7 @@
       this.nodeEls.forEach((node, id) => node.classList.toggle('is-selected', this.selected.has(id)));
       this.groupEls.forEach((frame, gid) => frame.classList.toggle('is-selected', this.selectedGroups.has(gid)));
       (this.bp.comments || []).forEach(c => {
-        const el = this.world.querySelector(`.bp-comment[data-comment-id="${c.id}"]`);
+        const el = this.findCommentEl(c.id);
         if (el) el.classList.toggle('is-selected', this.selectedComments.has(c.id));
       });
     }
@@ -2347,7 +2427,7 @@
         const cmt = (this.bp.comments || []).find(c => c.id === id);
         if (!sc || !cmt) return;
         cmt.x = sc.x + dx; cmt.y = sc.y + dy;
-        const el = this.world.querySelector(`.bp-comment[data-comment-id="${id}"]`);
+        const el = this.findCommentEl(id);
         if (el) { el.style.left = `${Math.round(cmt.x)}px`; el.style.top = `${Math.round(cmt.y)}px`; }
       });
       // Move each selected group's stored rect by the same delta. For groups

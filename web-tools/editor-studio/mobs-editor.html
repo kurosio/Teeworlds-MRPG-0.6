@@ -162,7 +162,7 @@
     const emptyMob = () => ({
       ID: 0,
       BotID: 0,
-      WorldID: 0,
+      WorldID: null,
       PositionX: 0,
       PositionY: 0,
       Debuffs: [],
@@ -205,7 +205,9 @@
       const m = emptyMob();
       m.ID = Number(row.ID || 0);
       m.BotID = Number(row.BotID || 0);
-      m.WorldID = Number(row.WorldID || 0);
+      m.WorldID = (row.WorldID === null || row.WorldID === undefined || String(row.WorldID).trim() === '')
+        ? null
+        : Number(row.WorldID);
       m.PositionX = Number(row.PositionX || 0);
       m.PositionY = Number(row.PositionY || 0);
       m.Debuffs = splitSet(row.Debuffs, DEBUFFS);
@@ -252,9 +254,11 @@
         return Number.isFinite(n) ? n : 0;
       });
 
+      const hasWorld = m.WorldID !== null && m.WorldID !== undefined && String(m.WorldID).trim() !== '' && Number.isFinite(Number(m.WorldID)) && Number(m.WorldID) >= 0;
+
       return {
         BotID: Number(m.BotID || 0),
-        WorldID: Number(m.WorldID || 0) > 0 ? Number(m.WorldID) : null,
+        WorldID: hasWorld ? Number(m.WorldID) : null,
         PositionX: Number(m.PositionX || 0),
         PositionY: Number(m.PositionY || 0),
         Debuffs: joinSet(m.Debuffs),
@@ -285,16 +289,18 @@
     };
 
     const formatWorld = (id) => {
+      if (id === null || id === undefined || String(id).trim() === '') return '—';
       const w = STATE.lookups.worlds.get(String(id)) || '';
-      return w ? w : (id ? `#${id}` : '—');
+      return w || `#${id}`;
     };
 
     const cloneData = EditorCore.utils.cloneData;
 
     const setActionButtons = (enabled) => {
-      const canCancel = enabled && !!DIRTY?.isDirty?.();
-      DOM.save.disabled = !enabled;
-      DOM.del.disabled = !enabled || !STATE.selectedId;
+      const canAct = enabled && !STATE.saving;
+      const canCancel = canAct && !!DIRTY?.isDirty?.();
+      DOM.save.disabled = !canAct;
+      DOM.del.disabled = !canAct || !STATE.selectedId;
       DOM.cancel.disabled = !canCancel;
       DOM.cancel.classList.toggle('hidden', !canCancel);
     };
@@ -318,12 +324,17 @@
     const applyClientFilters = (rows) => {
       const q = String(DOM.search.value || '').trim().toLowerCase();
       const mobFilter = Number(DOM.filterMob.value || 0);
-      const worldFilter = Number(DOM.filterWorld.value || 0);
+      const worldRaw = String(DOM.filterWorld.value ?? '');
+      const hasWorldFilter = worldRaw !== '';
+      const worldFilter = hasWorldFilter ? Number(worldRaw) : null;
       const bossFilter = DOM.filterBoss?.value || '';
 
       return rows.filter(r => {
         if (mobFilter > 0 && Number(r.BotID) !== mobFilter) return false;
-        if (worldFilter > 0 && Number(r.WorldID) !== worldFilter) return false;
+        if (hasWorldFilter) {
+          const rw = (r.WorldID === null || r.WorldID === undefined || String(r.WorldID).trim() === '') ? null : Number(r.WorldID);
+          if (rw !== worldFilter) return false;
+        }
         if (bossFilter === 'boss' && Number(r.Boss || 0) !== 1) return false;
         if (bossFilter === 'regular' && Number(r.Boss || 0) === 1) return false;
 
@@ -689,7 +700,7 @@
     };
 
     const selectMob = async (id, { confirmDirty = false } = {}) => {
-      if (!id) return;
+      if (!id || STATE.saving) return;
       if (id === STATE.selectedId && STATE.mob && confirmDirty) return;
       if (confirmDirty && !await canDiscardDirty()) return;
       try {
@@ -708,11 +719,11 @@
     };
 
     const newMob = async () => {
-      if (!await canDiscardDirty()) return;
+      if (STATE.saving || !await canDiscardDirty()) return;
       STATE.lastSelectedIdBeforeCreate = Number(STATE.selectedId || 0);
       STATE.selectedId = 0;
       STATE.mob = emptyMob();
-      if (Number(DOM.filterWorld?.value || 0) > 0) STATE.mob.WorldID = Number(DOM.filterWorld.value);
+      if (String(DOM.filterWorld?.value ?? '') !== '') STATE.mob.WorldID = Number(DOM.filterWorld.value);
       if (Number(DOM.filterMob?.value || 0) > 0) STATE.mob.BotID = Number(DOM.filterMob.value);
       STATE.persistedMob = null;
       DIRTY?.setClean();
@@ -725,61 +736,69 @@
     };
 
     const saveMob = async () => {
-      if (!STATE.mob) return;
+      if (STATE.saving || !STATE.mob) return;
       if (!Number(STATE.mob.BotID || 0)) {
         window.EditorCore.UI.toast('BotID is required', 'warning');
         return;
       }
       const payload = toPayload(STATE.mob);
 
+      STATE.saving = true;
+      setActionButtons(!!STATE.mob);
       try {
         if (STATE.selectedId) {
           await window.EditorCore.DBCrud.update(RESOURCE, STATE.selectedId, payload);
           window.EditorCore.UI.toast('Saved', 'success');
+          STATE.persistedMob = cloneData(STATE.mob);
+          DIRTY?.setClean();
+          await loadList({ reset: true });
         } else {
           const created = await window.EditorCore.DBCrud.create(RESOURCE, payload);
           window.EditorCore.UI.toast('Created', 'success');
           const newId = Number(created?.id || 0);
           STATE.lastSelectedIdBeforeCreate = 0;
+          DIRTY?.setClean();
           await loadList({ reset: true });
-          if (newId) await selectMob(newId);
-        }
-        // refresh list (keep selected)
-        await loadList({ reset: true });
-        if (STATE.selectedId) {
-          // ensure selected still exists and update title preview
-          const cur = STATE.list.find(x => Number(x.ID) === Number(STATE.selectedId));
-          if (cur) {
-            // keep
+          if (newId) {
+            STATE.saving = false;
+            await selectMob(newId, { confirmDirty: false });
           }
         }
         setHeader();
-        DIRTY?.setClean();
       } catch (e) {
         window.EditorCore.UI.toast(e.message || 'Save failed', 'error');
+      } finally {
+        STATE.saving = false;
+        setActionButtons(!!STATE.mob);
       }
     };
 
     const deleteMob = async () => {
-      if (!STATE.selectedId) return;
+      if (STATE.saving || !STATE.selectedId) return;
       const ok = await EditorCore.Page.confirm(`Delete the record ID=${STATE.selectedId}?`);
       if (!ok) return;
+      STATE.saving = true;
+      setActionButtons(!!STATE.mob);
       try {
         await window.EditorCore.DBCrud.remove(RESOURCE, STATE.selectedId);
         window.EditorCore.UI.toast('Deleted', 'success');
         STATE.selectedId = 0;
         STATE.mob = null;
+        STATE.persistedMob = null;
         DIRTY?.setClean();
         renderForm();
         setHeader();
         await loadList({ reset: true });
       } catch (e) {
         window.EditorCore.UI.toast(e.message || 'Delete failed', 'error');
+      } finally {
+        STATE.saving = false;
+        setActionButtons(!!STATE.mob);
       }
     };
 
     const cancelMobChanges = async () => {
-      if (!STATE.mob || !DIRTY?.isDirty?.()) return;
+      if (STATE.saving || !STATE.mob || !DIRTY?.isDirty?.()) return;
       if (!STATE.selectedId) {
         const fallbackId = Number(STATE.lastSelectedIdBeforeCreate || 0);
         if (fallbackId > 0) await selectMob(fallbackId);
@@ -810,6 +829,7 @@
       lastSelectedIdBeforeCreate: 0,
       mob: null,
       persistedMob: null,
+      saving: false,
       activeTab: 'basic',
       lookups: { bots: new Map(), worlds: new Map(), botSkins: new Map() },
       skinsApi: '',

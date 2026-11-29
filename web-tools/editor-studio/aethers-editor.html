@@ -136,9 +136,10 @@
       fieldOptions: fieldRenderOptions,
       dirty,
       transformList: (rows) => {
-        const world = Number(filterWorld?.value || 0);
-        if (!world) return rows;
-        return rows.filter(row => Number(row?.WorldID || 0) === world);
+        const raw = String(filterWorld?.value ?? '');
+        if (raw === '') return rows;
+        const world = Number(raw);
+        return rows.filter(row => row?.WorldID != null && row?.WorldID !== '' && Number(row.WorldID) === world);
       },
       defaults: () => ({
         Name: '',

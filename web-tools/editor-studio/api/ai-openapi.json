@@ -1613,17 +1613,17 @@
                             "steps": [
                               {
                                 "id": "start",
-                                "msg": [
-                                  {
-                                    "text": "You found the Rune Key!",
-                                    "delay": 0
-                                  }
-                                ],
                                 "components": [
                                   {
-                                    "type": "player_give_item",
+                                    "type": "message",
+                                    "delay": 0,
+                                    "chat": "You found the Rune Key!"
+                                  },
+                                  {
+                                    "type": "check_has_item",
                                     "item_id": 2000000101,
-                                    "value": 1
+                                    "required": 1,
+                                    "remove": false
                                   }
                                 ]
                               }
@@ -1647,7 +1647,8 @@
                         "data": {
                           "Name": "Rune Key",
                           "Description": "Opens the gate",
-                          "Type": "Quest"
+                          "Group": "Quest",
+                          "Type": "Default"
                         }
                       }
                     ]

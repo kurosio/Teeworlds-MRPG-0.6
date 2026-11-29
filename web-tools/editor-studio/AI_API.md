@@ -266,7 +266,8 @@ Dry-run анализ: прогоняет всю валидацию + вычис�
       "data": {
         "Name": "Ключ Стражника",
         "Description": "Открывает ворота цитадели.",
-        "Type": "Quest",
+        "Group": "Quest",
+        "Type": "Default",
         "Data": { "Icon": 14 }
       }
     },
@@ -281,9 +282,9 @@ Dry-run анализ: прогоняет всю валидацию + вычис�
           "steps": [
             {
               "id": "start",
-              "msg": [{ "text": "Возьми ключ и открой ворота!", "delay": 0 }],
               "components": [
-                { "type": "player_give_item", "item_id": "$guard_key", "value": 1 }
+                { "type": "message", "delay": 0, "chat": "Возьми ключ и открой ворота!" },
+                { "type": "check_has_item", "item_id": "$guard_key", "required": 1, "remove": false }
               ]
             }
           ]

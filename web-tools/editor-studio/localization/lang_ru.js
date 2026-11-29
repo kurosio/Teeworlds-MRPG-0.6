@@ -2809,5 +2809,6 @@ window.EditorCoreLocalization.register({
     "Config copied": "Конфиг скопирован",
     "Copy the config manually": "Скопируйте конфиг вручную",
     "Select at least one tab.": "Выберите хотя бы одну вкладку.",
+    "Board links": "Связи досок",
   },
 });

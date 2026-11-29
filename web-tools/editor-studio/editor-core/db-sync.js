@@ -260,6 +260,8 @@
     dungeons: 'Dungeons',
     quests: 'Quests',
     quest_bots: 'Quest steps',
+    quest_boards: 'Quest boards',
+    quest_board_links: 'Board links',
   };
 
   const ACTION_LABELS = {
@@ -672,7 +674,9 @@
       }
 
       const confirm = confirmInput?.value?.trim() || '';
-      if (confirm.toUpperCase() !== 'APPLY' && confirm.toUpperCase() !== 'APPLY') {
+      const localizedApply = String(window.EditorCore?.I18n?.t?.('Apply') || 'APPLY').trim().toUpperCase();
+      const applyWords = new Set(['APPLY', localizedApply]);
+      if (!applyWords.has(confirm.toUpperCase())) {
         toast('Type "Apply" to confirm.', 'error');
         confirmInput?.focus();
         return;
@@ -740,7 +744,7 @@
       } catch (err) {
         toast(err.message || 'Apply failed', 'error');
       } finally {
-        btnApply.disabled = false;
+        btnApply.disabled = !schemaOk || getUnappliedOperations().length === 0;
         btnApply.innerHTML = `<i class="fa-solid fa-play"></i><span>Apply to ${escapeHtml(targetInfo?.name || 'Target')}</span>`;
       }
     });
@@ -749,7 +753,10 @@
     const btnPullCheck = modal.querySelector('[data-sync-action="pull-check"]');
     const btnPullApply = modal.querySelector('[data-sync-action="pull-apply"]');
     const pullConfirmInput = $('pull-confirm');
-    const PULL_CONFIRM_WORDS = ['OVERWRITE', 'OVERWRITE'];
+    const getPullConfirmWords = () => {
+      const localizedOverwrite = String(window.EditorCore?.I18n?.t?.('Overwrite') || 'OVERWRITE').trim().toUpperCase();
+      return Array.from(new Set(['OVERWRITE', localizedOverwrite]));
+    };
     let pullData = null;   // last successful preview
     let pullBusy = false;
 
@@ -786,7 +793,7 @@
       const canApply = !!pullData?.comparison?.compatible && pending === 0 && hasTarget;
       $('pull-apply-form').style.display = canApply ? '' : 'none';
 
-      const confirmOk = PULL_CONFIRM_WORDS.includes((pullConfirmInput?.value || '').trim().toUpperCase());
+      const confirmOk = getPullConfirmWords().includes((pullConfirmInput?.value || '').trim().toUpperCase());
 
       btnPullCheck.disabled = pullBusy || pending > 0 || !hasTarget;
       btnPullApply.disabled = pullBusy || !canApply || !confirmOk;

@@ -243,6 +243,7 @@
       originalSelected: null,
       lastSelectedIdBeforeCreate: null,
       isDirty: false,
+      saving: false,
       filter: { world: '', type: '' },
       search: '',
       lookups: {
@@ -434,7 +435,10 @@
       WorldID: Number(m.WorldID || 0),
     });
 
-    const getWorldLabel = (id) => STATE.lookups.worlds.get(String(id || '')) || '';
+    const getWorldLabel = (id) => {
+      if (id === null || id === undefined || String(id).trim() === '') return '';
+      return STATE.lookups.worlds.get(String(id)) || '';
+    };
     const getCurrencyLabel = (id) => {
       const num = Number(id || 0);
       if (!num) return '—';
@@ -515,7 +519,7 @@
         if (fw && String(r.WorldID) !== fw) return false;
         if (ft && !typeArr.includes(ft)) return false;
         if (!search) return true;
-        const hay = `${r.ID} ${r.Name || ''} ${r.Currency || ''} ${r.WorldID || ''}`.toLowerCase();
+        const hay = `${r.ID} ${r.Name || ''} ${r.Currency || ''} ${r.WorldID ?? ''}`.toLowerCase();
         return hay.includes(search);
       });
 
@@ -867,7 +871,7 @@
         STATE.originalSelected = null;
       } else {
         const model = isNew ? emptyModel() : fromRow(row);
-        if (isNew && STATE.filter.world) model.WorldID = Number(STATE.filter.world || 0);
+        if (isNew && STATE.filter.world !== '') model.WorldID = Number(STATE.filter.world);
         STATE.selected = model;
         STATE.originalSelected = isNew ? null : JSON.parse(JSON.stringify(model));
         if (isNew) STATE.lastSelectedIdBeforeCreate = prevId;
@@ -882,7 +886,7 @@
     };
 
     const selectRow = async (id, { confirmDirty = true } = {}) => {
-      if (!id) return;
+      if (!id || STATE.saving) return;
       if (String(id) === String(STATE.selectedId) && STATE.selected) return;
       if (confirmDirty && !await canDiscardDirty()) return;
       try {
@@ -941,34 +945,47 @@
     };
 
     const save = async () => {
-      if (!STATE.selected) return;
+      if (STATE.saving || !STATE.selected) return;
       const payload = toPayload(STATE.selected);
+      STATE.saving = true;
+      els.save.disabled = true;
+      els.del.disabled = true;
       try {
-        els.save.disabled = true;
         setStatus('Saving…');
         if (STATE.selectedId) {
           await EditorCore.DBCrud.update(RESOURCE, STATE.selectedId, payload);
           EditorCore.UI.toast('Saved', 'success');
+          STATE.originalSelected = JSON.parse(JSON.stringify(STATE.selected));
+          markDirty(false);
+          await loadRows();
         } else {
           const created = await EditorCore.DBCrud.create(RESOURCE, payload);
           EditorCore.UI.toast('Created', 'success');
+          markDirty(false);
           await loadRows();
-          if (created?.id) await selectRow(created.id);
+          if (created?.id) {
+            STATE.saving = false;
+            await selectRow(created.id, { confirmDirty: false });
+          }
         }
-        markDirty(false);
-        await loadRows();
         setStatus('');
       } catch (e) {
         setStatus(String(e?.message || e), 'err');
-        els.save.disabled = false;
+      } finally {
+        STATE.saving = false;
+        els.del.disabled = !STATE.selectedId;
+        markDirty(STATE.isDirty);
       }
     };
 
     const remove = async () => {
-      if (!STATE.selectedId) return;
+      if (STATE.saving || !STATE.selectedId) return;
       // Текст собирается через I18n.t, чтобы подстановка номера не мешала
       // переводу подтверждения («Delete warehouse #12?»).
       if (!await EditorCore.Page.confirm(EditorCore.I18n.t('Delete warehouse #{0}?', [STATE.selectedId]))) return;
+      STATE.saving = true;
+      els.save.disabled = true;
+      els.del.disabled = true;
       try {
         setStatus('Deleting…');
         await EditorCore.DBCrud.remove(RESOURCE, STATE.selectedId);
@@ -978,6 +995,10 @@
         setStatus('');
       } catch (e) {
         setStatus(String(e?.message || e), 'err');
+      } finally {
+        STATE.saving = false;
+        els.del.disabled = !STATE.selectedId;
+        markDirty(STATE.isDirty);
       }
     };
 
@@ -1042,7 +1063,13 @@
     (async () => {
       await loadLookups();
       await loadRows();
-      setSelected(null, false);
+      if (EditorCore.DeepLink?.active) {
+        const linked = await EditorCore.DeepLink.resolveRow(RESOURCE, STATE.rows);
+        if (linked) setSelected(linked, false);
+        else setSelected(null, false);
+      } else {
+        setSelected(null, false);
+      }
       setStatus('');
     })();
   </script>

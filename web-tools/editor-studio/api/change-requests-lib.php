@@ -237,23 +237,6 @@ function cr_delete(string $id): void
     $stmt->execute([$id]);
 }
 
-/**
- * @return list<array> newest first
- * @deprecated Полная загрузка всех запросов в память. Оставлена для
- * совместимости; новый код использует cr_query_list()/cr_counts_by_status().
- */
-function cr_all(): array
-{
-    $out = [];
-    foreach (store_db()->query('SELECT payload FROM change_requests ORDER BY created_at DESC, id DESC') as $row) {
-        $data = json_decode((string)$row['payload'], true);
-        if (is_array($data)) {
-            $out[] = $data;
-        }
-    }
-    return $out;
-}
-
 /** Экранирование пользовательского текста для LIKE … ESCAPE '\'. */
 function cr_like_escape(string $value): string
 {
@@ -991,7 +974,7 @@ function cr_describe_ref(CrLookup $lookup, string $table, mixed $value, array $t
 {
     if ($value === null || $value === '' || !is_numeric($value)) return null;
     $id = (int)$value;
-    if ($id <= 0) return null;
+    if ($table === 'tw_worlds' ? $id < 0 : $id <= 0) return null;
     if (is_guest_temp_id($id)) {
         return [
             'id' => $id, 'temp' => true, 'exists' => isset($tempLabels[$id]),

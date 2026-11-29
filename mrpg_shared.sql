@@ -50,7 +50,7 @@ INSERT INTO `enum_behavior_mobs` (`ID`, `Behavior`) VALUES
 CREATE TABLE `enum_effects_list` (
   `ID` int(11) NOT NULL,
   `Name` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL
-) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 --
 -- Dumping data for table `enum_effects_list`
@@ -70,7 +70,7 @@ INSERT INTO `enum_effects_list` (`ID`, `Name`) VALUES
 CREATE TABLE `enum_professions` (
   `ID` int(11) NOT NULL,
   `Name` varchar(64) NOT NULL
-) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 --
 -- Dumping data for table `enum_professions`
@@ -146,7 +146,7 @@ CREATE TABLE `tw_accounts_bans` (
   `BannedSince` timestamp NULL DEFAULT current_timestamp(),
   `BannedUntil` timestamp NOT NULL DEFAULT current_timestamp(),
   `Reason` varchar(512) CHARACTER SET utf8mb3 COLLATE utf8mb3_general_ci NOT NULL DEFAULT 'No Reason Given'
-) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 -- --------------------------------------------------------
 
@@ -232,7 +232,7 @@ CREATE TABLE `tw_accounts_professions` (
   `ProfessionID` int(11) NOT NULL,
   `Data` longtext NOT NULL,
   `UserID` int(11) NOT NULL
-) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 -- --------------------------------------------------------
 
@@ -271,7 +271,7 @@ CREATE TABLE `tw_accounts_skill_tree` (
   `SkillID` int(11) NOT NULL,
   `LevelIndex` int(11) NOT NULL,
   `OptionIndex` int(11) NOT NULL
-) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 -- --------------------------------------------------------
 
@@ -287,7 +287,7 @@ CREATE TABLE `tw_achievements` (
   `Name` varchar(32) NOT NULL,
   `Reward` varchar(256) DEFAULT NULL,
   `AchievementPoint` int(11) NOT NULL
-) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 --
 -- Dumping data for table `tw_achievements`
@@ -1159,7 +1159,7 @@ CREATE TABLE `tw_dungeons_door` (
   `PosY` int(11) NOT NULL,
   `BotID` int(11) NOT NULL,
   `DungeonID` int(11) NOT NULL
-) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 --
 -- Dumping data for table `tw_dungeons_door`
@@ -1186,7 +1186,7 @@ CREATE TABLE `tw_dungeons_records` (
   `UserID` int(11) NOT NULL,
   `DungeonID` int(11) NOT NULL,
   `Time` int(11) NOT NULL
-) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 -- --------------------------------------------------------
 
@@ -1705,7 +1705,7 @@ CREATE TABLE `tw_quests_board_list` (
   `ID` int(11) NOT NULL,
   `QuestID` int(11) NOT NULL,
   `DailyBoardID` int(11) NOT NULL
-) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 --
 -- Dumping data for table `tw_quests_board_list`
@@ -1831,7 +1831,7 @@ CREATE TABLE `tw_quest_boards` (
   `PosX` int(11) NOT NULL,
   `PosY` int(11) NOT NULL,
   `WorldID` int(11) NOT NULL
-) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 --
 -- Dumping data for table `tw_quest_boards`
@@ -1854,7 +1854,7 @@ CREATE TABLE `tw_rhythm_records` (
   `WorldID` int(11) NOT NULL,
   `Difficulty` varchar(64) NOT NULL DEFAULT 'Default',
   `Score` int(11) NOT NULL DEFAULT 0
-) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 -- --------------------------------------------------------
 
@@ -1907,7 +1907,7 @@ CREATE TABLE `tw_skills_tree` (
   `ModType` int(11) NOT NULL,
   `ModValue` int(11) NOT NULL,
   `PriceSP` int(11) DEFAULT 0
-) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 --
 -- Dumping data for table `tw_skills_tree`
@@ -2070,7 +2070,7 @@ CREATE TABLE `tw_worlds` (
   `RespawnWorldID` int(11) NOT NULL,
   `JailWorldID` int(11) NOT NULL,
   `RequiredLevel` int(11) NOT NULL DEFAULT 1
-) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 --
 -- Dumping data for table `tw_worlds`
@@ -2374,7 +2374,7 @@ ALTER TABLE `tw_items_list`
 ALTER TABLE `tw_quests_board_list`
   ADD PRIMARY KEY (`ID`),
   ADD KEY `tw_quests_board_list_ibfk_1` (`DailyBoardID`),
-  ADD KEY `tw_quests_board_list_ibfk_2` (`QuestID`);
+  ADD UNIQUE KEY `tw_quests_board_list_ibfk_2` (`QuestID`);
 
 --
 -- Indexes for table `tw_quests_list`

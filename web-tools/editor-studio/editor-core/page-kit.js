@@ -149,7 +149,7 @@
 
     if (title) {
       const heading = document.createElement('h2');
-      heading.textContent = title;
+      heading.textContent = t(title);
       box.appendChild(heading);
     }
     const text = document.createElement('p');
