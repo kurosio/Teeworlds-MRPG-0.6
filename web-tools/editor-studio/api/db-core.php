@@ -337,11 +337,11 @@ function editor_audit(string $action, string $requestId = '', array $detail = []
                 'token_id' => (string)($tokenActor['token']['id'] ?? ''),
                 'token_name' => (string)($tokenActor['token']['name'] ?? ''),
             ], $detail);
-        } elseif (session_status() === PHP_SESSION_ACTIVE && !empty($_SESSION['editor_studio_auth'])) {
+        } elseif (editor_session_is_loaded() && !empty($_SESSION['editor_studio_auth'])) {
             $role = EDITOR_ROLE_ADMIN;
             $actorId = (string)($_SESSION['editor_studio_user'] ?? 'admin');
             $actorName = $actorId;
-        } elseif (session_status() === PHP_SESSION_ACTIVE && !empty($_SESSION['editor_studio_guest'])) {
+        } elseif (editor_session_is_loaded() && !empty($_SESSION['editor_studio_guest'])) {
             $account = editor_guest_user();
             $role = EDITOR_ROLE_GUEST;
             $actorId = (string)($account['id'] ?? ($_SESSION['editor_studio_guest_user'] ?? ''));
@@ -412,10 +412,33 @@ function editor_session_mark_login(): void
     $GLOBALS['EDITOR_SESSION_EXPIRED'] = false;
 }
 
+/** True while the PHP session is active or after its read-only state was kept in memory via editor_release_session_lock(). */
+function editor_session_is_loaded(): bool
+{
+    return session_status() === PHP_SESSION_ACTIVE
+        || !empty($GLOBALS['EDITOR_SESSION_RELEASED'])
+        || ((PHP_SAPI === 'cli' || getenv('EDITOR_STUDIO_TEST') === '1') && isset($_SESSION) && is_array($_SESSION) && $_SESSION !== []);
+}
+
+/**
+ * Releases PHP's exclusive session file lock once authentication/CSRF checks are
+ * complete so concurrent read-only API requests run in parallel instead of queuing.
+ */
+function editor_release_session_lock(): void
+{
+    if (PHP_SAPI === 'cli' || getenv('EDITOR_STUDIO_TEST') === '1') {
+        return;
+    }
+    if (session_status() === PHP_SESSION_ACTIVE && empty($GLOBALS['EDITOR_SESSION_RELEASED'])) {
+        $GLOBALS['EDITOR_SESSION_RELEASED'] = true;
+        @session_write_close();
+    }
+}
+
 /** Момент (ISO), когда текущая авторизованная сессия истечёт. */
 function editor_session_expires_at(?array $cfg = null): ?string
 {
-    if (session_status() !== PHP_SESSION_ACTIVE || empty($_SESSION['_es_created'])) {
+    if (!editor_session_is_loaded() || empty($_SESSION['_es_created'])) {
         return null;
     }
     $limits = editor_session_limits($cfg);
@@ -487,6 +510,7 @@ function start_editor_session(?array $cfg = null): void
         'samesite'  => 'Strict',
     ]);
 
+    $GLOBALS['EDITOR_SESSION_RELEASED'] = false;
     session_start();
     editor_session_enforce_lifetime($cfg);
 }
@@ -502,11 +526,14 @@ function start_editor_session(?array $cfg = null): void
 /** Текущий CSRF-токен сессии (создаётся при первом обращении). */
 function editor_csrf_token(): string
 {
-    if (session_status() !== PHP_SESSION_ACTIVE) {
+    if (!editor_session_is_loaded()) {
         return '';
     }
     $token = (string)($_SESSION['editor_studio_csrf'] ?? '');
     if (preg_match('/^[a-f0-9]{64}$/', $token) !== 1) {
+        if (session_status() !== PHP_SESSION_ACTIVE) {
+            return '';
+        }
         $token = bin2hex(random_bytes(32));
         $_SESSION['editor_studio_csrf'] = $token;
     }
@@ -846,7 +873,7 @@ function editor_guest_user(?array $cfg = null): ?array
     if ($tokenActor !== null) {
         return $tokenActor['account'];
     }
-    if (session_status() !== PHP_SESSION_ACTIVE) {
+    if (!editor_session_is_loaded()) {
         return null;
     }
     if (!isset($_SESSION['editor_studio_guest']) || $_SESSION['editor_studio_guest'] !== true) {
@@ -888,11 +915,6 @@ function editor_guest_write_resources_current(?array $cfg = null): array
     return editor_guest_write_resources(editor_guest_pages($cfg));
 }
 
-function guest_can_write_resource(string $resource, ?array $cfg = null): bool
-{
-    return in_array($resource, editor_guest_write_resources_current($cfg), true);
-}
-
 function guest_can_read_resource(string $resource, ?array $cfg = null): bool
 {
     return in_array($resource, editor_guest_read_resources_current($cfg), true);
@@ -901,7 +923,7 @@ function guest_can_read_resource(string $resource, ?array $cfg = null): bool
 /** Returns 'admin', 'guest' or null for the current session. */
 function editor_session_role(?array $cfg = null): ?string
 {
-    if (session_status() !== PHP_SESSION_ACTIVE) {
+    if (!editor_session_is_loaded()) {
         return null;
     }
     if (isset($_SESSION['editor_studio_auth']) && $_SESSION['editor_studio_auth'] === true) {
@@ -928,12 +950,6 @@ function editor_guest_key(): string
 function editor_network_guest_only(): bool
 {
     return (bool)($GLOBALS['EDITOR_NETWORK_GUEST_ONLY'] ?? false);
-}
-
-function ensure_editor_auth(): void
-{
-    start_editor_session(load_cfg(false));
-    ensure_editor_role([EDITOR_ROLE_ADMIN]);
 }
 
 /**
@@ -1202,14 +1218,6 @@ function network_policy_error(array $cfg): ?string
 
     // Local-only mode
     return ip_is_loopback(get_request_ip($cfg)) ? null : 'API редактора доступен только с localhost';
-}
-
-function enforce_network_policy(array $cfg): void
-{
-    $error = network_policy_error($cfg);
-    if ($error !== null) {
-        respond(['ok' => false, 'error' => $error], 403);
-    }
 }
 
 // ── Scoped AI Bearer Tokens ─────────────────────────────────────────────────

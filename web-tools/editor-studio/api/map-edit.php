@@ -56,22 +56,6 @@ function map_edit_resolve(string $root, string $relative): ?string
     return ddnet_map_resolve($root, $relative);
 }
 
-function map_edit_u32(string $bytes, int $offset): int
-{
-    return ddnet_u32($bytes, $offset);
-}
-
-function map_edit_i32(string $bytes, int $offset): int
-{
-    return ddnet_i32($bytes, $offset);
-}
-
-/** Expand CTile m_Skip data into semantic [index, flags, reserved] cells. */
-function map_edit_expand_tiles(string $plain, int $count, int $version): string
-{
-    return ddnet_expand_tiles($plain, $count, $version);
-}
-
 /** Switch layer is CSwitchTileExtra per cell: number, type, flags, delay. */
 function map_edit_expand_switch(string $plain, int $count): string
 {
@@ -180,6 +164,7 @@ function map_edit_assert_tile_only_change(array $before, array $after, array $al
 }
 
 map_edit_guard();
+editor_release_session_lock();
 $worldRaw = $_GET['world'] ?? '';
 $worldId = is_scalar($worldRaw) ? filter_var((string)$worldRaw, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]) : false;
 if ($worldId === false) map_edit_fail('bad_world', 'Некорректный номер мира.', 400);
@@ -203,7 +188,7 @@ if (!is_string($newBytes) || $newBytes === '' || strlen($newBytes) > MAP_EDIT_MA
     map_edit_fail('map_empty', 'Файл карты пуст или превышает лимит записи 48 МиБ.', 413);
 }
 try {
-    $newMapInfo = map_edit_validate_datafile($newBytes);
+    ddnet_parse_header($newBytes, MAP_EDIT_MAX_BYTES);
 } catch (Throwable $e) {
     map_edit_fail('map_invalid', $e->getMessage(), 400);
 }
@@ -248,6 +233,12 @@ try {
     if (hash_equals(hash('sha256', $oldBytes), hash('sha256', $newBytes))) {
         flock($lock, LOCK_UN); fclose($lock);
         respond(['ok' => true, 'changed' => false, 'sha256' => $expectedHash, 'tiles' => 0, 'switch_tiles' => 0]);
+    }
+    try {
+        $newMapInfo = map_edit_validate_datafile($newBytes);
+    } catch (Throwable $e) {
+        flock($lock, LOCK_UN); fclose($lock);
+        map_edit_fail('map_invalid', $e->getMessage(), 400);
     }
     $oldMapInfo = map_edit_validate_datafile($oldBytes);
     $tileChanges = map_edit_assert_tile_only_change($oldMapInfo, $newMapInfo, $allowedTileIds);

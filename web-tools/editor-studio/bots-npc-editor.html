@@ -264,8 +264,12 @@
     };
 
     /** Value from lookup map */
-    const lookupLabel = (map, id, fallback = '—') =>
-      (id && map.get(String(id))) || fallback;
+    const lookupLabel = (map, id, fallback = '—', { allowZero = false } = {}) => {
+      if (id === null || id === undefined || String(id).trim() === '') return fallback;
+      const n = Number(id);
+      if (!Number.isFinite(n) || (allowZero ? n < 0 : n <= 0)) return fallback;
+      return map.get(String(n)) || fallback;
+    };
 
     /* ═══════════════════════════════════════════════════
        DOM CACHING
@@ -305,11 +309,12 @@
       empty: () => ({
         ID: 0, BotID: 0, PosX: 0, PosY: 0,
         GiveQuestID: 0, DialogData: [],
-        Function: -1, Static: 0, Emote: '', WorldID: 0,
+        Function: -1, Static: 0, Emote: '', WorldID: null,
       }),
 
       fromRow(row) {
         if (!row) return this.empty();
+        const hasWorld = row.WorldID !== null && row.WorldID !== undefined && String(row.WorldID).trim() !== '';
         return {
           ID:           num(row.ID),
           BotID:        num(row.BotID),
@@ -320,13 +325,14 @@
           Function:     num(row.Function, -1),
           Static:       num(row.Static) ? 1 : 0,
           Emote:        row.Emote || '',
-          WorldID:      num(row.WorldID),
+          WorldID:      hasWorld ? num(row.WorldID) : null,
         };
       },
 
       toPayload(m) {
         const questId = num(m.GiveQuestID);
-        const worldId = num(m.WorldID);
+        const hasWorld = m.WorldID !== null && m.WorldID !== undefined && String(m.WorldID).trim() !== '' && Number.isFinite(Number(m.WorldID));
+        const worldId = hasWorld ? num(m.WorldID) : -1;
         const dialog  = Array.isArray(m.DialogData) ? m.DialogData : [];
         return {
           BotID:        num(m.BotID),
@@ -337,7 +343,7 @@
           Function:     num(m.Function, -1),
           Static:       m.Static ? 1 : 0,
           Emote:        m.Emote || null,
-          WorldID:      worldId > 0 ? worldId : null,
+          WorldID:      worldId >= 0 ? worldId : null,
         };
       },
     };
@@ -352,6 +358,7 @@
       prevSelectedId: 0,   // for canceling creation
       model:          null,
       snapshot:       null, // saved copy for cancellation
+      saving:         false,
       skinsApi:       '',
 
       lookups: {
@@ -379,9 +386,9 @@
 
       /** Toolbar buttons */
       syncButtons() {
-        const hasModel  = !!state.model;
+        const hasModel  = !!state.model && !state.saving;
         const isDirty   = dirty.isDirty?.() ?? false;
-        const persisted = !!state.selectedId;
+        const persisted = !!state.selectedId && !state.saving;
 
         if (DOM.btnSave)   DOM.btnSave.disabled   = !hasModel;
         if (DOM.btnDelete) DOM.btnDelete.disabled  = !persisted;
@@ -401,7 +408,7 @@
         }
         const m = state.model;
         const botName = lookupLabel(state.lookups.bots, m.BotID, m.BotID ? `Bot #${m.BotID}` : 'New NPC');
-        const world   = lookupLabel(state.lookups.worlds, m.WorldID, '—');
+        const world   = lookupLabel(state.lookups.worlds, m.WorldID, '—', { allowZero: true });
         const idLabel = state.selectedId ? `ID ${state.selectedId}` : 'New record';
 
         if (DOM.title)    DOM.title.textContent    = botName;
@@ -443,9 +450,10 @@
         }
 
         const q = String(DOM.search?.value || '').trim().toLowerCase();
-        const worldFilter = String(DOM.filterWorld?.value || '');
+        const worldFilter = String(DOM.filterWorld?.value ?? '');
         const filtered = rows.filter((r) => {
-          if (worldFilter && String(r.WorldID || '') !== worldFilter) return false;
+          const rowWorld = (r.WorldID === null || r.WorldID === undefined || String(r.WorldID).trim() === '') ? '' : String(r.WorldID);
+          if (worldFilter !== '' && rowWorld !== worldFilter) return false;
           if (!q) return true;
           return this._matchRow(r, q);
         });
@@ -488,7 +496,7 @@
       _rowHtml(row) {
         const active  = num(row.ID) === num(state.selectedId);
         const bot     = lookupLabel(state.lookups.bots,   row.BotID,       `Bot #${row.BotID || '—'}`);
-        const world   = lookupLabel(state.lookups.worlds, row.WorldID,     '—');
+        const world   = lookupLabel(state.lookups.worlds, row.WorldID,     '—', { allowZero: true });
         const quest   = lookupLabel(state.lookups.quests, row.GiveQuestID, '');
         const skin    = this._skinThumb(row.BotID);
         const activeCls = active ? 'editor-row-active' : '';
@@ -623,6 +631,7 @@
       canDiscardDirty: () => EditorCore.Page.confirmDiscard(() => dirty?.isDirty?.()),
 
       async select(row, { confirmDirty = false } = {}) {
+        if (state.saving) return;
         if (row && num(row.ID) === num(state.selectedId) && state.model && confirmDirty) return;
         if (confirmDirty && !await this.canDiscardDirty()) return;
         state.selectedId = row ? num(row.ID) : 0;
@@ -634,11 +643,11 @@
       },
 
       async createNew() {
-        if (!await this.canDiscardDirty()) return;
+        if (state.saving || !await this.canDiscardDirty()) return;
         state.prevSelectedId = num(state.selectedId);
         state.selectedId = 0;
         state.model      = Model.empty();
-        if (DOM.filterWorld?.value) state.model.WorldID = num(DOM.filterWorld.value);
+        if (DOM.filterWorld && DOM.filterWorld.value !== '') state.model.WorldID = num(DOM.filterWorld.value);
         state.snapshot   = null;
         dirty.setClean();
         Forms.mount();
@@ -646,7 +655,7 @@
       },
 
       cancelChanges() {
-        if (!state.model || !dirty.isDirty?.()) return;
+        if (state.saving || !state.model || !dirty.isDirty?.()) return;
 
         // Cancel new record creation
         if (!state.selectedId) {
@@ -667,7 +676,9 @@
       },
 
       async save() {
-        if (!state.model) return;
+        if (state.saving || !state.model) return;
+        state.saving = true;
+        UI.syncButtons();
         UI.setStatus('Saving…');
         try {
           const payload = Model.toPayload(state.model);
@@ -688,11 +699,16 @@
           await this.loadList();
         } catch (err) {
           this._handleError(err, 'Could not save');
+        } finally {
+          state.saving = false;
+          UI.syncButtons();
         }
       },
 
       async remove() {
-        if (!state.selectedId || !await EditorCore.Page.confirm('Delete the record?')) return;
+        if (state.saving || !state.selectedId || !await EditorCore.Page.confirm('Delete the record?')) return;
+        state.saving = true;
+        UI.syncButtons();
         UI.setStatus('Deleting…');
         try {
           await EditorCore.DBCrud.remove(TABLE, state.selectedId);
@@ -702,6 +718,9 @@
           await this.loadList();
         } catch (err) {
           this._handleError(err, 'Could not delete');
+        } finally {
+          state.saving = false;
+          UI.syncButtons();
         }
       },
 

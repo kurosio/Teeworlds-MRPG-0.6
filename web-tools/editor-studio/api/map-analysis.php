@@ -67,22 +67,6 @@ function ai_map_tele_tile_catalog(): array
     ];
 }
 
-/** Canonical visual layer semantic categories. */
-function ai_map_visual_category_catalog(): array
-{
-    return [
-        'architecture' => 'Архитектура: стены, крыши, дома, замки, мосты, заборы, колонны, городские тайлсеты',
-        'interior' => 'Интерьер: фоновые стены помещений, мебель, окна, ковры, внутренний декор',
-        'terrain' => 'Рельеф и земля: трава, камень, пустыня, снег, почва, скалы, основные тайлсеты ландшафта',
-        'nature' => 'Природа: деревья, кусты, листва, цветы, дудадсы растительности',
-        'water' => 'Вода и жидкости: реки, озёра, море, водопады, лава',
-        'props' => 'Предметы и декор: вывески, факелы, ящики, статуи, флаги, рыночные лавки',
-        'lighting_fx' => 'Освещение и эффекты: лучи солнца, свечение, тени, туман, оверлеи',
-        'sky_bg' => 'Небо и дальний фон (parallax != 100%, облака, солнце, горы на горизонте)',
-        'other' => 'Прочие визуальные слои',
-    ];
-}
-
 /** Canonical recognized structure kinds returned by semantic map analysis. */
 function ai_map_structure_kinds_catalog(): array
 {

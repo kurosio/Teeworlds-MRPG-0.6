@@ -492,6 +492,7 @@ try {
     guest_action_guard($ROLE, $action, ['list', 'get_one', 'get_config']);
     // Запись конфигурации — только JSON-POST с этого же узла (см. db-core.php).
     guard_write_actions($action, ['save_config', 'test_map_api']);
+    editor_release_session_lock();
     if (isset($handlers[$action])) {
         $handlers[$action]();
     } else {

@@ -248,16 +248,18 @@
       persistedVoucher: null,
       form: null,
       itemsRootBound: false,
+      saving: false,
       _closeDrawer: () => {},
     };
 
     const setDirtyUi = (enabled) => {
-      const canCancel = enabled && !!DIRTY?.isDirty?.();
-      DOM.save.disabled = !enabled;
+      const canAct = enabled && !STATE.saving;
+      const canCancel = canAct && !!DIRTY?.isDirty?.();
+      DOM.save.disabled = !canAct;
       DOM.cancel.disabled = !canCancel;
       DOM.cancel.classList.toggle('hidden', !canCancel);
-      DOM.pickDate.disabled = !enabled;
-      DOM.del.disabled = !enabled || !STATE.selectedId;
+      DOM.pickDate.disabled = !canAct;
+      DOM.del.disabled = !canAct || !STATE.selectedId;
     };
 
     const setHeader = () => {
@@ -476,6 +478,7 @@
     };
 
     const selectVoucher = async (id, { confirmDirty = true } = {}) => {
+      if (STATE.saving) return;
       if (id && id === STATE.selectedId && STATE.voucher) return;
       if (confirmDirty && !await canDiscardDirty()) return;
       STATE.selectedId = id;
@@ -492,7 +495,7 @@
     };
 
     const newVoucher = async () => {
-      if (!await canDiscardDirty()) return;
+      if (STATE.saving || !await canDiscardDirty()) return;
       STATE.lastSelectedIdBeforeCreate = Number(STATE.selectedId || 0);
       STATE.selectedId = 0;
       STATE.voucher = emptyVoucher();
@@ -505,7 +508,7 @@
     };
 
     const saveVoucher = async () => {
-      if (!STATE.voucher) return;
+      if (STATE.saving || !STATE.voucher) return;
       // pull latest data from runtimes
       const v = STATE.form.getData();
       const payload = toPayload(v);
@@ -513,23 +516,41 @@
         window.EditorCore.UI.toast('Enter the voucher code', 'error');
         return;
       }
-      if (STATE.selectedId) {
-        // DBCrud auto-records for sync
-        await window.EditorCore.DBCrud.update(RESOURCE, STATE.selectedId, payload);
-        window.EditorCore.UI.toast('Saved', 'success');
-      } else {
-        const created = await window.EditorCore.DBCrud.create(RESOURCE, payload);
-        STATE.selectedId = Number(created.id || 0);
-        STATE.lastSelectedIdBeforeCreate = 0;
-        window.EditorCore.UI.toast('Created', 'success');
+      STATE.saving = true;
+      setDirtyUi(!!STATE.voucher);
+      try {
+        if (STATE.selectedId) {
+          // DBCrud auto-records for sync
+          await window.EditorCore.DBCrud.update(RESOURCE, STATE.selectedId, payload);
+          window.EditorCore.UI.toast('Saved', 'success');
+          STATE.persistedVoucher = (typeof structuredClone === 'function')
+            ? structuredClone(STATE.voucher)
+            : JSON.parse(JSON.stringify(STATE.voucher));
+          DIRTY?.setClean();
+          await loadList();
+        } else {
+          const created = await window.EditorCore.DBCrud.create(RESOURCE, payload);
+          STATE.selectedId = Number(created.id || 0);
+          STATE.lastSelectedIdBeforeCreate = 0;
+          window.EditorCore.UI.toast('Created', 'success');
+          DIRTY?.setClean();
+          await loadList();
+          if (STATE.selectedId) {
+            STATE.saving = false;
+            await selectVoucher(STATE.selectedId, { confirmDirty: false });
+          }
+        }
+        setHeader();
+      } catch (err) {
+        window.EditorCore.UI.toast(err?.message || 'Save failed', 'error');
+      } finally {
+        STATE.saving = false;
+        setDirtyUi(!!STATE.voucher);
       }
-      await loadList();
-      if (STATE.selectedId) await selectVoucher(STATE.selectedId);
-      DIRTY?.setClean();
     };
 
     const cancelVoucherChanges = async () => {
-      if (!STATE.voucher || !DIRTY?.isDirty?.()) return;
+      if (STATE.saving || !STATE.voucher || !DIRTY?.isDirty?.()) return;
       if (!STATE.selectedId) {
         const fallbackId = Number(STATE.lastSelectedIdBeforeCreate || 0);
         if (fallbackId > 0) {
@@ -555,21 +576,31 @@
     };
 
     const deleteVoucher = async () => {
-      if (!STATE.selectedId) return;
+      if (STATE.saving || !STATE.selectedId) return;
       const id = STATE.selectedId;
       const label = STATE.voucher?.Code ? `«${STATE.voucher.Code}» (#${id})` : `#${id}`;
       if (!await EditorCore.Page.confirm(`Delete voucher ${label}?`)) return;
       if (STATE.selectedId !== id) return;
-      // DBCrud auto-records for sync
-      await window.EditorCore.DBCrud.remove(RESOURCE, id);
-      window.EditorCore.UI.toast('Deleted', 'success');
-      STATE.selectedId = 0;
-      STATE.voucher = null;
-      DOM.formRoot.innerHTML = '';
-      DOM.itemsRoot.innerHTML = '';
-      DIRTY?.setClean();
-      setHeader();
-      await loadList();
+      STATE.saving = true;
+      setDirtyUi(!!STATE.voucher);
+      try {
+        // DBCrud auto-records for sync
+        await window.EditorCore.DBCrud.remove(RESOURCE, id);
+        window.EditorCore.UI.toast('Deleted', 'success');
+        STATE.selectedId = 0;
+        STATE.voucher = null;
+        STATE.persistedVoucher = null;
+        DOM.formRoot.innerHTML = '';
+        DOM.itemsRoot.innerHTML = '';
+        DIRTY?.setClean();
+        setHeader();
+        await loadList();
+      } catch (err) {
+        window.EditorCore.UI.toast(err?.message || 'Delete failed', 'error');
+      } finally {
+        STATE.saving = false;
+        setDirtyUi(!!STATE.voucher);
+      }
     };
 
     const pickDate = () => {
@@ -598,11 +629,7 @@
 
     // Wiring
     DOM.refresh.addEventListener('click', loadList);
-    DOM.search.addEventListener('input', () => {
-      // lightweight debounce
-      clearTimeout(DOM.search.__t);
-      DOM.search.__t = setTimeout(loadList, 200);
-    });
+    DOM.search.addEventListener('input', EditorCore.utils.debounce(loadList, 200));
     DOM.filterMulti?.addEventListener('change', renderList);
     DOM.filterStatus?.addEventListener('change', renderList);
     DOM.newBtn.addEventListener('click', newVoucher);
@@ -622,7 +649,12 @@
       try {
         await showDbStatus();
         await loadList();
-        if (!STATE.voucher && STATE.list.length) {
+        if (EditorCore.DeepLink?.active) {
+          const rawRows = STATE.list.map((v) => ({ ID: v.ID, ...v }));
+          const linked = await EditorCore.DeepLink.resolveRow(RESOURCE, rawRows);
+          if (linked) await selectVoucher(Number(linked.ID), { confirmDirty: false });
+          else setHeader();
+        } else if (!STATE.voucher && STATE.list.length) {
           await selectVoucher(STATE.list[0].ID, { confirmDirty: false });
         } else {
           setHeader();

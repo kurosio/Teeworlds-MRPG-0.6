@@ -38,11 +38,11 @@ function db_history_now(): string
  */
 function db_history_actor(): array
 {
-    if (session_status() === PHP_SESSION_ACTIVE && !empty($_SESSION['editor_studio_auth'])) {
+    if (editor_session_is_loaded() && !empty($_SESSION['editor_studio_auth'])) {
         $id = (string)($_SESSION['editor_studio_user'] ?? 'admin');
         return ['role' => 'admin', 'id' => $id, 'name' => $id];
     }
-    if (session_status() === PHP_SESSION_ACTIVE && !empty($_SESSION['editor_studio_guest'])) {
+    if (editor_session_is_loaded() && !empty($_SESSION['editor_studio_guest'])) {
         $account = editor_guest_user();
         return [
             'role' => 'guest',
@@ -308,18 +308,45 @@ function db_history_insert_with_id(mysqli $db, array $R, int $id, array $row): v
     $columns = array_merge([$pk], array_keys($data));
     $placeholders = implode(',', array_fill(0, count($columns), '?'));
     $colSql = implode(',', array_map(static fn(string $c): string => '`' . $c . '`', $columns));
-    $stmt = $db->prepare('INSERT INTO `' . $R['table'] . "` ($colSql) VALUES ($placeholders)");
-    if ($stmt === false) {
-        throw new RuntimeException('Ошибка подготовки запроса к базе: ' . $db->error);
+    $prevSqlMode = null;
+    if ($id === 0) {
+        $modeRes = $db->query('SELECT @@SESSION.sql_mode');
+        if ($modeRes) {
+            $modeRow = $modeRes->fetch_row();
+            $modeRes->free();
+            $prevSqlMode = (string)($modeRow[0] ?? '');
+            $nextMode = $prevSqlMode === '' ? 'NO_AUTO_VALUE_ON_ZERO' : ($prevSqlMode . ',NO_AUTO_VALUE_ON_ZERO');
+            $stmtMode = $db->prepare('SET SESSION sql_mode = ?');
+            if ($stmtMode) {
+                $stmtMode->bind_param('s', $nextMode);
+                $stmtMode->execute();
+                $stmtMode->close();
+            }
+        }
     }
-    [$types, $values] = crud_bind_values(array_merge([$id], $data));
-    $stmt->bind_param($types, ...$values);
-    if (!$stmt->execute()) {
-        $error = $stmt->error;
+    try {
+        $stmt = $db->prepare('INSERT INTO `' . $R['table'] . "` ($colSql) VALUES ($placeholders)");
+        if ($stmt === false) {
+            throw new RuntimeException('Ошибка подготовки запроса к базе: ' . $db->error);
+        }
+        [$types, $values] = crud_bind_values(array_merge([$id], $data));
+        $stmt->bind_param($types, ...$values);
+        if (!$stmt->execute()) {
+            $error = $stmt->error;
+            $stmt->close();
+            throw new EditorUserError('Не удалось вернуть удалённую запись: ' . $error);
+        }
         $stmt->close();
-        throw new EditorUserError('Не удалось вернуть удалённую запись: ' . $error);
+    } finally {
+        if ($prevSqlMode !== null) {
+            $stmtMode = $db->prepare('SET SESSION sql_mode = ?');
+            if ($stmtMode) {
+                $stmtMode->bind_param('s', $prevSqlMode);
+                $stmtMode->execute();
+                $stmtMode->close();
+            }
+        }
     }
-    $stmt->close();
 }
 
 /**

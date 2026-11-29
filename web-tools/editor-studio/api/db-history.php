@@ -22,6 +22,7 @@ require_once __DIR__ . '/db-history-lib.php';
 $ROLE = bootstrap_editor_api_roles([EDITOR_ROLE_ADMIN]);
 $action = (string)($_GET['action'] ?? '');
 guard_write_actions($action, ['revert']);
+editor_release_session_lock();
 
 /** Значение записи истории в виде, удобном интерфейсу. */
 function history_view(array $row, bool $full): array

@@ -212,6 +212,7 @@ function ai_schema_tables(): array
         ],
         'quest_board_links' => [
             'required_on_create' => ['QuestID', 'DailyBoardID'],
+            'unique_keys' => [['QuestID']],
             'columns' => [
                 'QuestID' => ['type' => 'int', 'nullable' => false, 'min' => 1, 'ref' => 'tw_quests_list'],
                 'DailyBoardID' => ['type' => 'int', 'nullable' => false, 'min' => 1, 'ref' => 'tw_quest_boards'],
@@ -768,7 +769,7 @@ function ai_schema_validate_db_record(
     // Проверка уникальности назначения квеста на доску (quest_board_links).
     if ($resourceKey === 'quest_board_links' && $db !== null && ($opType === 'create' || array_key_exists('QuestID', $rawData))) {
         $qId = $rawData['QuestID'] ?? null;
-        if (is_numeric($qId) && !is_guest_temp_id((int)$qId) && (int)$qId > 0) {
+        if ($qId !== null && is_numeric($qId) && !is_guest_temp_id((int)$qId) && (int)$qId > 0) {
             $questInt = (int)$qId;
             $excl = $opType === 'update' && $recordId !== null ? $recordId : -1;
             $stmt = $db->prepare('SELECT `ID` FROM `tw_quests_board_list` WHERE `QuestID` = ? AND `ID` <> ? LIMIT 1');
@@ -777,7 +778,7 @@ function ai_schema_validate_db_record(
                 $stmt->execute();
                 $dup = $stmt->get_result()->fetch_row();
                 $stmt->close();
-                if ($dup !== null) {
+                if ($dup !== null && !isset($deletedMap['quest_board_links:' . (int)$dup[0]])) {
                     $addError('duplicate_unique_key', 'QuestID', "Квест #{$questInt} уже назначен на доску квестов (запись #{$dup[0]}).");
                 }
             }
@@ -905,13 +906,13 @@ function ai_schema_examples(): array
                             [
                                 'id' => 'step_intro',
                                 'components' => [
-                                    ['type' => 'message', 'text' => 'Welcome to Green Valley!', 'delay' => 0, 'next_step_id' => 'step_reward'],
+                                    ['type' => 'message', 'delay' => 0, 'chat' => 'Welcome to Green Valley!'],
                                 ],
                             ],
                             [
                                 'id' => 'step_reward',
                                 'components' => [
-                                    ['type' => 'give_item', 'item_id' => 1, 'amount' => 1],
+                                    ['type' => 'check_has_item', 'item_id' => 1, 'required' => 1, 'remove' => false],
                                 ],
                             ],
                         ],

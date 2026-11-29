@@ -42,6 +42,8 @@
       const state = {
         rows: [],
         rowsRaw: [],
+        fullRowsRaw: [],
+        hasMoreRows: false,
         search: '',
         selectedId: 0,
         model: null,
@@ -408,7 +410,7 @@
           const meta = guestMeta(row?.ID);
           const badge = meta ? guestBadgeHtml(meta) : '';
           return `
-            <button type="button" class="w-full text-left editor-row ${active ? 'editor-row-active' : ''}" data-id="${escapeHtml(row?.ID)}">
+            <button type="button" role="option" aria-selected="${active ? 'true' : 'false'}" class="w-full text-left editor-row ${active ? 'editor-row-active' : ''}" data-id="${escapeHtml(row?.ID)}">
               <div class="flex items-center gap-2">
                 ${label.icon ? `<i class="fa-solid ${escapeHtml(label.icon)} editor-primary-text shrink-0" aria-hidden="true"></i>` : ''}
                 <div class="font-semibold truncate">${escapeHtml(label.title || '')}</div>
@@ -422,8 +424,35 @@
         const more = hasMore
           ? `<div class="pt-2"><button type="button" class="editor-btn editor-btn-secondary w-full" data-editor-role="list-more">Show more (${orderedRows.length - visibleRows.length})</button></div>`
           : '';
-        els.list.innerHTML = `<div class="editor-list">${html}${more}</div>`;
+        els.list.innerHTML = `<div class="editor-list" role="listbox">${html}${more}</div>`;
         els.list.scrollTop = prevScrollTop;
+      };
+
+      // Update active row styling in O(1) without destroying DOM nodes / losing keyboard focus.
+      const syncListSelection = () => {
+        if (state.destroyed || !els.list) return;
+        const listRoot = els.list.querySelector('.editor-list');
+        if (!listRoot) {
+          renderList();
+          return;
+        }
+        const activeId = hasSelectedRecord() ? String(state.selectedId) : '';
+        let foundActive = false;
+        const buttons = listRoot.querySelectorAll('button[data-id]');
+        for (let i = 0; i < buttons.length; i++) {
+          const btn = buttons[i];
+          const isMatch = activeId !== '' && btn.getAttribute('data-id') === activeId;
+          if (isMatch) foundActive = true;
+          btn.classList.toggle('editor-row-active', isMatch);
+          btn.setAttribute('aria-selected', isMatch ? 'true' : 'false');
+        }
+        if (activeId !== '' && !foundActive) {
+          const idx = (state.rows || []).findIndex((r) => String(r?.ID ?? '') === activeId);
+          if (idx >= state.visibleCount) {
+            state.visibleCount = Math.max(state.visibleCount, idx + 50);
+            renderList();
+          }
+        }
       };
 
 
@@ -486,11 +515,18 @@
         return true;
       };
 
-      const applyRows = async (rows, { search, isRaw = false, isCurrent = () => true } = {}) => {
+      const applyRows = async (rows, { search, isRaw = false, hasMore = false, isCurrent = () => true } = {}) => {
         if (state.destroyed) return;
         const safeRows = Array.isArray(rows) ? rows : [];
-        if (isRaw) state.rowsRaw = safeRows;
-        state.search = normalizeSearchText(search ?? state.search);
+        const normSearch = normalizeSearchText(search ?? state.search);
+        if (isRaw) {
+          state.rowsRaw = safeRows;
+          state.hasMoreRows = !!hasMore;
+          if (normSearch === '') {
+            state.fullRowsRaw = !hasMore ? safeRows : [];
+          }
+        }
+        state.search = normSearch;
         state.rows = safeRows;
         state.visibleCount = 250;
         setStatus(state.rows.length ? '' : 'The list is empty.', 'muted');
@@ -536,7 +572,7 @@
           state.persistedModel = null;
           state.dirty?.setClean?.();
           renderForm();
-          renderList();
+          syncListSelection();
           setHeader();
           return true;
         }
@@ -546,7 +582,7 @@
         state.dirty?.setClean?.();
         storeLastRecordId(state.selectedId);
         renderForm();
-        renderList();
+        syncListSelection();
         setHeader();
         return true;
       };
@@ -558,13 +594,18 @@
         const search = normalizeSearchText(els.search?.value);
         state.search = search;
         const current = () => !state.destroyed && requestId === listRequestSeq;
-        const canUseLocal = !forceServer && state.rowsRaw.length && search.length < localMinLength;
+        if (forceServer) {
+          state.fullRowsRaw = [];
+        }
+        const canFilterFullLocally = !forceServer && state.fullRowsRaw.length > 0 && !state.hasMoreRows && !searchCfg.serverOnly;
+        const canUseLocal = canFilterFullLocally || (!forceServer && state.rowsRaw.length > 0 && search.length < localMinLength && !state.hasMoreRows);
         state.searchRequest.controller?.abort?.();
         state.searchRequest.controller = null;
         els.list?.setAttribute('aria-busy', 'false');
         try {
           if (canUseLocal) {
-            const filtered = filterRowsLocally(state.rowsRaw, search);
+            const sourceRows = state.fullRowsRaw.length ? state.fullRowsRaw : state.rowsRaw;
+            const filtered = filterRowsLocally(sourceRows, search);
             const transformed = cfg.transformList?.(filtered, { search }) || filtered;
             if (current()) await applyRows(transformed, { search, isCurrent: current });
             return;
@@ -580,7 +621,7 @@
           if (!current() || token !== state.searchRequest.token || controller.signal.aborted) return;
           const rows = Array.isArray(res?.rows) ? res.rows : [];
           const transformed = cfg.transformList?.(rows, { search }) || rows;
-          if (current()) await applyRows(transformed, { search, isRaw: true, isCurrent: current });
+          if (current()) await applyRows(transformed, { search, isRaw: true, hasMore: !!res?.has_more, isCurrent: current });
         } catch (error) {
           if (!current() || state.searchRequest.controller?.signal.aborted) return;
           const message = error?.message || 'Loading failed';
@@ -601,7 +642,7 @@
         state.persistedModel = null;
         state.dirty?.setClean?.();
         renderForm();
-        renderList();
+        syncListSelection();
         setHeader();
         setButtons(true);
         return true;
@@ -630,7 +671,7 @@
         state.model = cloneData(state.persistedModel || state.model);
         state.dirty?.setClean?.();
         renderForm();
-        renderList();
+        syncListSelection();
         setHeader();
         setButtons(true);
         setStatus('Local changes discarded.', 'ok');
@@ -786,9 +827,32 @@
           const row = state.rows.find(r => Number(r.ID) === id);
           if (row) await selectRow(row);
         }, { signal: events.signal });
+
+        els.list.addEventListener('keydown', async (event) => {
+          if (state.operation) return;
+          if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+          const buttons = Array.from(els.list.querySelectorAll('button[data-id]'));
+          if (!buttons.length) return;
+          event.preventDefault();
+          const focused = event.target?.closest?.('button[data-id]');
+          let index = focused ? buttons.indexOf(focused) : buttons.findIndex(b => b.classList.contains('editor-row-active'));
+          if (event.key === 'Home') index = 0;
+          else if (event.key === 'End') index = buttons.length - 1;
+          else if (event.key === 'ArrowDown') index = index < 0 ? 0 : Math.min(buttons.length - 1, index + 1);
+          else if (event.key === 'ArrowUp') index = index <= 0 ? 0 : index - 1;
+          const targetBtn = buttons[index];
+          if (!targetBtn) return;
+          targetBtn.focus();
+          const id = Number(targetBtn.getAttribute('data-id') || 0);
+          const row = state.rows.find(r => Number(r.ID) === id);
+          if (row) await selectRow(row);
+        }, { signal: events.signal });
       }
 
-      els.refresh?.addEventListener('click', loadList, { signal: events.signal });
+      els.refresh?.addEventListener('click', () => {
+        window.EditorCore?.DBCrud?.invalidateCache?.();
+        loadList({ forceServer: true });
+      }, { signal: events.signal });
       els.newBtn?.addEventListener('click', createNew, { signal: events.signal });
       els.save?.addEventListener('click', save, { signal: events.signal });
       els.cancel?.addEventListener('click', cancelLocalChanges, { signal: events.signal });
@@ -805,6 +869,14 @@
         clearBtn?.addEventListener('click', clearSearch, { signal: events.signal });
 
         els.search.addEventListener('keydown', (event) => {
+          if (event.key === 'ArrowDown') {
+            const target = els.list?.querySelector('button.editor-row-active[data-id]') || els.list?.querySelector('button[data-id]');
+            if (target) {
+              event.preventDefault();
+              target.focus();
+            }
+            return;
+          }
           if (event.key !== 'Escape') return;
           event.preventDefault();
           clearSearch();

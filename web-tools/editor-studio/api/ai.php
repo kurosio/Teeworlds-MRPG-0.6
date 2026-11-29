@@ -141,6 +141,9 @@ $ROLE = bootstrap_editor_api_roles([EDITOR_ROLE_ADMIN, EDITOR_ROLE_GUEST], true)
 $IS_ADMIN = $ROLE === EDITOR_ROLE_ADMIN;
 
 guard_write_actions($action, ['validate', 'preview', 'apply_patch', 'propose', 'request_reply', 'request_withdraw']);
+if (!in_array($action, ['preview', 'propose'], true)) {
+    editor_release_session_lock();
+}
 
 /** Единый формат структурированной ошибки для AI-клиентов. */
 function ai_fail(string $code, string $message, int $status = 400, ?string $field = null, array $extra = []): never
@@ -881,14 +884,7 @@ try {
         if (count(cr_msg_list((string)$req['id'], $msgRole)) >= 1000) {
             ai_fail('thread_limit_reached', 'Диалог по этому запросу достиг предела (1000 сообщений).', 409);
         }
-        $msg = cr_with_lock(function () use ($req, $msgRole, $authorId, $authorName, $text) {
-            $created = cr_msg_add((string)$req['id'], $msgRole, $authorId, $authorName, $text);
-            cr_msg_mark_read((string)$req['id'], $msgRole);
-            $fresh = cr_load((string)$req['id']) ?? $req;
-            $fresh['updatedAt'] = cr_now();
-            cr_save($fresh);
-            return $created;
-        });
+        $msg = ai_cr_reply($req, $msgRole, $authorId, $authorName, $text);
         store_rate_touch($rateKey, $now);
         editor_audit('ai.request.reply', (string)$req['id'], ['role' => $msgRole]);
         respond(['ok' => true, 'request_id' => (string)$req['id'], 'message' => $msg]);
@@ -904,16 +900,7 @@ try {
         if ($reqId === '') {
             ai_fail('missing_required_field', 'Укажите id запроса на изменение.', 400, 'id');
         }
-        $updated = cr_with_lock(function () use ($reqId, $IS_ADMIN) {
-            $req = cr_load_visible($reqId, $IS_ADMIN);
-            if ($req['status'] !== 'pending') {
-                throw new CrInputError('Можно отозвать только запрос на рассмотрении.', 409, ['code' => 'request_not_pending']);
-            }
-            $req['status'] = 'withdrawn';
-            $req['updatedAt'] = cr_now();
-            cr_save($req);
-            return $req;
-        });
+        $updated = ai_cr_withdraw($reqId, $IS_ADMIN);
         editor_audit('ai.request.withdraw', (string)$updated['id']);
         respond(['ok' => true, 'request' => cr_full_view($updated, $IS_ADMIN)]);
     }
@@ -1117,53 +1104,7 @@ try {
             }
             $actorId = (string)($account['id'] ?? '');
             $actorName = (string)($account['name'] ?? ($account['login'] ?? 'guest'));
-            $updated = cr_with_lock(function () use ($requestId, $expectedVersion, $kept, $analysis, $nextMessage, $actorId, $actorName) {
-                $req = cr_load_visible($requestId, false);
-                if ($req['status'] !== 'pending') {
-                    throw new CrInputError('Можно изменить только ожидающий запрос (текущий статус: ' . $req['status'] . ').', 409, ['code' => 'request_not_pending']);
-                }
-                $curVer = max(1, (int)($req['version'] ?? 1));
-                if ($expectedVersion !== $curVer) {
-                    throw new CrInputError('Запрос был изменён другим действием. Загрузите актуальную версию.', 409, [
-                        'code' => 'version_conflict',
-                        'version' => $curVer,
-                    ]);
-                }
-                $nextVer = $curVer + 1;
-                $at = cr_now();
-                $enrichedAnalysis = ai_enrich_analysis_diffs(cr_public_analysis($analysis));
-                $fieldsChanged = (int)($enrichedAnalysis['summary']['fields'] ?? 0);
-                if ($nextMessage !== null) {
-                    $req['message'] = $nextMessage;
-                }
-                $req['operations'] = $kept;
-                $req['analysis'] = $enrichedAnalysis;
-                $req['version'] = $nextVer;
-                $req['updatedAt'] = $at;
-                $req['lastRevision'] = [
-                    'version' => $nextVer,
-                    'role' => 'guest',
-                    'by' => $actorName,
-                    'at' => $at,
-                ];
-                $req['revisions'] = array_slice(array_merge(is_array($req['revisions'] ?? null) ? $req['revisions'] : [], [[
-                    'version' => $nextVer,
-                    'role' => 'guest',
-                    'by' => $actorName,
-                    'at' => $at,
-                    'operations' => count($kept),
-                    'fields' => $fieldsChanged,
-                ]]), -20);
-                cr_save($req);
-                cr_msg_add(
-                    $requestId,
-                    'guest',
-                    $actorId,
-                    $actorName,
-                    "Обновлён состав запроса через AI API: версия {$nextVer}, операций: " . count($kept) . ", изменённых полей: {$fieldsChanged}."
-                );
-                return $req;
-            });
+            $updated = ai_cr_revise($requestId, $expectedVersion, $kept, $analysis, $nextMessage, $actorId, $actorName, 'AI API');
             editor_audit('ai.propose.revise', $requestId, ['version' => (int)$updated['version'], 'ops' => count($kept)]);
             respond([
                 'ok' => true,
@@ -1176,7 +1117,7 @@ try {
         }
 
         // Новое предложение
-        $res = cr_with_lock(function () use (
+        $res = ai_cr_submit(
             $keyHash,
             $account,
             $effectiveLimits,
@@ -1184,62 +1125,10 @@ try {
             $message,
             $kept,
             $analysis,
-            $ip
-        ) {
-            if ($keyHash !== '') {
-                $existingId = store_submit_key_get($keyHash);
-                if ($existingId !== null) {
-                    $existing = cr_load($existingId);
-                    if ($existing && cr_guest_owns($existing, $account)) {
-                        return ['req' => $existing, 'duplicate' => true];
-                    }
-                }
-            }
-
-            $pendingMine = cr_pending_count((string)($account['id'] ?? ''));
-            if ($pendingMine >= (int)$effectiveLimits['max_pending']) {
-                throw new CrInputError(
-                    "У вас уже {$pendingMine} запрос(ов) на рассмотрении (лимит {$effectiveLimits['max_pending']}). Дождитесь решения администратора или отзовите запрос.",
-                    429,
-                    ['code' => 'too_many_pending']
-                );
-            }
-            if (cr_pending_count() >= CR_GLOBAL_PENDING_MAX) {
-                throw new CrInputError('Очередь запросов заполнена. Попробуйте позже или попросите администратора разобрать накопившиеся запросы.', 429, ['code' => 'queue_full']);
-            }
-            $left = cr_ip_cooldown_left($ip, (int)$effectiveLimits['cooldown'], true);
-            if ($left > 0) {
-                throw new CrInputError('Подождите перед отправкой следующего запроса.', 429, ['code' => 'rate_limited', 'retry_after' => $left]);
-            }
-
-            $now = cr_now();
-            $req = [
-                'id' => cr_new_id(),
-                'status' => 'pending',
-                'version' => 1,
-                'createdAt' => $now,
-                'updatedAt' => $now,
-                'author' => [
-                    'nickname' => $nickname,
-                    'guestId' => (string)($account['id'] ?? ''),
-                    'guestLogin' => (string)($account['login'] ?? ''),
-                    'guestName' => (string)($account['name'] ?? ''),
-                    'ip' => $ip,
-                    'userAgent' => cr_substr(cr_clean_text($_SERVER['HTTP_USER_AGENT'] ?? '', false), 200),
-                    'via' => editor_ai_token_actor() !== null ? 'ai_token' : 'ai_api',
-                ],
-                'message' => $message,
-                'operations' => $kept,
-                'analysis' => ai_enrich_analysis_diffs(cr_public_analysis($analysis)),
-                'review' => null,
-            ];
-            cr_save($req);
-            if ($keyHash !== '') {
-                store_submit_key_put($keyHash, (string)$req['id'], (string)($account['id'] ?? ''));
-                store_submit_keys_prune();
-            }
-            return ['req' => $req, 'duplicate' => false];
-        });
+            $ip,
+            cr_substr(cr_clean_text($_SERVER['HTTP_USER_AGENT'] ?? '', false), 200),
+            editor_ai_token_actor() !== null ? 'ai_token' : 'ai_api'
+        );
 
         $_SESSION['editor_studio_guest_last_submit'] = time();
         if (!$res['duplicate']) {

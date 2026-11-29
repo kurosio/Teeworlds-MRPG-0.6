@@ -812,23 +812,6 @@ function ai_query_lookup(mysqli $db, string $source, array $opts): array
     return $page;
 }
 
-// ── DDNet v4 map inspection (delegates binary parsing to api/map-datafile.php) ──
-
-function ai_map_u32(string $bytes, int $offset): int
-{
-    return ddnet_u32($bytes, $offset);
-}
-
-function ai_map_i32(string $bytes, int $offset): int
-{
-    return ddnet_i32($bytes, $offset);
-}
-
-function ai_map_expand_tiles(string $plain, int $count, int $version): string
-{
-    return ddnet_expand_tiles($plain, $count, $version);
-}
-
 /**
  * Parse a DDNet v4 binary map file and build an AI-friendly summary
  * (backwards-compatible game/switch stats + rich visual, structural,
@@ -2292,6 +2275,7 @@ function ai_validate_operations(
         }
     }
     $similarBatchCache = [];
+    $batchBoardQuestIds = [];
 
     foreach ($preValidated as $idx => $item) {
         if ($item['resource'] === 'scenarios') {
@@ -2391,6 +2375,23 @@ function ai_validate_operations(
             }
             foreach ($fieldCheck['warnings'] as $w) {
                 $warnings[] = $w;
+            }
+
+            if ($resKey === 'quest_board_links' && array_key_exists('QuestID', $dbData) && is_numeric($dbData['QuestID'])) {
+                $qIdVal = (int)$dbData['QuestID'];
+                if ($qIdVal > 0) {
+                    if (isset($batchBoardQuestIds[$qIdVal])) {
+                        $addErr(
+                            'duplicate_unique_key',
+                            $idx,
+                            $resKey,
+                            'QuestID',
+                            "Квест #{$qIdVal} уже назначается на доску в операции #{$batchBoardQuestIds[$qIdVal]} этого пакета."
+                        );
+                    } else {
+                        $batchBoardQuestIds[$qIdVal] = $idx;
+                    }
+                }
             }
 
             // Предупреждение о похожих существующих записях при создании (анти-дубли).
@@ -2622,37 +2623,6 @@ function ai_text_bigrams(string $s): array
         $out[] = mb_substr($padded, $i, 2, 'UTF-8');
     }
     return $out;
-}
-
-/**
- * Похожесть двух строк (0..1): Dice-коэффициент по биграммам с бонусом за
- * вхождение одной строки в другую. Регистр, пунктуация и «ё/е» игнорируются.
- */
-function ai_similarity_score(string $a, string $b): float
-{
-    $na = ai_normalize_search_text($a);
-    $nb = ai_normalize_search_text($b);
-    if ($na === '' || $nb === '') {
-        return 0.0;
-    }
-    if ($na === $nb) {
-        return 1.0;
-    }
-    if (str_contains($na, $nb) || str_contains($nb, $na)) {
-        $shorter = (float)min(mb_strlen($na, 'UTF-8'), mb_strlen($nb, 'UTF-8'));
-        $longer = (float)max(mb_strlen($na, 'UTF-8'), mb_strlen($nb, 'UTF-8'));
-        return round(0.7 + 0.3 * ($shorter / $longer), 4);
-    }
-    $g1 = array_count_values(ai_text_bigrams($na));
-    $g2 = array_count_values(ai_text_bigrams($nb));
-    $inter = 0;
-    foreach ($g1 as $gram => $n) {
-        if (isset($g2[$gram])) {
-            $inter += min($n, $g2[$gram]);
-        }
-    }
-    $total = array_sum($g1) + array_sum($g2);
-    return $total > 0 ? round((2 * $inter) / $total, 4) : 0.0;
 }
 
 /** Быстрый расчёт Dice + substring similarity по предвычисленным нормализованным строкам и биграммам. */
@@ -4057,5 +4027,197 @@ function ai_build_llms_txt(string $baseUrl): string
         '8. **Review Loop**: Check admin feedback, reply, or withdraw pending requests via `GET /api/ai.php?action=request&id=<id>`, `POST action=request_reply`, `POST action=request_withdraw` (MCP: `manage_change_request`).',
         '',
     ]);
+}
+
+// ── Общие операции над Change Requests для AI REST и MCP ─────────────────────
+
+/**
+ * Обновляет ожидающий Change Request под SQLite-блокировкой и добавляет запись в журнал/переписку.
+ *
+ * @return array<string, mixed>
+ */
+function ai_cr_revise(
+    string $requestId,
+    int $expectedVersion,
+    array $kept,
+    array $analysis,
+    ?string $nextMessage,
+    string $actorId,
+    string $actorName,
+    string $channelLabel = 'AI API'
+): array {
+    return cr_with_lock(function () use (
+        $requestId,
+        $expectedVersion,
+        $kept,
+        $analysis,
+        $nextMessage,
+        $actorId,
+        $actorName,
+        $channelLabel
+    ): array {
+        $req = cr_load_visible($requestId, false);
+        if ($req['status'] !== 'pending') {
+            throw new CrInputError(
+                'Можно изменить только ожидающий запрос (текущий статус: ' . $req['status'] . ').',
+                409,
+                ['code' => 'request_not_pending']
+            );
+        }
+        $curVer = max(1, (int)($req['version'] ?? 1));
+        if ($expectedVersion !== $curVer) {
+            throw new CrInputError('Запрос был изменён другим действием. Загрузите актуальную версию.', 409, [
+                'code' => 'version_conflict',
+                'version' => $curVer,
+            ]);
+        }
+        $nextVer = $curVer + 1;
+        $at = cr_now();
+        $enriched = ai_enrich_analysis_diffs(cr_public_analysis($analysis));
+        $fieldsChanged = (int)($enriched['summary']['fields'] ?? 0);
+        if ($nextMessage !== null) {
+            $req['message'] = $nextMessage;
+        }
+        $req['operations'] = $kept;
+        $req['analysis'] = $enriched;
+        $req['version'] = $nextVer;
+        $req['updatedAt'] = $at;
+        $req['lastRevision'] = [
+            'version' => $nextVer,
+            'role' => 'guest',
+            'by' => $actorName,
+            'at' => $at,
+        ];
+        $req['revisions'] = array_slice(array_merge(is_array($req['revisions'] ?? null) ? $req['revisions'] : [], [[
+            'version' => $nextVer,
+            'role' => 'guest',
+            'by' => $actorName,
+            'at' => $at,
+            'operations' => count($kept),
+            'fields' => $fieldsChanged,
+        ]]), -20);
+        cr_save($req);
+        cr_msg_add(
+            $requestId,
+            'guest',
+            $actorId,
+            $actorName,
+            "Обновлён состав запроса через {$channelLabel}: версия {$nextVer}, операций: " . count($kept) . ", изменённых полей: {$fieldsChanged}."
+        );
+        return $req;
+    });
+}
+
+/**
+ * Создаёт новый Change Request под SQLite-блокировкой с проверкой idempotency-ключа и квот.
+ *
+ * @return array{req:array<string,mixed>,duplicate:bool}
+ */
+function ai_cr_submit(
+    string $keyHash,
+    array $account,
+    array $effectiveLimits,
+    string $nickname,
+    string $message,
+    array $kept,
+    array $analysis,
+    string $ip,
+    string $userAgent,
+    string $via
+): array {
+    return cr_with_lock(function () use (
+        $keyHash,
+        $account,
+        $effectiveLimits,
+        $nickname,
+        $message,
+        $kept,
+        $analysis,
+        $ip,
+        $userAgent,
+        $via
+    ): array {
+        if ($keyHash !== '') {
+            $existingId = store_submit_key_get($keyHash);
+            if ($existingId !== null) {
+                $existing = cr_load($existingId);
+                if ($existing && cr_guest_owns($existing, $account)) {
+                    return ['req' => $existing, 'duplicate' => true];
+                }
+            }
+        }
+
+        $pendingMine = cr_pending_count((string)($account['id'] ?? ''));
+        if ($pendingMine >= (int)$effectiveLimits['max_pending']) {
+            throw new CrInputError(
+                "У вас уже {$pendingMine} запрос(ов) на рассмотрении (лимит {$effectiveLimits['max_pending']}). Дождитесь решения администратора или отзовите запрос.",
+                429,
+                ['code' => 'too_many_pending']
+            );
+        }
+        if (cr_pending_count() >= CR_GLOBAL_PENDING_MAX) {
+            throw new CrInputError('Очередь запросов заполнена. Попробуйте позже или попросите администратора разобрать накопившиеся запросы.', 429, ['code' => 'queue_full']);
+        }
+        $left = cr_ip_cooldown_left($ip, (int)$effectiveLimits['cooldown'], true);
+        if ($left > 0) {
+            throw new CrInputError('Подождите перед отправкой следующего запроса.', 429, ['code' => 'rate_limited', 'retry_after' => $left]);
+        }
+
+        $now = cr_now();
+        $req = [
+            'id' => cr_new_id(),
+            'status' => 'pending',
+            'version' => 1,
+            'createdAt' => $now,
+            'updatedAt' => $now,
+            'author' => [
+                'nickname' => $nickname,
+                'guestId' => (string)($account['id'] ?? ''),
+                'guestLogin' => (string)($account['login'] ?? ''),
+                'guestName' => (string)($account['name'] ?? ''),
+                'ip' => $ip,
+                'userAgent' => $userAgent,
+                'via' => $via,
+            ],
+            'message' => $message,
+            'operations' => $kept,
+            'analysis' => ai_enrich_analysis_diffs(cr_public_analysis($analysis)),
+            'review' => null,
+        ];
+        cr_save($req);
+        if ($keyHash !== '') {
+            store_submit_key_put($keyHash, (string)$req['id'], (string)($account['id'] ?? ''));
+            store_submit_keys_prune();
+        }
+        return ['req' => $req, 'duplicate' => false];
+    });
+}
+
+/** Добавляет сообщение в переписку по Change Request и отмечает прочитанным отправителем. */
+function ai_cr_reply(array $req, string $msgRole, string $authorId, string $authorName, string $text): array
+{
+    return cr_with_lock(function () use ($req, $msgRole, $authorId, $authorName, $text): array {
+        $created = cr_msg_add((string)$req['id'], $msgRole, $authorId, $authorName, $text);
+        cr_msg_mark_read((string)$req['id'], $msgRole);
+        $fresh = cr_load((string)$req['id']) ?? $req;
+        $fresh['updatedAt'] = cr_now();
+        cr_save($fresh);
+        return $created;
+    });
+}
+
+/** Отзывает ожидающий Change Request под SQLite-блокировкой. */
+function ai_cr_withdraw(string $reqId, bool $isAdmin): array
+{
+    return cr_with_lock(function () use ($reqId, $isAdmin): array {
+        $req = cr_load_visible($reqId, $isAdmin);
+        if ($req['status'] !== 'pending') {
+            throw new CrInputError('Можно отозвать только запрос на рассмотрении.', 409, ['code' => 'request_not_pending']);
+        }
+        $req['status'] = 'withdrawn';
+        $req['updatedAt'] = cr_now();
+        cr_save($req);
+        return $req;
+    });
 }
 

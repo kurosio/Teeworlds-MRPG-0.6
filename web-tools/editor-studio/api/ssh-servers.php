@@ -102,10 +102,12 @@ function ssh_server_run(array $server, string $remoteCommand): array
 try {
     $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
     if ($method === 'GET') {
+        editor_release_session_lock();
         respond(['ok' => true, 'servers' => ssh_servers_public(ssh_servers_load())]);
     }
     if ($method !== 'POST') respond(['ok' => false, 'error' => 'Метод запроса не поддерживается'], 405);
     require_same_origin_json_post();
+    editor_release_session_lock();
     $body = read_json_body();
     $action = (string)($body['action'] ?? 'save');
     $servers = ssh_servers_load();

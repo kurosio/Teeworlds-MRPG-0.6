@@ -1,7 +1,7 @@
 (() => {
   // Generic CRUD client for DB-backed editors.
   const API = 'api/db-crud.php';
-  const listCache = window.EditorCore.utils.createRequestCache({ ttl: 30000, max: 100 });
+  const listCache = window.EditorCore.utils.createRequestCache({ ttl: 30000, max: 100, sharedKey: 'db:crud' });
   const jsonFetch = (url, options = {}) => window.EditorCore.Http.request(url, options);
   const qs = (...args) => window.EditorCore.utils.qs(...args);
 
@@ -69,6 +69,8 @@
       method: 'POST',
       body: action === 'remove' ? {} : { data },
     });
+    // Keep cross-frame lookup selects/combos fresh after live DB mutations.
+    window.EditorCore?.DB?.invalidateCache?.();
     recordSync(resource, action, {
       id: action === 'create' ? response?.id : id,
       data,
@@ -126,6 +128,7 @@
         method: 'POST',
         body: { ...target, newGroup, mergeExisting },
       });
+      window.EditorCore?.DB?.invalidateCache?.();
       const changed = Array.isArray(response?.changed) ? response.changed : [];
       const sync = window.EditorCore?.Sync;
       if (DBCrud._syncRecordEnabled && sync && changed.length) {

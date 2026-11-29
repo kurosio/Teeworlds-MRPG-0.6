@@ -1010,6 +1010,7 @@
                 this.stepIndex = new Map();
                 this.componentStepIndex = new Map();
                 this.apiBase = ""; // auto-detected base path to api.php
+                this.currentFilename = '';
                 this.embed = {
                     enabled: false,
                     initialized: false,
@@ -1703,7 +1704,15 @@
                     if (this.embed.enabled) this.applyEmbeddedScenario();
                     else this.saveScenario();
                 });
-                this.scenarioSelect.addEventListener('change', () => this.loadScenario(this.scenarioSelect.value));
+                this.scenarioSelect.addEventListener('change', async () => {
+                    const nextFile = this.scenarioSelect.value;
+                    if (nextFile === (this.currentFilename || '')) return;
+                    if (!await EditorCore.Page.confirmDiscard(() => this.dirty?.isDirty?.())) {
+                        this.scenarioSelect.value = this.currentFilename || '';
+                        return;
+                    }
+                    await this.loadScenario(nextFile);
+                });
                 this.addStepButton.addEventListener('click', () => this.addNewStep());
                 this.addGroupButton.addEventListener('click', () => this.addNewGroup());
                 this.deleteScenarioBtn.addEventListener('click', () => this.deleteScenario());
@@ -2307,12 +2316,12 @@
             createErrorStepElement(stepData, error) {
                 const stepCard = this.templates.step.content.cloneNode(true).firstElementChild;
                 stepCard.classList.add('border-red-500/60', 'bg-red-500/10');
-                const id = stepData?.id || 'ID_NOT_SET';
+                const id = String(stepData?.id || 'ID_NOT_SET');
                 stepCard.id = `step-card-error-${id}`;
                 stepCard.dataset.stepId = id;
                 stepCard.querySelector('.step-id-display').textContent = id;
                 const body = stepCard.querySelector('.step-body');
-                body.innerHTML = `<h4 class="font-bold text-red-300">Step rendering failed</h4><p class="text-sm text-red-200/90 mt-2">This step could not be displayed. The scenario data may be damaged. <br><b>Message:</b> ${error.message}</p><p class="text-xs mt-2 editor-muted-text">You can delete this step to fix the scenario.</p>`;
+                body.innerHTML = `<h4 class="font-bold text-red-300">Step rendering failed</h4><p class="text-sm text-red-200/90 mt-2">This step could not be displayed. The scenario data may be damaged. <br><b>Message:</b> ${this.escapeHtml(error?.message || '')}</p><p class="text-xs mt-2 editor-muted-text">You can delete this step to fix the scenario.</p>`;
                 stepCard.querySelector('.duplicate-btn')?.remove();
                 return stepCard;
             }
@@ -2342,7 +2351,7 @@
                     const delayWrapper = document.createElement('div');
                     delayWrapper.className = 'mt-2 flex items-center gap-2';
                     delayWrapper.innerHTML = `<label class="text-xs font-medium editor-muted-text">Run time (ticks):</label>
-                                            <input type="number" class="component-delay-input editor-input form-input w-24 text-sm" value="${component.execution_time || 0}">`;
+                                            <input type="number" class="component-delay-input editor-input form-input w-24 text-sm" value="${this.escapeHtml(component.execution_time || 0)}">`;
                     item.querySelector('.component-text-wrapper').appendChild(delayWrapper);
                 }
 
@@ -2520,9 +2529,10 @@
                 const nextStepInfo = ''; // Removed from navigator view
                 const componentCount = step.components?.length || 0;
                 const componentInfo = `<span class="text-xs font-normal editor-muted-text">(${componentCount} comp.)</span>`;
+                const safeStepId = this.escapeHtml(step.id || '');
                 
-                stepLi.innerHTML = `<a href="#step-card-${step.id}" data-nav-id="${step.id}" class="flex items-center p-1.5 rounded-md border-b border-transparent editor-hover"><i class="fa-solid fa-grip-vertical nav-handle editor-muted-text editor-hover-text mr-2 cursor-grab"></i><div class="flex-grow flex justify-between items-center font-semibold editor-text text-sm">
-                                            <span class="flex items-center gap-2">${step.id || '<i>No ID</i>'} ${componentInfo}</span>
+                stepLi.innerHTML = `<a href="#step-card-${safeStepId}" data-step-href-id="${safeStepId}" data-nav-id="${safeStepId}" class="flex items-center p-1.5 rounded-md border-b border-transparent editor-hover"><i class="fa-solid fa-grip-vertical nav-handle editor-muted-text editor-hover-text mr-2 cursor-grab"></i><div class="flex-grow flex justify-between items-center font-semibold editor-text text-sm">
+                                            <span class="flex items-center gap-2">${step.id ? safeStepId : '<i>No ID</i>'} ${componentInfo}</span>
                                             ${nextStepInfo}
                                         </div>
                                     </a>`;
@@ -2538,11 +2548,13 @@
                     const links = this.getComponentLinks(comp);
                     const linksText = links.map((link) => {
                         const isBroken = !allStepIds.has(link.targetId);
-                        const tag = link.label ? `${link.label}: ` : '';
-                        return `<span class="text-[11px] font-normal text-purple-300 break-all text-right">${isBroken ? '⚠️' : '→'} ${tag}${link.targetId}</span>`;
+                        const tag = link.label ? `${this.escapeHtml(link.label)}: ` : '';
+                        return `<span class="text-[11px] font-normal text-purple-300 break-all text-right">${isBroken ? '⚠️' : '→'} ${tag}${this.escapeHtml(link.targetId)}</span>`;
                     }).join('');
-                    compLi.innerHTML = `<a href="#step-card-${step.id}" data-nav-id="${comp.component_id}" class="flex items-center p-1.5 rounded-md border-b border-transparent editor-hover text-xs"><i class="fa-solid fa-grip-vertical nav-handle editor-muted-text editor-hover-text mr-2 cursor-grab"></i><div class="flex-grow min-w-0 flex justify-between items-start gap-2 editor-muted-text">
-                                                <span class="break-all">↳ ${comp.type}</span>
+                    const safeCompId = this.escapeHtml(comp.component_id || '');
+                    const safeCompType = this.escapeHtml(comp.type || '');
+                    compLi.innerHTML = `<a href="#step-card-${safeStepId}" data-step-href-id="${safeStepId}" data-nav-id="${safeCompId}" class="flex items-center p-1.5 rounded-md border-b border-transparent editor-hover text-xs"><i class="fa-solid fa-grip-vertical nav-handle editor-muted-text editor-hover-text mr-2 cursor-grab"></i><div class="flex-grow min-w-0 flex justify-between items-start gap-2 editor-muted-text">
+                                                <span class="break-all">↳ ${safeCompType}</span>
                                                 ${linksText}
                                             </div>
                                         </a>`;
@@ -2557,7 +2569,13 @@
                     anchor.addEventListener('click', (e) => {
                         if (e.target.closest('.nav-handle')) return;
                         e.preventDefault();
-                        const targetElement = document.querySelector(anchor.getAttribute('href'));
+                        const stepId = anchor.dataset.stepHrefId;
+                        const targetElement = stepId
+                            ? document.getElementById(`step-card-${stepId}`)
+                            : (() => {
+                                const href = anchor.getAttribute('href') || '';
+                                return href.startsWith('#') ? document.getElementById(href.slice(1)) : null;
+                            })();
                         if (targetElement) {
                             targetElement.scrollIntoView({ behavior: 'smooth', block: 'start' });
                             document.querySelectorAll('.step-card.ring-2').forEach(el => el.classList.remove('ring-2', 'ring-blue-500'));
@@ -2703,7 +2721,7 @@
 
                 let fromElement = null;
                 if (this.arrowMode === 'navigator') {
-                    const navItem = document.querySelector(`[data-nav-id="${sourceElementId}"]`);
+                    const navItem = document.querySelector(`[data-nav-id="${EditorCore.utils.cssEscape(String(sourceElementId))}"]`);
                     // A collapsed navigator (phones start collapsed) has no box to
                     // start from, so the link falls back to the card row below.
                     if (navItem && navItem.getBoundingClientRect().width > 2) fromElement = navItem;
@@ -2886,6 +2904,7 @@
                 if (scrollTop) body.scrollTop = scrollTop;
                 // PositionPicker lives inside dynamic modal forms: refresh its world setting.
                 window.EditorCore?.PositionPicker?.scan?.(body);
+                window.EditorCore?.Validation?.bind?.(body);
                 // IMPORTANT: modal content is dynamic. Re-run Core init so db_select, validation, toggles, etc. work.
                 Promise.resolve().then(() => window.EditorCore?.UIManager?.init?.(this.modal.formContainer));
             }
@@ -2927,6 +2946,11 @@
 
             saveModalChanges() {
                 if (!this.modal.context) return;
+                const validation = window.EditorCore?.Validation?.validateRoot?.(this.modal.formContainer, { focus: true });
+                if (validation && !validation.ok) {
+                    this.showToast(validation.errors[0]?.message || 'Check the highlighted fields.', 'error');
+                    return;
+                }
                 const editedData = this.collectModalFormData();
                 if (editedData.type === 'defeat_mobs') {
                     if (editedData.mode !== 'survival') delete editedData.duration;
@@ -2942,36 +2966,6 @@
                             return normalized;
                         });
                     }
-                }
-
-                if (editedData.type === 'dynamic_condition') {
-                    const type = editedData.condition_type || 'players_count';
-                    if (!['players_count', 'alive_players_count', 'item_count'].includes(type)) {
-                        delete editedData.compare;
-                        delete editedData.value;
-                    }
-                    if (type !== 'item_count') {
-                        delete editedData.item_id;
-                        delete editedData.item_scope;
-                    }
-                    if (type !== 'quest_state') {
-                        delete editedData.quest_id;
-                        delete editedData.quest_state;
-                        delete editedData.step;
-                        delete editedData.entire_group;
-                    } else if (editedData.quest_state !== 'step_finished') {
-                        delete editedData.step;
-                    }
-                }
-
-                if (editedData.type === 'quest_condition') {
-                    if (editedData.condition !== 'step_finished') {
-                        delete editedData.step;
-                    }
-                }
-
-                if ((editedData.type === 'dungeon_door_control' || editedData.type === 'universal_door_control') && editedData.action === 'remove') {
-                    delete editedData.position;
                 }
 
                 const originalComponent = this.findComponent(this.modal.context.stepId, this.modal.context.componentId);
@@ -3103,9 +3097,9 @@
                     stepSelect.className = renderOptions.classes.input;
                     this.populateStepDropdown(stepSelect, value, excludeStepId, eventScope);
                     navRows.push(
-                        `<div class="sc-modal-nav-row" data-field-path="${name}">` +
-                        `<label class="sc-modal-nav-label" for="sc-nav-${name}">${label}:</label>` +
-                        `${stepSelect.outerHTML.replace('<select ', `<select id="sc-nav-${name}" `)}` +
+                        `<div class="sc-modal-nav-row" data-field-path="${this.escapeHtml(name)}">` +
+                        `<label class="sc-modal-nav-label" for="sc-nav-${this.escapeHtml(name)}">${this.escapeHtml(label)}:</label>` +
+                        `${stepSelect.outerHTML.replace('<select ', `<select id="sc-nav-${this.escapeHtml(name)}" `)}` +
                         `</div>`
                     );
                 };
@@ -3171,6 +3165,7 @@
             }
             loadScenarioData(data, filename) {
                 const raw = data;
+                this.currentFilename = filename || '';
 
                 const isObjectPayload = raw && typeof raw === 'object' && !Array.isArray(raw);
                 const eventEntries = isObjectPayload
@@ -3180,6 +3175,8 @@
                     : [];
 
                 let payload = raw;
+                const eventStepIdMaps = new Map();
+                const baseIdMap = new Map();
 
                 if (eventEntries.length > 0) {
                     const basePayload = (isObjectPayload && Array.isArray(raw.steps))
@@ -3208,7 +3205,8 @@
                         if (!step || typeof step !== 'object') {
                             return;
                         }
-                        pushStepWithUniqueId(step, `step_${index + 1}`);
+                        const mapped = pushStepWithUniqueId(step, `step_${index + 1}`);
+                        baseIdMap.set(mapped.originalId, mapped.finalId);
                     });
 
                     const baseGroups = Array.isArray(basePayload.editor_data?.groups) ? basePayload.editor_data.groups : [];
@@ -3225,6 +3223,7 @@
                         const safeEventPayload = eventPayload && typeof eventPayload === 'object' ? eventPayload : {};
                         const sourceSteps = Array.isArray(safeEventPayload.steps) ? safeEventPayload.steps : [];
                         const idMap = new Map();
+                        eventStepIdMaps.set(eventKey, idMap);
                         const eventSteps = [];
 
                         sourceSteps.forEach((sourceStep, index) => {
@@ -3306,7 +3305,7 @@
                     // top-level `blueprint` block; fall back to a legacy
                     // editor_data.blueprint for older files. This never affects
                     // the steps/components structure.
-                    this.applyBlueprintBlock(raw, payload);
+                    this.applyBlueprintBlock(raw, payload, eventStepIdMaps, baseIdMap);
                 }
                 this.applyMode(this.detectModeFromScenarioData(payload));
                 this.uiState.collapsedSteps.clear(); // Clear old state on new scenario load
@@ -3486,18 +3485,19 @@
             //   1) top-level `blueprint` block (new separate format)
             //   2) per-event `blueprint` blocks
             //   3) legacy `editor_data.blueprint`
-            applyBlueprintBlock(raw, payload) {
+            applyBlueprintBlock(raw, payload, eventStepIdMaps = null, baseIdMap = null) {
                 const ed = this.scenarioData.editor_data || (this.scenarioData.editor_data = {});
                 const positions = {};
                 const groupRects = {};
                 let comments = [];
 
-                const merge = (block) => {
+                const merge = (block, stepIdMap = null) => {
                     if (!block || typeof block !== 'object') return;
                     if (block.positions && typeof block.positions === 'object') {
                         Object.entries(block.positions).forEach(([id, p]) => {
                             if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) {
-                                positions[id] = { x: p.x, y: p.y };
+                                const mappedId = stepIdMap?.get(id) || id;
+                                positions[mappedId] = { x: p.x, y: p.y };
                             }
                         });
                     }
@@ -3524,11 +3524,11 @@
 
                 const isObj = raw && typeof raw === 'object' && !Array.isArray(raw);
                 // legacy first (lowest priority), then event blocks, then top-level
-                merge(payload?.editor_data?.blueprint);
+                merge(payload?.editor_data?.blueprint, baseIdMap);
                 if (isObj) {
                     Object.keys(this.scenarioEvents).forEach((key) => {
                         if (key !== 'general' && raw[key] && typeof raw[key] === 'object') {
-                            merge(raw[key].blueprint);
+                            merge(raw[key].blueprint, eventStepIdMaps?.get(key));
                         }
                     });
                     merge(raw.blueprint);
@@ -3559,6 +3559,7 @@
                             this.scenarioSelect.appendChild(option);
                         }
                         this.scenarioSelect.value = filename;
+                        this.currentFilename = filename;
                         this.saveAsInput.value = '';
                         this.dirty.setClean();
                     } else this.showToast(result.error, 'error');
@@ -3911,13 +3912,17 @@
                 const defaults = schema?.fields ? EditorCore.schemas.buildDefaults(schema.fields) : {};
                 return { type, ...defaults };
             }
+            escapeHtml(value) {
+                return EditorCore.utils.escapeHtml(value ?? '');
+            }
             // Short suffix describing dynamic branching/timeout for condition components.
             formatBranchSuffix(data) {
+                const E = (v) => this.escapeHtml(v);
                 const parts = [];
-                if (data?.pass_step_id) parts.push(`✓→ <b>${data.pass_step_id}</b>`);
+                if (data?.pass_step_id) parts.push(`✓→ <b>${E(data.pass_step_id)}</b>`);
                 const to = Number(data?.timeout) || 0;
                 if (to > 0) {
-                    parts.push(`⏱ <b>${to}s</b>${data.fail_step_id ? ` ✗→ <b>${data.fail_step_id}</b>` : ''}`);
+                    parts.push(`⏱ <b>${E(to)}s</b>${data.fail_step_id ? ` ✗→ <b>${E(data.fail_step_id)}</b>` : ''}`);
                 }
                 return parts.length ? ` · ${parts.join(', ')}` : '';
             }
@@ -3926,27 +3931,28 @@
                 // из кусков, служебные слова («на», «включен», «нет») остаются
                 // русскими в английском интерфейсе: автоперевод работает только
                 // с целыми текстовыми узлами.
+                const E = (v) => this.escapeHtml(v);
                 const T = (text, vars) => (window.EditorCore?.I18n?.t
                     ? EditorCore.I18n.t(text, vars)
                     : String(text).replace(/\{(\d+)\}/g, (whole, index) => (vars?.[Number(index)] ?? whole)));
                 try {
                     switch (data.type) {
-                        case 'message': return `"${(data.text || '').substring(0, 50)}..."`;
-                        case 'branch_random': return T('Random branch: <b>{0}%</b> (T → <b>{1}</b>, F → <b>{2}</b>)', [data.chance_percent ?? 50, data.true_step_id || '?', data.false_step_id || '?']);
-                        case 'dungeon_door_control': return T('Action: <b>{0}</b>, Key: <b>{1}</b>', [data.action, data.key || T('none')]);
-                        case 'use_chat_code': return T('Code: "<b>{0}</b>", go to → <b>{1}</b>', [data.code, data.next_step_id || '?']);
+                        case 'message': return `"${E(String(data.text || '').substring(0, 50))}..."`;
+                        case 'branch_random': return T('Random branch: <b>{0}%</b> (T → <b>{1}</b>, F → <b>{2}</b>)', [E(data.chance_percent ?? 50), E(data.true_step_id || '?'), E(data.false_step_id || '?')]);
+                        case 'dungeon_door_control': return T('Action: <b>{0}</b>, Key: <b>{1}</b>', [E(data.action), E(data.key || T('none'))]);
+                        case 'use_chat_code': return T('Code: "<b>{0}</b>", go to → <b>{1}</b>', [E(data.code), E(data.next_step_id || '?')]);
                         case 'restore_resources': return T('Resources: HP <b>{0}</b>, MP <b>{1}</b>, Ammo <b>{2}</b>', [data.restore_hp ? 'ON' : 'OFF', data.restore_mp ? 'ON' : 'OFF', data.restore_ammo ? 'ON' : 'OFF']);
-                        case 'set_group_lives': return T('Group lives: <b>{0}</b> → <b>{1}</b>', [data.action || 'set', data.value ?? 0]);
-                        case 'set_group_spawn': return T('Group respawn (<b>{0}, {1}</b>), {2}', [data.position?.x, data.position?.y, data.enable_spawn ? T('on') : T('off')]);
-                        case 'check_has_item': return T('Item: <b>{0}</b>, required: <b>{1}</b>', [data.item_id || '?', data.required || 1]);
-                        case 'universal_condition_item': return T('Item: <b>{0}</b>, required: <b>{1}</b>', [data.item_id || '?', data.required || 1]);
-                        case 'reset_quest': return T('Quest reset: <b>{0}</b>', [data.quest_id || '?']);
-                        case 'accept_quest': return T('Accept quest: <b>{0}</b>', [data.quest_id || '?']);
-                        case 'quest_action': return T('Quest: <b>{0}</b>, action: <b>{1}</b>', [data.quest_id || '?', data.action || '?']);
-                        case 'check_quest_accepted': return T('Check quest accepted: <b>{0}</b>', [data.quest_id || '?']);
-                        case 'check_quest_finished': return T('Check quest finished: <b>{0}</b>', [data.quest_id || '?']);
-                        case 'check_quest_step_finished': return T('Quest: <b>{0}</b>, step > <b>{1}</b>', [data.quest_id || '?', data.step ?? 0]);
-                        case 'quest_condition': return T('Quest: <b>{0}</b>, condition: <b>{1}</b>{2}', [data.quest_id || '?', data.condition || '?', data.entire_group ? T(', the whole group') : '']) + this.formatBranchSuffix(data);
+                        case 'set_group_lives': return T('Group lives: <b>{0}</b> → <b>{1}</b>', [E(data.action || 'set'), E(data.value ?? 0)]);
+                        case 'set_group_spawn': return T('Group respawn (<b>{0}, {1}</b>), {2}', [E(data.position?.x), E(data.position?.y), data.enable_spawn ? T('on') : T('off')]);
+                        case 'check_has_item': return T('Item: <b>{0}</b>, required: <b>{1}</b>', [E(data.item_id || '?'), E(data.required || 1)]);
+                        case 'universal_condition_item': return T('Item: <b>{0}</b>, required: <b>{1}</b>', [E(data.item_id || '?'), E(data.required || 1)]);
+                        case 'reset_quest': return T('Quest reset: <b>{0}</b>', [E(data.quest_id || '?')]);
+                        case 'accept_quest': return T('Accept quest: <b>{0}</b>', [E(data.quest_id || '?')]);
+                        case 'quest_action': return T('Quest: <b>{0}</b>, action: <b>{1}</b>', [E(data.quest_id || '?'), E(data.action || '?')]);
+                        case 'check_quest_accepted': return T('Check quest accepted: <b>{0}</b>', [E(data.quest_id || '?')]);
+                        case 'check_quest_finished': return T('Check quest finished: <b>{0}</b>', [E(data.quest_id || '?')]);
+                        case 'check_quest_step_finished': return T('Quest: <b>{0}</b>, step > <b>{1}</b>', [E(data.quest_id || '?'), E(data.step ?? 0)]);
+                        case 'quest_condition': return T('Quest: <b>{0}</b>, condition: <b>{1}</b>{2}', [E(data.quest_id || '?'), E(data.condition || '?'), data.entire_group ? T(', the whole group') : '']) + this.formatBranchSuffix(data);
                         case 'dynamic_condition': {
                             const labels = {
                                 players_count: T('participants'),
@@ -3955,21 +3961,21 @@
                                 quest_state: T('quest')
                             };
                             const suffix = this.formatBranchSuffix(data);
-                            if (data.condition_type === 'item_count') return T('Condition: <b>{0}</b>, item <b>{1}</b>, <b>{2}</b> {3} <b>{4}</b>', [labels[data.condition_type], data.item_id || '?', data.item_scope || 'any_player', data.compare || '>=', data.value ?? 1]) + suffix;
-                            if (data.condition_type === 'quest_state') return T('Condition: <b>quest {0}</b>, state <b>{1}</b>{2}', [data.quest_id || '?', data.quest_state || 'accepted', data.entire_group ? T(', the whole group') : '']) + suffix;
-                            return T('Condition: <b>{0}</b> {1} <b>{2}</b>{3}', [labels[data.condition_type] || data.condition_type || 'players_count', data.compare || '>=', data.value ?? 1, data.invert ? T(', inverted') : '']) + suffix;
+                            if (data.condition_type === 'item_count') return T('Condition: <b>{0}</b>, item <b>{1}</b>, <b>{2}</b> {3} <b>{4}</b>', [E(labels[data.condition_type]), E(data.item_id || '?'), E(data.item_scope || 'any_player'), E(data.compare || '>='), E(data.value ?? 1)]) + suffix;
+                            if (data.condition_type === 'quest_state') return T('Condition: <b>quest {0}</b>, state <b>{1}</b>{2}', [E(data.quest_id || '?'), E(data.quest_state || 'accepted'), data.entire_group ? T(', the whole group') : '']) + suffix;
+                            return T('Condition: <b>{0}</b> {1} <b>{2}</b>{3}', [E(labels[data.condition_type] || data.condition_type || 'players_count'), E(data.compare || '>='), E(data.value ?? 1), data.invert ? T(', inverted') : '']) + suffix;
                         }
-                        case 'pick_item_task': return T('Pick up item: <b>{0}</b> x <b>{1}</b>', [data.item?.id || '?', data.item?.value || 0]);
-                        case 'universal_pick_item_task': return T('Pick up item: <b>{0}</b> x <b>{1}</b>', [data.item?.id || '?', data.item?.value || 0]);
-                        case 'shootmarkers': return T('Markers: <b>{0}</b>', [data.markers?.length || 0]);
-                        case 'universal_shootmarkers': return T('Markers: <b>{0}</b>', [data.markers?.length || 0]);
-                        case 'defeat_mobs': return T('Mode: <b>{0}</b>, {1} group(s)', [data.mode || 'annihilation', data.mobs?.length || 0]);
-                        case 'wait': return T('Wait: <b>{0}</b> sec.', [data.duration]);
-                        case 'follow_camera': return T('To the point (<b>{0}, {1}</b>), {2}', [data.position?.x, data.position?.y, data.smooth ? T('smoothly') : T('instantly')]);
-                        case 'condition_movement': return T('Reach the point (<b>{0}, {1}</b>), {2}', [data.position?.x, data.position?.y, data.entire_group ? T('the whole group') : T('one player')]) + this.formatBranchSuffix(data);
-                        case 'teleport': return T('To the point (<b>{0}, {1}</b>)', [data.position?.x, data.position?.y]);
-                        case 'universal_door_control': return T('Action: <b>{0}</b>, Key: <b>{1}</b>', [data.action, data.key || T('none')]);
-                        case 'dungeon_activate_point': return T('Text: "<b>{0}</b>", Time: <b>{1}</b> sec.', [data.action_text || '', data.duration]);
+                        case 'pick_item_task': return T('Pick up item: <b>{0}</b> x <b>{1}</b>', [E(data.item?.id || '?'), E(data.item?.value || 0)]);
+                        case 'universal_pick_item_task': return T('Pick up item: <b>{0}</b> x <b>{1}</b>', [E(data.item?.id || '?'), E(data.item?.value || 0)]);
+                        case 'shootmarkers': return T('Markers: <b>{0}</b>', [E(data.markers?.length || 0)]);
+                        case 'universal_shootmarkers': return T('Markers: <b>{0}</b>', [E(data.markers?.length || 0)]);
+                        case 'defeat_mobs': return T('Mode: <b>{0}</b>, {1} group(s)', [E(data.mode || 'annihilation'), E(data.mobs?.length || 0)]);
+                        case 'wait': return T('Wait: <b>{0}</b> sec.', [E(data.duration)]);
+                        case 'follow_camera': return T('To the point (<b>{0}, {1}</b>), {2}', [E(data.position?.x), E(data.position?.y), data.smooth ? T('smoothly') : T('instantly')]);
+                        case 'condition_movement': return T('Reach the point (<b>{0}, {1}</b>), {2}', [E(data.position?.x), E(data.position?.y), data.entire_group ? T('the whole group') : T('one player')]) + this.formatBranchSuffix(data);
+                        case 'teleport': return T('To the point (<b>{0}, {1}</b>)', [E(data.position?.x), E(data.position?.y)]);
+                        case 'universal_door_control': return T('Action: <b>{0}</b>, Key: <b>{1}</b>', [E(data.action), E(data.key || T('none'))]);
+                        case 'dungeon_activate_point': return T('Text: "<b>{0}</b>", Time: <b>{1}</b> sec.', [E(data.action_text || ''), E(data.duration)]);
                         case 'dungeon_complete': return T('Dungeon completion');
                         default: return ``;
                     }

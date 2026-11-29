@@ -43,11 +43,13 @@ function store_dir(): string
     return $dir;
 }
 
-/** Единственное подключение на запрос. */
+/** Единственное подключение на запрос (при смене EDITOR_STUDIO_SQLITE в тестах переоткрывается). */
 function store_db(): PDO
 {
     static $pdo = null;
-    if ($pdo instanceof PDO) {
+    static $pdoPath = '';
+    $path = store_path();
+    if ($pdo instanceof PDO && $pdoPath === $path) {
         return $pdo;
     }
 
@@ -56,13 +58,14 @@ function store_db(): PDO
     }
 
     store_dir();
-    $path = store_path();
     $fresh = !is_file($path);
 
     $pdo = new PDO('sqlite:' . $path, null, null, [
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
     ]);
+    $pdoPath = $path;
+    store_settings_cache_clear();
     // WAL лучше для параллельных чтений (несколько воркеров PHP). В тестах
     // каждый запрос — отдельный процесс с копией файла, поэтому там обычный
     // журнал: база остаётся одним самодостаточным файлом.
@@ -334,6 +337,9 @@ function store_tx(callable $fn, bool $writer = true): mixed
         return $result;
     } catch (Throwable $e) {
         try { $pdo->exec('ROLLBACK'); } catch (Throwable) {}
+        if ($writer) {
+            store_settings_cache_clear();
+        }
         throw $e;
     } finally {
         $depth--;
@@ -342,15 +348,51 @@ function store_tx(callable $fn, bool $writer = true): mixed
 
 // ── Настройки (key → JSON value) ─────────────────────────────────────────────
 
+/**
+ * In-request settings cache keyed by store_path(), avoiding repeated SELECT * FROM settings
+ * across bootstrap, network checks, DB connection and auth status checks.
+ *
+ * @return array<string, mixed>|null
+ */
+function store_settings_cache_access(?string $op = null, ?array $next = null): ?array
+{
+    static $cached = null;
+    static $cachedPath = '';
+    if ($op === 'clear') {
+        $cached = null;
+        $cachedPath = '';
+        return null;
+    }
+    $path = store_path();
+    if ($op === 'set') {
+        $cached = $next;
+        $cachedPath = $path;
+        return $cached;
+    }
+    if ($cached !== null && $cachedPath === $path) {
+        return $cached;
+    }
+    return null;
+}
+
+function store_settings_cache_clear(): void
+{
+    store_settings_cache_access('clear');
+}
+
 /** @return array<string, mixed> */
 function store_settings_load(): array
 {
+    $cached = store_settings_cache_access('get');
+    if ($cached !== null) {
+        return $cached;
+    }
     $out = [];
     foreach (store_db()->query('SELECT key, value FROM settings') as $row) {
         $decoded = json_decode((string)$row['value'], true);
         $out[(string)$row['key']] = $decoded;
     }
-    return $out;
+    return store_settings_cache_access('set', $out) ?? $out;
 }
 
 /**
@@ -362,7 +404,7 @@ function store_settings_save(array $cfg): bool
     unset($cfg['guest_users']);
     $pdo = store_db();
     $now = store_now();
-    return store_tx(function () use ($pdo, $cfg, $now): bool {
+    $ok = store_tx(function () use ($pdo, $cfg, $now): bool {
         $existing = [];
         foreach ($pdo->query('SELECT key FROM settings') as $row) {
             $existing[(string)$row['key']] = true;
@@ -384,6 +426,8 @@ function store_settings_save(array $cfg): bool
         }
         return true;
     });
+    store_settings_cache_clear();
+    return $ok;
 }
 
 function store_settings_set(string $key, mixed $value): void
@@ -393,6 +437,7 @@ function store_settings_set(string $key, mixed $value): void
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
     );
     $stmt->execute([$key, json_encode($value, JSON_UNESCAPED_UNICODE), store_now()]);
+    store_settings_cache_clear();
 }
 
 // ── Гостевые аккаунты ───────────────────────────────────────────────────────

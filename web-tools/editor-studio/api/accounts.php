@@ -120,6 +120,7 @@ $action = (string)($_GET['action'] ?? '');
 
 // Смена пароля и логина — только JSON-POST своего узла.
 guard_write_actions($action, ['change_password', 'change_login', 'reset_password', 'reset_timeout_code']);
+editor_release_session_lock();
 
 try {
     if ($action === '') {
