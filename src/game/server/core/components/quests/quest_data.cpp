@@ -7,10 +7,31 @@
 #include <game/server/gamecontext.h>
 #include <generated/server_data.h>
 
+#include <algorithm>
+#include <limits>
+
+CQuestDescription::CReward CQuestDescription::CReward::CalculateFor(CPlayer* pPlayer) const
+{
+	const int ExtraLevels = pPlayer->Account()->GetLevel() - 1;
+	const auto Scale = [ExtraLevels](int Amount, int PercentPerLevel)
+	{
+		const double Scaled = Amount * (100.0 + double(ExtraLevels) * PercentPerLevel) / 100.0;
+		return static_cast<int>(std::clamp(Scaled, 0.0, double(std::numeric_limits<int>::max())));
+	};
+
+	CReward Reward;
+	Reward.Init(Scale(m_Experience, g_Config.m_SvQuestExperiencePercentPerLevel),
+		Scale(m_Gold, g_Config.m_SvQuestGoldPercentPerLevel));
+	return Reward;
+}
+
 void CQuestDescription::CReward::ApplyReward(CPlayer* pPlayer) const
 {
-	pPlayer->Account()->AddExperience(m_Experience);
-	pPlayer->Account()->AddGold(m_Gold, true);
+	// Snapshot both amounts before experience can trigger a level-up.
+	const auto Reward = CalculateFor(pPlayer);
+	auto* pAccount = pPlayer->Account();
+	pAccount->AddExperience(Reward.GetExperience());
+	pAccount->AddGold(Reward.GetGold(), true);
 }
 
 int CQuestDescription::GetChainLength() const
