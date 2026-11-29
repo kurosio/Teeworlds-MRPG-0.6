@@ -330,18 +330,64 @@ curl -s -H "Authorization: Bearer ${tok}" "${BASE_URL}/api/ai.php?action=context
         out.textContent = 'Enter a Bearer token (esai_...) first.';
         return;
       }
-      out.textContent = 'Checking status & manifest...';
+      out.textContent = 'Checking MCP protocol, tools & token access...';
+      const btn = document.getElementById('ai-test-btn');
+      if (btn) btn.disabled = true;
+      const rpc = async (id, method, params = {}) => {
+        const response = await fetch('../api/mcp.php', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${tok}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
+          signal: AbortSignal.timeout(20000),
+        });
+        const raw = await response.text();
+        let payload;
+        try {
+          payload = JSON.parse(raw);
+        } catch {
+          throw new Error(`MCP ${method} returned a non-JSON response (HTTP ${response.status}).`);
+        }
+        if (!response.ok) {
+          const detail = payload?.error?.message || payload?.error || payload?.message;
+          throw new Error(`MCP ${method} failed (HTTP ${response.status})${detail ? `: ${detail}` : ''}`);
+        }
+        if (payload?.jsonrpc !== '2.0' || payload?.id !== id || payload?.error) {
+          throw new Error(payload?.error?.message || `Invalid JSON-RPC response for ${method}.`);
+        }
+        return payload.result;
+      };
       try {
-        const headers = { Authorization: `Bearer ${tok}` };
-        const [stRes, manRes] = await Promise.all([
-          fetch('../api/auth.php?action=status', { headers }),
-          fetch('../api/ai.php?action=manifest&include_schemas=0', { headers }),
-        ]);
-        const st = await stRes.json();
-        const man = await manRes.json();
-        out.textContent = JSON.stringify({ auth_status: st, manifest_summary: man?.manifest || man }, null, 2);
+        const init = await rpc(1, 'initialize', {
+          protocolVersion: '2025-06-18',
+          capabilities: {},
+          clientInfo: { name: 'editor-studio-connection-check', version: '1.0.0' },
+        });
+        const tools = await rpc(2, 'tools/list');
+        const manifestResult = await rpc(3, 'tools/call', {
+          name: 'get_manifest',
+          arguments: { include_schemas: false },
+        });
+        if (manifestResult?.isError || !manifestResult?.structuredContent?.manifest) {
+          throw new Error(manifestResult?.structuredContent?.error || 'Authenticated manifest check failed.');
+        }
+        const manifest = manifestResult.structuredContent.manifest;
+        out.textContent = JSON.stringify({
+          ok: true,
+          endpoint: '../api/mcp.php',
+          server: init?.serverInfo || null,
+          protocolVersion: init?.protocolVersion || null,
+          tools_count: tools?.tools?.length ?? 0,
+          authenticated: true,
+          auth: manifest.auth || null,
+        }, null, 2);
       } catch (err) {
-        out.textContent = `Request failed: ${err.message || err}`;
+        out.textContent = `Connection failed: ${err.message || err}`;
+      } finally {
+        if (btn) btn.disabled = false;
       }
     });
   })();
