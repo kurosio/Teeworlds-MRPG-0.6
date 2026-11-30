@@ -181,7 +181,7 @@ int CGuild::GetUpgradePrice(GuildUpgrade Type)
 	switch(Type)
 	{
 		case GuildUpgrade::DecorationSlots:
-			TotalPrice = CurrentPoint * g_Config.ms_SvGuildLowUpgradePrice;
+			TotalPrice = CurrentPoint * g_Config.m_SvGuildLowUpgradePrice;
 			break;
 
 		case GuildUpgrade::AvailableSlots:

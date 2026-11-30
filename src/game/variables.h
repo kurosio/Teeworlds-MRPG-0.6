@@ -166,12 +166,6 @@ MACRO_CONFIG_INT(SvGuildHighUpgradePrice, sv_guild_high_upgrade_price, 50000, 10
 
 
 // -----------------------
-// Crafting and Resource Leveling Configuration
-// -----------------------
-MACRO_CONFIG_INT(SvMiningLevelIncrease, sv_mining_level_increase, 80, 0, 100000, CFGFLAG_SERVER, "Amount of experience required to level up mining")
-MACRO_CONFIG_INT(SvFarmingLevelIncrease, sv_farming_level_increase, 80, 0, 100000, CFGFLAG_SERVER, "Amount of experience required to level up farming")
-
-// -----------------------
 // Death Penalty and Financial Configuration
 // -----------------------
 MACRO_CONFIG_INT(SvGoldLossOnDeath, sv_gold_loss_on_death, 5, 0, 100, CFGFLAG_SERVER, "Percentage of gold lost upon death")

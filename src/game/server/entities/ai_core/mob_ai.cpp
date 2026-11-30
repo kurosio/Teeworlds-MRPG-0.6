@@ -68,16 +68,14 @@ void CMobAI::OnRewardPlayer(CPlayer* pPlayer, vec2 Force) const
 
 	// grinding gold
 	{
-		if(pPlayer->Account()->GetGold() < pPlayer->Account()->GetGoldCapacity())
-		{
-			int goldGain = calculate_loot_gain(MobLevel, 3);
-			pPlayer->Account()->GetBonusManager().ApplyBonuses(MultiplierType::Gold, &goldGain);
+		const float Power = (float)maximum(1, m_pMobInfo->m_Power);
+		int goldGain = maximum(1, round_to_int(0.5f * sqrtf(Power) * (1.0f + MobLevel / 20.0f)));
+		pPlayer->Account()->GetBonusManager().ApplyBonuses(MultiplierType::Gold, &goldGain);
 
-			if(showMessages)
-				GS()->Chat(ClientID, "You gained {} gold.", goldGain);
+		if(showMessages)
+			GS()->Chat(ClientID, "You gained {} gold.", goldGain);
 
-			pPlayer->Account()->AddGold(goldGain, true);
-		}
+		pPlayer->Account()->AddGold(goldGain, false);
 	}
 
 	// grinding materials
@@ -96,7 +94,7 @@ void CMobAI::OnRewardPlayer(CPlayer* pPlayer, vec2 Force) const
 		if(showMessages)
 			GS()->Chat(ClientID, "You gained {} exp.", expGain);
 
-		pPlayer->Account()->AddExperience(expGain);
+		pPlayer->Account()->AddExperience(expGain, false);
 		GS()->EntityManager()->DropPickup(m_pCharacter->m_Core.m_Pos, POWERUP_ARMOR, 0, expBonusDrop, (1 + rand() % 2), Force);
 	}
 
