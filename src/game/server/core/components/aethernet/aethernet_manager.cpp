@@ -9,6 +9,7 @@
 #include <generated/server_data.h>
 
 #include <game/server/core/components/guilds/guild_manager.h>
+#include <game/server/core/components/worlds/world_data.h>
 
 void CAethernetManager::OnPreInit()
 {
@@ -164,7 +165,9 @@ void CAethernetManager::ShowMenu(CCharacter* pChar) const
 			{
 				if(pPlayer->Account()->IsUnlockedAether(pAether->GetID()))
 				{
-					const int Fee = g_Config.m_SvTeleportFeePerDistance * (pAether->GetWorldID() + 1);
+					const auto* pWorld = GS()->GetWorldData(pAether->GetWorldID());
+					const int Level = pWorld ? pWorld->GetRequiredLevel() : 1;
+					const int Fee = maximum(10, g_Config.m_SvTeleportFeePerDistance * Level);
 					VAetherElem.AddOption("AETHER_TELEPORT", MakeAnyList(pAether->GetID(), Fee), "{} (Fee {$} gold)", pAether->GetName(), Fee);
 					UnlockedPlayerZoneAethers++;
 				}
