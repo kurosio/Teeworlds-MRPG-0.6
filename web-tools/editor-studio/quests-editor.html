@@ -20,6 +20,15 @@
     .quest-main-wrap {
       display: grid;
       gap: 18px;
+      min-width: 0;
+    }
+
+    .quest-content-stack,
+    .quest-editor-pane,
+    .quest-form-host,
+    .step-tabs,
+    .step-section {
+      min-width: 0;
     }
 
     .quest-sidebar-stats {
@@ -779,6 +788,49 @@
     }
 
     @media (max-width: 820px) {
+      .quest-toolbar,
+      .quest-toolbar-copy {
+        width: 100%;
+        min-width: 0;
+      }
+
+      .quest-toolbar-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        width: 100%;
+        min-width: 0;
+        gap: 8px;
+      }
+
+      .quest-toolbar-actions > * {
+        min-width: 0;
+        max-width: 100%;
+        box-sizing: border-box;
+      }
+
+      .quest-toolbar-actions .editor-btn {
+        width: 100%;
+        min-width: 0;
+        min-height: 44px;
+        padding-inline: 8px;
+        flex: none;
+        justify-content: center;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+
+      .quest-toolbar-actions #questTreeNavToggle,
+      .quest-toolbar-actions #dirty-pill,
+      .quest-toolbar-actions #deleteBtn {
+        grid-column: 1 / -1;
+      }
+
+      .quest-toolbar-actions #dirty-pill {
+        width: 100%;
+        white-space: normal;
+        justify-content: center;
+      }
+
       .step-node-header {
         align-items: flex-start;
       }
@@ -794,6 +846,21 @@
     }
 
     @media (max-width: 640px) {
+      .quest-editor-page,
+      .quest-editor-shell,
+      .quest-editor-shell > *,
+      .quest-main-wrap,
+      .quest-toolbar,
+      .quest-toolbar-copy,
+      .quest-content-stack,
+      .quest-editor-pane,
+      .quest-form-host,
+      .step-tabs,
+      .step-section {
+        min-width: 0;
+        max-width: 100%;
+      }
+
       .quest-tree-surface {
         max-height: min(42dvh, 360px);
       }
@@ -803,7 +870,29 @@
       }
 
       .quest-nav-btn {
-        min-height: 36px;
+        min-height: 44px;
+      }
+
+      .quest-node-toggle {
+        width: 40px;
+        height: 40px;
+      }
+
+      .step-node-actions {
+        width: 100%;
+        justify-content: space-between;
+      }
+
+      .step-node-quick {
+        width: 100%;
+        justify-content: space-between;
+        gap: 6px;
+      }
+
+      .step-quick-btn {
+        width: 40px;
+        height: 40px;
+        font-size: 14px;
       }
 
       .quest-node {
