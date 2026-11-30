@@ -33,6 +33,10 @@
       margin-top: 14px;
     }
 
+    .quest-tree-nav-toggle {
+      display: none;
+    }
+
     .quest-tree-surface {
       margin-top: 14px;
       max-height: min(72vh, 820px);
@@ -565,6 +569,12 @@
       background: var(--editor-light-bg);
     }
 
+    .quest-nav-btn:focus-visible,
+    .quest-tree-nav-toggle:focus-visible {
+      outline: 2px solid var(--editor-primary);
+      outline-offset: 2px;
+    }
+
     .quest-nav-btn:disabled {
       opacity: .45;
       cursor: default;
@@ -744,6 +754,20 @@
     }
 
     @media (max-width: 1100px) {
+      .quest-tree-nav-toggle {
+        display: inline-flex;
+      }
+
+      .quest-shell-nav-collapsed > .editor-dock-sidebar {
+        display: none;
+      }
+
+      .quest-tree-surface {
+        max-height: min(42dvh, 360px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+      }
+
       .quest-toolbar {
         flex-direction: column;
         align-items: stretch;
@@ -771,7 +795,15 @@
 
     @media (max-width: 640px) {
       .quest-tree-surface {
-        max-height: none;
+        max-height: min(42dvh, 360px);
+      }
+
+      .quest-nav-strip {
+        gap: 6px;
+      }
+
+      .quest-nav-btn {
+        min-height: 36px;
       }
 
       .quest-node {
@@ -843,8 +875,8 @@
       </div>
     </div>
 
-    <div class="editor-shell editor-shell--docked">
-      <aside class="editor-sidebar editor-dock-sidebar">
+    <div class="editor-shell editor-shell--docked quest-editor-shell">
+      <aside id="questSidebar" class="editor-sidebar editor-dock-sidebar" aria-label="Quest navigation">
         <div class="editor-dock-pad">
           <div class="editor-sidebar-head">
             <div>
@@ -855,7 +887,7 @@
               </div>
             </div>
             <div class="flex items-center gap-1.5">
-              <button id="toggleAllQuestsBtn" type="button" class="editor-btn editor-btn-secondary px-2.5" title="Expand or collapse all quests">
+              <button id="toggleAllQuestsBtn" type="button" class="editor-btn editor-btn-secondary px-2.5" title="Expand or collapse all quests" aria-label="Expand or collapse all quests">
                 <i class="fa-solid fa-angles-down"></i>
               </button>
               <button id="newQuestBtn" class="editor-btn editor-btn-primary" title="Create a quest">
@@ -867,9 +899,9 @@
           <div class="quest-sidebar-tools editor-sidebar-filters">
             <div class="editor-search">
               <i class="fa-solid fa-magnifying-glass"></i>
-              <input id="searchInput" type="search" class="editor-input form-input" placeholder="Quest, mob, world or ID…" />
+              <input id="searchInput" type="search" class="editor-input form-input" placeholder="Quest, mob, world or ID…" aria-label="Search quests, steps, mobs, worlds or IDs" />
             </div>
-            <select id="typeFilter" class="editor-input form-input">
+            <select id="typeFilter" class="editor-input form-input" aria-label="Filter quests by type">
               <option value="all">All types</option>
               <option value="Type main">Main</option>
               <option value="Type side">Side</option>
@@ -893,6 +925,9 @@
               <div id="questNavStrip" class="quest-nav-strip hidden" hidden></div>
             </div>
             <div class="quest-toolbar-actions">
+              <button id="questTreeNavToggle" type="button" class="editor-btn editor-btn-secondary quest-tree-nav-toggle" aria-controls="questSidebar" aria-expanded="true" title="Show or hide quest tree">
+                <i class="fa-solid fa-sitemap" aria-hidden="true"></i><span>Tree</span>
+              </button>
               <span id="dirty-pill" class="editor-dirty-pill hidden" hidden>You have unsaved changes</span>
               <button id="newStepBtn" class="editor-btn editor-btn-secondary hidden" hidden disabled>
                 <i class="fa-solid fa-person-walking"></i><span>New step</span>
@@ -957,6 +992,7 @@
 
     const DOM = Object.freeze({
       tree: $('tree'), questCount: $('questCount'), stepCount: $('stepCount'),
+      shell: document.querySelector('.quest-editor-shell'), sidebar: $('questSidebar'), treeNavToggle: $('questTreeNavToggle'),
       search: $('searchInput'), refresh: $('refreshBtn'), save: $('saveBtn'),
       newQuest: $('newQuestBtn'), toggleAllQuests: $('toggleAllQuestsBtn'), newStep: $('newStepBtn'),
       duplicateBtn: $('duplicateBtn'), deleteBtn: $('deleteBtn'),
@@ -967,6 +1003,35 @@
       dialogForm: $('dialogForm'), dirtyPill: $('dirty-pill'), typeFilter: $('typeFilter'),
       stepRconHint: $('stepRconHint'), questRconHint: $('questRconHint')
     });
+
+    const questNavMedia = window.matchMedia?.('(max-width: 1100px)') || null;
+    const isNarrowQuestLayout = () => questNavMedia?.matches ?? window.innerWidth <= 1100;
+    const setQuestTreeVisible = (visible, { scrollToTree = false } = {}) => {
+      const narrow = isNarrowQuestLayout();
+      const treeVisible = narrow ? visible : true;
+      DOM.shell?.classList.toggle('quest-shell-nav-collapsed', !treeVisible);
+      if (DOM.treeNavToggle) {
+        DOM.treeNavToggle.setAttribute('aria-expanded', String(treeVisible));
+        DOM.treeNavToggle.title = treeVisible ? 'Hide quest tree' : 'Show quest tree';
+        DOM.treeNavToggle.setAttribute('aria-label', DOM.treeNavToggle.title);
+        const label = DOM.treeNavToggle.querySelector('span');
+        if (label) label.textContent = treeVisible ? 'Hide tree' : 'Tree';
+      }
+      if (scrollToTree && narrow && treeVisible) {
+        requestAnimationFrame(() => DOM.sidebar?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+      }
+    };
+    const closeQuestTreeAfterSelection = () => {
+      if (!isNarrowQuestLayout()) return;
+      setQuestTreeVisible(false);
+      requestAnimationFrame(() => DOM.title?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+    };
+    setQuestTreeVisible(true);
+    if (questNavMedia?.addEventListener) {
+      questNavMedia.addEventListener('change', () => setQuestTreeVisible(true));
+    } else {
+      window.addEventListener('resize', () => setQuestTreeVisible(true));
+    }
 
     const QuestFlags = Object.freeze({
       typeMain: 'Type main', typeSide: 'Type side', typeDaily: 'Type daily',
@@ -2574,6 +2639,7 @@
       renderTree({ preserveScroll: true });
       revealSelectedNode();
       persistQuestNav();
+      closeQuestTreeAfterSelection();
     };
 
     const selectStep = (step) => {
@@ -2582,6 +2648,7 @@
       mountStepEditor(step);
       revealSelectedNode();
       persistQuestNav();
+      closeQuestTreeAfterSelection();
     };
 
     const renumberSteps = (sorted, movedId) => {
@@ -3104,6 +3171,11 @@
         e.preventDefault();
         e.returnValue = '';
       }
+    });
+
+    DOM.treeNavToggle?.addEventListener('click', () => {
+      const isExpanded = DOM.treeNavToggle.getAttribute('aria-expanded') === 'true';
+      setQuestTreeVisible(!isExpanded, { scrollToTree: !isExpanded });
     });
 
     DOM.refresh.addEventListener('click', async () => {
