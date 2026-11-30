@@ -205,6 +205,10 @@ test('quests editor: stable tree, context strip, remembered place', () => {
   // Контракты дерева сохранены для deep-link/request-context/drag-and-drop.
   assert.ok(html.includes('data-node-type="step"') && html.includes('data-quest-toggle'), 'сломан контракт узлов дерева');
   assert.ok(html.includes('data-step-level-id') && html.includes('data-step-action="pin"'), 'сломаны быстрые действия шага');
+  assert.ok(html.includes('grid-template-columns: repeat(2, minmax(0, 1fr))'), 'действия редактора не переходят в мобильную сетку');
+  assert.ok(html.includes('@media (pointer: coarse)'), 'нет адаптации к мобильному iframe по типу указателя');
+  assert.ok(html.includes('grid-template-columns: 56px 36px minmax(0, 1fr)'), 'мобильные карточки шагов не используют компактную шапку');
+  assert.ok(html.includes('width: 40px;') && html.includes('height: 40px;'), 'мобильные быстрые действия слишком малы для нажатия');
 });
 
 test('shared record nav bar respects data-record-nav-off but keeps keyboard wiring', () => {

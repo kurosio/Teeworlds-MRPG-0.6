@@ -787,7 +787,7 @@
       }
     }
 
-    @media (max-width: 820px) {
+    @media (max-width: 820px), (pointer: coarse) {
       .quest-toolbar,
       .quest-toolbar-copy {
         width: 100%;
@@ -845,7 +845,53 @@
       }
     }
 
-    @media (max-width: 640px) {
+    /* Touch devices can host the editor in an iframe with a wider layout
+       viewport than the phone. Keep the action rail stacked and bounded even
+       when the iframe's media width is not representative of the device. */
+    @media (pointer: coarse) {
+      .quest-toolbar {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 10px;
+        min-width: 0;
+      }
+
+      .quest-toolbar-copy,
+      .quest-toolbar-actions {
+        grid-column: 1;
+        width: 100%;
+        min-width: 0;
+      }
+
+      .quest-toolbar-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .quest-toolbar-actions > *,
+      .quest-toolbar-actions .editor-btn {
+        max-width: 100%;
+        min-width: 0;
+        box-sizing: border-box;
+      }
+
+      .quest-toolbar-actions .editor-btn {
+        width: 100%;
+        min-height: 44px;
+        padding-inline: 8px;
+        justify-content: center;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+
+      .quest-toolbar-actions #questTreeNavToggle,
+      .quest-toolbar-actions #dirty-pill,
+      .quest-toolbar-actions #deleteBtn {
+        grid-column: 1 / -1;
+      }
+    }
+
+    @media (max-width: 640px), (pointer: coarse) {
       .quest-editor-page,
       .quest-editor-shell,
       .quest-editor-shell > *,
@@ -878,15 +924,66 @@
         height: 40px;
       }
 
+      .step-node {
+        padding: 8px;
+      }
+
+      .step-node-header {
+        display: grid;
+        grid-template-columns: 56px 36px minmax(0, 1fr);
+        grid-template-rows: 40px auto;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .step-node-level {
+        grid-column: 1;
+        grid-row: 1;
+        width: 100% !important;
+        height: 40px;
+        min-height: 40px;
+        padding: 4px !important;
+        font-size: 16px !important;
+      }
+
+      .step-node-preview {
+        grid-column: 2;
+        grid-row: 1;
+        width: 36px;
+        height: 36px;
+      }
+
+      .step-node-info {
+        grid-column: 3;
+        grid-row: 1;
+        gap: 3px;
+      }
+
+      .step-node-name-text {
+        font-size: 14px;
+      }
+
+      .step-node-sub {
+        font-size: 12px;
+      }
+
+      .step-node-id {
+        min-height: 24px;
+        font-size: 11px;
+      }
+
       .step-node-actions {
+        grid-column: 1 / -1;
+        grid-row: 2;
         width: 100%;
-        justify-content: space-between;
+        justify-content: flex-end;
       }
 
       .step-node-quick {
-        width: 100%;
-        justify-content: space-between;
+        width: auto;
+        justify-content: flex-end;
         gap: 6px;
+        margin-left: 0;
       }
 
       .step-quick-btn {
@@ -917,19 +1014,6 @@
       .step-node::before {
         left: -9px;
         width: 6px;
-      }
-
-      .step-node-header {
-        flex-direction: column;
-        align-items: stretch;
-      }
-
-      .step-node-actions {
-        justify-content: space-between;
-      }
-
-      .step-node-quick {
-        margin-left: auto;
       }
 
       .quest-step-head {
