@@ -77,6 +77,16 @@ void CNetConnection::AckChunks(int Ack)
 	}
 }
 
+bool CNetConnection::HasAcked(int Sequence) const
+{
+	// Avoid treating a stale ack as current after sequence-number wraparound.
+	const int Unacked = (int)((m_Sequence - m_PeerAck + NET_MAX_SEQUENCE) % NET_MAX_SEQUENCE);
+	if(Unacked >= NET_MAX_SEQUENCE / 2)
+		return false;
+
+	return CNetBase::IsSeqInBackroom(Sequence, m_PeerAck);
+}
+
 void CNetConnection::SignalResend()
 {
 	m_Construct.m_Flags |= NET_PACKETFLAG_RESEND;

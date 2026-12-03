@@ -268,6 +268,12 @@ MACRO_CONFIG_INT(SvMapUpdateRate, sv_mapupdaterate, 5, 1, 100, CFGFLAG_SERVER, "
 MACRO_CONFIG_INT(SvJoinFloodTime, sv_join_flood_time, 8, 0, 60, CFGFLAG_SERVER, "Time window (seconds) used to detect join floods by IP subnet (0 to disable)")
 MACRO_CONFIG_INT(SvJoinFloodSubnetLimit, sv_join_flood_subnet_limit, 6, 0, 64, CFGFLAG_SERVER, "Maximum joins allowed per subnet in sv_join_flood_time before client is kicked (0 to disable)")
 
+MACRO_CONFIG_INT(SvPrejoinGate, sv_prejoin_gate, 2, 0, 2, CFGFLAG_SERVER, "Pre-join gate: 0 = disabled, 1 = log violations only, 2 = drop clients that violate it")
+MACRO_CONFIG_INT(SvPrejoinTimeout, sv_prejoin_timeout, 100, 0, 600, CFGFLAG_SERVER, "Pre-join gate: maximum packet-idle seconds before joining (0 to disable; transport keepalives count as activity)")
+MACRO_CONFIG_INT(SvPrejoinAuthTimeout, sv_prejoin_auth_timeout, 100, 0, 600, CFGFLAG_SERVER, "Pre-join gate: maximum seconds a client may stay in the authentication state (0 to disable)")
+MACRO_CONFIG_INT(SvPrejoinConnectTimeout, sv_prejoin_connect_timeout, 1800, 0, 7200, CFGFLAG_SERVER, "Pre-join gate: maximum seconds a client may stay connecting, including slow or HTTP map downloads (0 to disable)")
+MACRO_CONFIG_INT(SvPrejoinReadyTimeout, sv_prejoin_ready_timeout, 180, 0, 1800, CFGFLAG_SERVER, "Pre-join gate: maximum seconds a client may stay ready without entering the game (0 to disable)")
+
 // debug
 #ifdef CONF_DEBUG // this one can crash the server if not used correctly
 MACRO_CONFIG_INT(DbgDummies, dbg_dummies, 0, 0, MAX_CLIENTS - 1, CFGFLAG_SERVER, "")

@@ -1205,6 +1205,7 @@ void CGS::OnMessage(int MsgID, CUnpacker* pUnpacker, int ClientID)
 			{
 				CNetMsg_Sv_ReadyToEnter m;
 				Server()->SendPackMsg(&m, MSGFLAG_VITAL | MSGFLAG_FLUSH, ClientID);
+				Server()->MarkReadyToEnterSent(ClientID);
 				pPlayer->m_VotesData.ClearVotes();
 				return;
 			}
@@ -1239,6 +1240,7 @@ void CGS::OnMessage(int MsgID, CUnpacker* pUnpacker, int ClientID)
 			// send ready to enter
 			CNetMsg_Sv_ReadyToEnter m;
 			Server()->SendPackMsg(&m, MSGFLAG_VITAL | MSGFLAG_FLUSH, ClientID);
+			Server()->MarkReadyToEnterSent(ClientID);
 			pPlayer->m_VotesData.ClearVotes();
 
 			// expire server info

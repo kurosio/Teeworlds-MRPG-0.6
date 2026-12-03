@@ -13,6 +13,8 @@
 #include <engine/shared/snapshot.h>
 #include <engine/shared/uuid_manager.h>
 
+#include <vector>
+
 #include "cache.h"
 #include "snapshot_ids_pool.h"
 
@@ -111,6 +113,16 @@ public:
 		int m_ClientVersion;
 		bool m_IsClientMRPG;
 		bool m_JoinFloodChecked;
+
+		int m_LastVitalSeq;
+		int m_MapChangeSeq;
+		int m_MapLastChunkSeq;
+		std::vector<bool> m_MapChunksSent;
+		int m_ReadyToEnterSeq;
+		int m_PreJoinState;
+		int64_t m_PreJoinStateTime;
+		int64_t m_PreJoinLastLogTime;
+
 		void Reset();
 
 		// DDRace
@@ -145,6 +157,7 @@ public:
 	enum
 	{
 		MAP_CHUNK_SIZE = NET_MAX_PAYLOAD - NET_MAX_CHUNKHEADERSIZE - 4, // msg type
+		MAP_DATA_CHUNK_SIZE = 1024 - 128,
 	};
 
 	int m_RconPasswordSet;
@@ -227,6 +240,7 @@ public:
 	int GetClientVersion(int ClientID) const override;
 	int SendMsg(CMsgPacker* pMsg, int Flags, int ClientID, int64_t Mask = -1, int WorldID = -1) override;
 	int SendMotd(int ClientID, const char *pText) override;
+	void MarkReadyToEnterSent(int ClientID) override;
 
 	void DoSnapshot(int WorldID);
 
@@ -248,6 +262,10 @@ public:
 	void UpdateClientRconCommands();
 
 	void ProcessClientPacket(CNetChunk* pPacket);
+
+	bool CheckPreJoinAck(int ClientID, int RequiredSeq, const char* pStage);
+	void CheckPreJoinTimeouts();
+	void RejectPreJoin(int ClientID, const char* pStage, const char* pReason);
 
 	CBrowserCache m_aServerInfoCache[3 * 2];
 	bool m_ServerInfoNeedsUpdate;
