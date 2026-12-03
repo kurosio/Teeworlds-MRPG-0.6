@@ -48,27 +48,61 @@ std::string GetJoinFloodKey(const NETADDR *pAddr)
 {
 	if(!pAddr)
 		return {};
-
+	if(pAddr->type == NETTYPE_IPV4 || pAddr->type == NETTYPE_WEBSOCKET_IPV4)
+	{
+		char aKey[32];
+		str_format(aKey, sizeof(aKey), "4:%u.%u.%u", (unsigned)pAddr->ip[0], (unsigned)pAddr->ip[1], (unsigned)pAddr->ip[2]);
+		return aKey;
+	}
+	if(pAddr->type == NETTYPE_IPV6)
+	{
+		std::string Key = "6:";
+		for(int i = 0; i < 7; i++)
+		{
+			char aByte[4];
+			str_format(aByte, sizeof(aByte), "%02x", (unsigned)pAddr->ip[i]);
+			Key += aByte;
+		}
+		return Key;
+	}
 	char aAddr[NETADDR_MAXSTRSIZE]{};
 	net_addr_str(pAddr, aAddr, sizeof(aAddr), false);
-	std::string Addr = aAddr;
-
-	// Flood control by IPv4 subnet up to the second dot: 192.168.
-	const auto FirstDot = Addr.find('.');
-	if(FirstDot != std::string::npos)
-	{
-		const auto SecondDot = Addr.find('.', FirstDot + 1);
-		if(SecondDot != std::string::npos)
-			return Addr.substr(0, SecondDot);
-	}
-
-	// Fallback for non-IPv4/unknown formatting.
-	return Addr;
+	return aAddr;
 }
 
-bool IsJoinFlood(const NETADDR *pAddr, int Tick, int TickSpeed, int *pCurrentHits = nullptr, std::string *pSubnetKey = nullptr)
+int GetPreJoinTimeout(int ConfiguredSeconds, int BalancedSeconds, int StrictSeconds)
 {
-	if(g_Config.m_SvJoinFloodTime <= 0 || g_Config.m_SvJoinFloodSubnetLimit <= 0 || !pAddr)
+	const int Mode = g_Config.m_SvJoinSpamProtection;
+	if(Mode <= 0)
+		return ConfiguredSeconds;
+
+	const int ProfileTimeout = Mode == 1 ? BalancedSeconds : StrictSeconds;
+	return ConfiguredSeconds > 0 ? minimum(ConfiguredSeconds, ProfileTimeout) : ProfileTimeout;
+}
+
+void GetJoinFloodLimits(int &WindowSeconds, int &JoinLimit)
+{
+	WindowSeconds = g_Config.m_SvJoinFloodTime;
+	JoinLimit = g_Config.m_SvJoinFloodSubnetLimit;
+	const int Mode = g_Config.m_SvJoinSpamProtection;
+	if(Mode <= 0)
+		return;
+
+	const int ProfileWindow = Mode == 1 ? 30 : 60;
+	const int ProfileLimit = Mode == 1 ? 6 : 4;
+	WindowSeconds = maximum(WindowSeconds, ProfileWindow);
+	JoinLimit = JoinLimit > 0 ? minimum(JoinLimit, ProfileLimit) : ProfileLimit;
+}
+
+bool IsJoinFlood(const NETADDR *pAddr, int Tick, int TickSpeed, int *pCurrentHits = nullptr, int *pWindowSeconds = nullptr, std::string *pSubnetKey = nullptr)
+{
+	if(!pAddr)
+		return false;
+
+	int WindowSeconds;
+	int JoinLimit;
+	GetJoinFloodLimits(WindowSeconds, JoinLimit);
+	if(WindowSeconds <= 0 || JoinLimit <= 0)
 		return false;
 
 	const std::string SubnetKey = GetJoinFloodKey(pAddr);
@@ -76,28 +110,45 @@ bool IsJoinFlood(const NETADDR *pAddr, int Tick, int TickSpeed, int *pCurrentHit
 		return false;
 
 	static int s_LastTick = -1;
+	static int s_LastCleanupTick = -1;
 	static std::unordered_map<std::string, std::deque<int>> s_SubnetJoinTicks;
 	if(s_LastTick >= 0 && Tick < s_LastTick)
+	{
 		s_SubnetJoinTicks.clear();
+		s_LastCleanupTick = Tick;
+	}
 	s_LastTick = Tick;
 
-	auto &JoinTicks = s_SubnetJoinTicks[SubnetKey];
-	const int WindowTicks = TickSpeed * g_Config.m_SvJoinFloodTime;
+	const int WindowTicks = TickSpeed * WindowSeconds;
 	const int MinTick = Tick - WindowTicks;
-	while(!JoinTicks.empty() && JoinTicks.front() <= MinTick)
-		JoinTicks.pop_front();
+	if(s_LastCleanupTick < 0 || Tick - s_LastCleanupTick >= TickSpeed * 60)
+	{
+		for(auto It = s_SubnetJoinTicks.begin(); It != s_SubnetJoinTicks.end();)
+		{
+			auto &Ticks = It->second;
+			while(!Ticks.empty() && Ticks.front() <= MinTick)
+				Ticks.pop_front();
+			if(Ticks.empty())
+				It = s_SubnetJoinTicks.erase(It);
+			else
+				++It;
+		}
+		s_LastCleanupTick = Tick;
+	}
 
-	if(JoinTicks.empty())
-		s_SubnetJoinTicks.erase(SubnetKey);
-
+	if(s_SubnetJoinTicks.find(SubnetKey) == s_SubnetJoinTicks.end() && s_SubnetJoinTicks.size() >= 8192)
+		s_SubnetJoinTicks.erase(s_SubnetJoinTicks.begin());
 	auto &CurrentJoinTicks = s_SubnetJoinTicks[SubnetKey];
-
+	while(!CurrentJoinTicks.empty() && CurrentJoinTicks.front() <= MinTick)
+		CurrentJoinTicks.pop_front();
 	CurrentJoinTicks.push_back(Tick);
 	if(pCurrentHits)
 		*pCurrentHits = (int)CurrentJoinTicks.size();
+	if(pWindowSeconds)
+		*pWindowSeconds = WindowSeconds;
 	if(pSubnetKey)
 		*pSubnetKey = SubnetKey;
-	return (int)CurrentJoinTicks.size() > g_Config.m_SvJoinFloodSubnetLimit;
+	return (int)CurrentJoinTicks.size() > JoinLimit;
 }
 }
 
@@ -139,6 +190,7 @@ void CServer::CClient::Reset()
 	m_Score = -1;
 	m_NextMapChunk = 0;
 	m_JoinFloodChecked = false;
+	m_SuppressJoinAnnouncements = false;
 
 	m_LastVitalSeq = -1;
 	m_MapChangeSeq = -1;
@@ -255,18 +307,32 @@ int CServer::GetCurrentTypeday() const
 	return EVENING_TYPE;
 }
 
-void CServer::SetClientName(int ClientID, const char* pName)
+bool CServer::SetClientName(int ClientID, const char* pName)
 {
 	if(ClientID < 0 || ClientID >= MAX_CLIENTS || m_aClients[ClientID].m_State < CClient::STATE_READY || !pName)
-		return;
+		return false;
 
 	const char* pDefaultName = "(1)";
 	pName = str_utf8_skip_whitespaces(pName);
-	str_copy(m_aClients[ClientID].m_aName, *pName ? pName : pDefaultName, MAX_NAME_LENGTH);
+	char aBanReason[256];
+	if(*pName && IsNameBanned(pName, aBanReason, sizeof(aBanReason)))
+	{
+		char aMessage[320];
+		str_format(aMessage, sizeof(aMessage), "You have been banned: %s", aBanReason);
+		m_NetServer.Drop(ClientID, aMessage);
+		return false;
+	}
 
+	str_copy(m_aClients[ClientID].m_aName, *pName ? pName : pDefaultName, MAX_NAME_LENGTH);
 	char aPrefixName[MAX_NAME_LENGTH];
 	str_format(aPrefixName, sizeof(aPrefixName), "[C]%s", m_aClients[ClientID].m_aName);
 	str_copy(m_aClients[ClientID].m_aNameTransfersPrefix, aPrefixName, MAX_NAME_LENGTH);
+	return true;
+}
+
+bool CServer::IsNameBanned(const char* pName, char* pReason, unsigned ReasonSize) const
+{
+	return m_pServerBan->IsNameBanned(pName, pReason, ReasonSize);
 }
 
 void CServer::SetClientClan(int ClientID, const char* pClan)
@@ -374,7 +440,9 @@ void CServer::ChangeWorld(int ClientID, int NewWorldID)
 	memset(pIdMap, -1, sizeof(int) * VANILLA_MAX_CLIENTS);
 	pIdMap[0] = ClientID;
 
+	const bool SuppressJoinAnnouncements = m_aClients[ClientID].m_SuppressJoinAnnouncements;
 	m_aClients[ClientID].Reset();
+	m_aClients[ClientID].m_SuppressJoinAnnouncements = SuppressJoinAnnouncements;
 	m_aClients[ClientID].m_ChangeWorld = true;
 	m_aClients[ClientID].m_State = CClient::STATE_CONNECTING;
 	SendMap(ClientID);
@@ -1012,13 +1080,15 @@ void CServer::SendMapData(int ClientID, int Chunk)
 	unsigned char* pCurrentMapData = MultiWorlds()->GetWorld(WorldID)->MapDetail()->GetData();
 	const unsigned Crc = MultiWorlds()->GetWorld(WorldID)->MapDetail()->GetCrc();
 
+	if(Chunk < 0 || (unsigned int)Chunk > CurrentMapSize / MAP_DATA_CHUNK_SIZE)
+		return;
+	const unsigned int Offset = (unsigned int)Chunk * MAP_DATA_CHUNK_SIZE;
 	unsigned int ChunkSize = MAP_DATA_CHUNK_SIZE;
-	const unsigned int Offset = Chunk * ChunkSize;
 	int Last = 0;
 
-	// drop faulty map data requests
-	if(Chunk < 0 || Offset > CurrentMapSize)
+	if(Offset > CurrentMapSize)
 		return;
+	ChunkSize = minimum(ChunkSize, CurrentMapSize - Offset);
 
 	if((Offset + ChunkSize) >= CurrentMapSize)
 	{
@@ -1107,6 +1177,78 @@ void CServer::MarkReadyToEnterSent(int ClientID)
 	m_aClients[ClientID].m_ReadyToEnterSeq = m_aClients[ClientID].m_LastVitalSeq;
 }
 
+bool CServer::ShouldAnnounceJoin(int ClientID)
+{
+	if(ClientID < 0 || ClientID >= MAX_CLIENTS)
+		return true;
+
+	auto& Client = m_aClients[ClientID];
+	Client.m_SuppressJoinAnnouncements = false;
+	const int Mode = g_Config.m_SvJoinSpamProtection;
+	if(Mode <= 0)
+		return true;
+
+	const int CooldownSeconds = Mode == 1 ? 600 : 3600;
+	const int GlobalIntervalSeconds = Mode == 1 ? 30 : 60;
+	const int64_t Now = time_get();
+	if(m_LastJoinAnnouncementCleanup == 0 || Now - m_LastJoinAnnouncementCleanup >= time_freq() * 60)
+	{
+		for(auto It = m_JoinAnnouncementTimes.begin(); It != m_JoinAnnouncementTimes.end();)
+		{
+			if(Now - It->second >= time_freq() * CooldownSeconds)
+				It = m_JoinAnnouncementTimes.erase(It);
+			else
+				++It;
+		}
+		m_LastJoinAnnouncementCleanup = Now;
+	}
+
+	char aName[MAX_NAME_LENGTH];
+	str_copy(aName, Client.m_aName, sizeof(aName));
+	str_lower(aName);
+	const std::string Key = aName;
+	const auto It = m_JoinAnnouncementTimes.find(Key);
+	if(It != m_JoinAnnouncementTimes.end() && Now - It->second < time_freq() * CooldownSeconds)
+	{
+		Client.m_SuppressJoinAnnouncements = true;
+		return false;
+	}
+	if(m_LastJoinAnnouncementTime != 0 && Now - m_LastJoinAnnouncementTime < time_freq() * GlobalIntervalSeconds)
+	{
+		Client.m_SuppressJoinAnnouncements = true;
+		return false;
+	}
+	if(m_JoinAnnouncementTimes.size() >= 4096 && It == m_JoinAnnouncementTimes.end())
+	{
+		Client.m_SuppressJoinAnnouncements = true;
+		return false;
+	}
+
+	m_JoinAnnouncementTimes[Key] = Now;
+	m_LastJoinAnnouncementTime = Now;
+	return true;
+}
+
+bool CServer::ShouldAnnounceLeave(int ClientID) const
+{
+	return g_Config.m_SvJoinSpamProtection <= 0 || ClientID < 0 || ClientID >= MAX_CLIENTS || !m_aClients[ClientID].m_SuppressJoinAnnouncements;
+}
+
+bool CServer::ShouldAnnounceNewPlayer()
+{
+	const int Mode = g_Config.m_SvJoinSpamProtection;
+	if(Mode <= 0)
+		return true;
+
+	const int IntervalSeconds = Mode == 1 ? 60 : 120;
+	const int64_t Now = time_get();
+	if(m_LastNewPlayerAnnouncementTime != 0 && Now - m_LastNewPlayerAnnouncementTime < time_freq() * IntervalSeconds)
+		return false;
+
+	m_LastNewPlayerAnnouncementTime = Now;
+	return true;
+}
+
 void CServer::RejectPreJoin(int ClientID, const char* pStage, const char* pReason)
 {
 	char aAddrStr[NETADDR_MAXSTRSIZE];
@@ -1148,9 +1290,6 @@ void CServer::CheckPreJoinTimeouts()
 		if(Client.m_State <= CClient::STATE_EMPTY || Client.m_State >= CClient::STATE_INGAME)
 			continue;
 
-		if(IsClientChangingWorld(i))
-			continue;
-
 		if(Client.m_PreJoinState != Client.m_State)
 		{
 			Client.m_PreJoinState = Client.m_State;
@@ -1160,16 +1299,17 @@ void CServer::CheckPreJoinTimeouts()
 
 		int StateTimeout = 0;
 		if(Client.m_State <= CClient::STATE_AUTH)
-			StateTimeout = g_Config.m_SvPrejoinAuthTimeout;
+			StateTimeout = GetPreJoinTimeout(g_Config.m_SvPrejoinAuthTimeout, 90, 45);
 		else if(Client.m_State == CClient::STATE_CONNECTING)
-			StateTimeout = g_Config.m_SvPrejoinConnectTimeout;
+			StateTimeout = GetPreJoinTimeout(g_Config.m_SvPrejoinConnectTimeout, 300, 180);
 		else
-			StateTimeout = g_Config.m_SvPrejoinReadyTimeout;
+			StateTimeout = GetPreJoinTimeout(g_Config.m_SvPrejoinReadyTimeout, 90, 60);
 
+		const int IdleTimeout = GetPreJoinTimeout(g_Config.m_SvPrejoinTimeout, 120, 60);
 		const int64_t InactiveSeconds = (Now - m_NetServer.ClientLastRecvTime(i)) / time_freq();
 		const int64_t StateSeconds = (Now - Client.m_PreJoinStateTime) / time_freq();
 
-		const bool IdleTimedOut = g_Config.m_SvPrejoinTimeout > 0 && InactiveSeconds >= g_Config.m_SvPrejoinTimeout;
+		const bool IdleTimedOut = IdleTimeout > 0 && InactiveSeconds >= IdleTimeout;
 		const bool StateTimedOut = StateTimeout > 0 && StateSeconds >= StateTimeout;
 		if(!IdleTimedOut && !StateTimedOut)
 			continue;
@@ -1271,13 +1411,14 @@ void CServer::ProcessClientPacket(CNetChunk* pPacket)
 {
 	int ClientID = pPacket->m_ClientID;
 	int JoinHits = 0;
+	int JoinWindow = 0;
 	if(m_aClients[ClientID].m_State <= CClient::STATE_CONNECTING && !m_aClients[ClientID].m_JoinFloodChecked && !m_aClients[ClientID].m_ChangeWorld)
 	{
 		std::string JoinSubnet;
 		m_aClients[ClientID].m_JoinFloodChecked = true;
-		if(IsJoinFlood(m_NetServer.ClientAddr(ClientID), Tick(), TickSpeed(), &JoinHits, &JoinSubnet))
+		if(IsJoinFlood(m_NetServer.ClientAddr(ClientID), Tick(), TickSpeed(), &JoinHits, &JoinWindow, &JoinSubnet))
 		{
-			Console()->PrintFormat(IConsole::OUTPUT_LEVEL_STANDARD, "security", "Join flood detected from subnet '%s' (%d joins in %d sec). Kicking CID=%d", JoinSubnet.c_str(), JoinHits, g_Config.m_SvJoinFloodTime, ClientID);
+			Console()->PrintFormat(IConsole::OUTPUT_LEVEL_STANDARD, "security", "Join flood detected from subnet '%s' (%d joins in %d sec). Kicking CID=%d", JoinSubnet.c_str(), JoinHits, JoinWindow, ClientID);
 			Kick(ClientID, "Join flood protection");
 			return;
 		}
@@ -1432,6 +1573,8 @@ void CServer::ProcessClientPacket(CNetChunk* pPacket)
 
 				m_aClients[ClientID].m_State = CClient::STATE_INGAME;
 				GameServer(WorldID)->OnClientEnter(ClientID, !m_aClients[ClientID].m_ChangeWorld);
+				if(m_aClients[ClientID].m_State == CClient::STATE_INGAME)
+					m_NetServer.MarkClientTrusted(ClientID);
 
 				ExpireServerInfo();
 			}
@@ -1446,7 +1589,7 @@ void CServer::ProcessClientPacket(CNetChunk* pPacket)
 			int Size = Unpacker.GetInt();
 
 			// check to error
-			if(Unpacker.Error() || Size / 4 > MAX_INPUT_SIZE || IntendedTick < MIN_TICK || IntendedTick >= MAX_TICK)
+			if(Unpacker.Error() || Size < 0 || Size % (int)sizeof(int) != 0 || Size / (int)sizeof(int) > MAX_INPUT_SIZE || IntendedTick < MIN_TICK || IntendedTick >= MAX_TICK)
 				return;
 
 			// update snapshot rate
@@ -2203,6 +2346,7 @@ int CServer::Run(ILogger* pLogger)
 
 		// process pending commands
 		m_pConsole->StoreCommands(false);
+		m_pServerBan->LoadBans();
 		m_pRegister->OnConfigChange();
 
 		if(m_GeneratedRconPassword)
@@ -2362,7 +2506,9 @@ int CServer::Run(ILogger* pLogger)
 								continue;
 
 							// reset client data
+							const bool SuppressJoinAnnouncements = m_aClients[ClientID].m_SuppressJoinAnnouncements;
 							m_aClients[ClientID].Reset();
+							m_aClients[ClientID].m_SuppressJoinAnnouncements = SuppressJoinAnnouncements;
 							m_aClients[ClientID].m_State = CClient::STATE_CONNECTING;
 							m_aClients[ClientID].m_ChangeWorld = false;
 							m_aClients[ClientID].m_JoinFloodChecked = true;

@@ -809,11 +809,11 @@ const std::map<int, CMmoController::TempTopData>& CMmoController::GetRhythmTopLi
 }
 
 
-void CMmoController::AsyncClientEnterMsgInfo(std::string_view ClientName, int ClientID)
+void CMmoController::AsyncClientEnterMsgInfo(std::string_view ClientName, int ClientID, bool AnnounceJoin)
 {
 	auto pContext = DbAsync::MakeContext(ClientID);
 	AccountDb::FindAccountByNickname(ClientName)
-		.Then([pContext, CapturedNickname = std::string(ClientName), ClientID](Db::CResultSet&& Result)
+		.Then([pContext, CapturedNickname = std::string(ClientName), ClientID, AnnounceJoin](Db::CResultSet&& Result)
 	{
 		auto* pGS = (CGS*)Instance::Server()->GameServerPlayer(ClientID);
 		if(!pGS)
@@ -831,7 +831,8 @@ void CMmoController::AsyncClientEnterMsgInfo(std::string_view ClientName, int Cl
 		{
 			pPlayer->GetSharedData().m_AuthType = AUTH_TYPE_REGISTRATION;
 			pPlayer->GetSharedData().m_GuestLogin = GuestCredential;
-			pGS->Chat(-1, "Apparently, we have a new player, '{~}'!", CapturedNickname);
+			if(AnnounceJoin && pGS->Server()->ShouldAnnounceNewPlayer())
+				pGS->Chat(-1, "Apparently, we have a new player, '{~}'!", CapturedNickname);
 			pGS->Chat(ClientID, "Register with /register <login> <pass>.");
 			pGS->Chat(ClientID, "Play as a guest via 'Esc → Play' and save progress later.");
 			return;

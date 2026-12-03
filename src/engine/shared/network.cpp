@@ -21,6 +21,7 @@ void WriteSecurityToken(unsigned char* pData, SECURITY_TOKEN Token)
 void CNetRecvUnpacker::Clear()
 {
 	m_Valid = false;
+	m_CurrentOffset = 0;
 }
 
 void CNetRecvUnpacker::Start(const NETADDR *pAddr, CNetConnection *pConnection, int ClientID)
@@ -29,41 +30,46 @@ void CNetRecvUnpacker::Start(const NETADDR *pAddr, CNetConnection *pConnection, 
 	m_pConnection = pConnection;
 	m_ClientID = ClientID;
 	m_CurrentChunk = 0;
+	m_CurrentOffset = 0;
 	m_Valid = true;
 }
 
 int CNetRecvUnpacker::FetchChunk(CNetChunk* pChunk)
 {
 	CNetChunkHeader Header;
-	unsigned char* pEnd = m_Data.m_aChunkData + m_Data.m_DataSize;
+	unsigned char *const pDataStart = m_Data.m_aChunkData;
+	unsigned char *const pEnd = pDataStart + m_Data.m_DataSize;
 
 	while(true)
 	{
-		unsigned char* pData = m_Data.m_aChunkData;
-
-		// check for old data to unpack
 		if(!m_Valid || m_CurrentChunk >= m_Data.m_NumChunks)
 		{
 			Clear();
 			return 0;
 		}
 
-		// TODO: add checking here so we don't read too far
-		for(int i = 0; i < m_CurrentChunk; i++)
-		{
-			pData = Header.Unpack(pData, 4);
-			pData += Header.m_Size;
-		}
-
-		// unpack the header
-		pData = Header.Unpack(pData, 4);
-		m_CurrentChunk++;
-
-		if(pData + Header.m_Size > pEnd)
+		unsigned char *pData = pDataStart + m_CurrentOffset;
+		const int Remaining = (int)(pEnd - pData);
+		if(Remaining < 2)
 		{
 			Clear();
 			return 0;
 		}
+		const int HeaderSize = ((pData[0] >> 6) & NET_CHUNKFLAG_VITAL) ? 3 : 2;
+		if(Remaining < HeaderSize)
+		{
+			Clear();
+			return 0;
+		}
+
+		pData = Header.Unpack(pData, 4);
+		if(Header.m_Size > pEnd - pData)
+		{
+			Clear();
+			return 0;
+		}
+		m_CurrentOffset = (int)(pData + Header.m_Size - pDataStart);
+		++m_CurrentChunk;
 
 		// handle sequence stuff
 		if(m_pConnection && (Header.m_Flags & NET_CHUNKFLAG_VITAL))
@@ -104,6 +110,9 @@ static const unsigned char NET_HEADER_EXTENDED[] = {'x', 'e'};
 // packs the data tight and sends it
 void CNetBase::SendPacketConnless(NETSOCKET Socket, NETADDR* pAddr, const void* pData, int DataSize, bool Extended, unsigned char aExtra[4])
 {
+	if(!pAddr || DataSize < 0 || DataSize > NET_MAX_PAYLOAD || (DataSize > 0 && !pData) || (Extended && !aExtra))
+		return;
+
 	unsigned char aBuffer[NET_MAX_PACKETSIZE];
 	const int DATA_OFFSET = 6;
 	if(!Extended)
@@ -122,6 +131,9 @@ void CNetBase::SendPacketConnless(NETSOCKET Socket, NETADDR* pAddr, const void* 
 
 void CNetBase::SendPacket(NETSOCKET Socket, NETADDR* pAddr, CNetPacketConstruct* pPacket, SECURITY_TOKEN SecurityToken, bool NoCompress)
 {
+	if(!pAddr || !pPacket || pPacket->m_DataSize < 0 || pPacket->m_DataSize > NET_MAX_PAYLOAD - (SecurityToken != NET_SECURITY_TOKEN_UNSUPPORTED ? (int)sizeof(SecurityToken) : 0))
+		return;
+
 	unsigned char aBuffer[NET_MAX_PACKETSIZE];
 	int CompressedSize = -1;
 	int FinalSize = -1;
@@ -186,6 +198,11 @@ void CNetBase::SendPacket(NETSOCKET Socket, NETADDR* pAddr, CNetPacketConstruct*
 
 int CNetBase::UnpackPacket(unsigned char* pBuffer, int Size, CNetPacketConstruct* pPacket, SECURITY_TOKEN* pSecurityToken, SECURITY_TOKEN* pResponseToken)
 {
+	if(pSecurityToken)
+		*pSecurityToken = NET_SECURITY_TOKEN_UNKNOWN;
+	if(pResponseToken)
+		*pResponseToken = NET_SECURITY_TOKEN_UNKNOWN;
+
 	// check the size
 	if(Size < NET_PACKETHEADERSIZE || Size > NET_MAX_PACKETSIZE)
 		return -1;
@@ -231,13 +248,25 @@ int CNetBase::UnpackPacket(unsigned char* pBuffer, int Size, CNetPacketConstruct
 		pPacket->m_NumChunks = pBuffer[2];
 		pPacket->m_DataSize = Size - DataStart;
 
+		constexpr int AllowedFlags = NET_PACKETFLAG_CONTROL | NET_PACKETFLAG_RESEND | NET_PACKETFLAG_COMPRESSION;
+		if(pPacket->m_Flags & ~AllowedFlags)
+			return -1;
+		if(pPacket->m_Flags & NET_PACKETFLAG_CONTROL)
+		{
+			if(pPacket->m_NumChunks != 0 || pPacket->m_DataSize == 0 || (pPacket->m_Flags & NET_PACKETFLAG_COMPRESSION))
+				return -1;
+		}
+		else if(pPacket->m_NumChunks > NET_MAX_PACKET_CHUNKS ||
+			(pPacket->m_NumChunks == 0 && !(pPacket->m_Flags & NET_PACKETFLAG_RESEND)))
+			return -1;
+
+		if(pPacket->m_DataSize > (int)sizeof(pPacket->m_aChunkData) && !(pPacket->m_Flags & NET_PACKETFLAG_COMPRESSION))
+			return -1;
+
 		if(pPacket->m_Flags & NET_PACKETFLAG_COMPRESSION)
 		{
-			// Don't allow compressed control packets.
-			if(pPacket->m_Flags & NET_PACKETFLAG_CONTROL)
-			{
+			if(pPacket->m_DataSize == 0)
 				return -1;
-			}
 			pPacket->m_DataSize = ms_Huffman.Decompress(&pBuffer[DataStart], pPacket->m_DataSize, pPacket->m_aChunkData, sizeof(pPacket->m_aChunkData));
 		}
 		else
@@ -245,7 +274,9 @@ int CNetBase::UnpackPacket(unsigned char* pBuffer, int Size, CNetPacketConstruct
 	}
 
 	// check for errors
-	if(pPacket->m_DataSize < 0)
+	if(pPacket->m_DataSize < 0 ||
+		(!(pPacket->m_Flags & (NET_PACKETFLAG_CONNLESS | NET_PACKETFLAG_CONTROL)) &&
+			pPacket->m_NumChunks > pPacket->m_DataSize / 2))
 	{
 		if(g_Config.m_Debug)
 			dbg_msg("network", "error during packet decoding");
@@ -268,6 +299,9 @@ int CNetBase::UnpackPacket(unsigned char* pBuffer, int Size, CNetPacketConstruct
 
 void CNetBase::SendControlMsg(NETSOCKET Socket, NETADDR* pAddr, int Ack, int ControlMsg, const void* pExtra, int ExtraSize, SECURITY_TOKEN SecurityToken)
 {
+	if(!pAddr || ExtraSize < 0 || ExtraSize >= NET_MAX_PAYLOAD || (ExtraSize > 0 && !pExtra))
+		return;
+
 	CNetPacketConstruct Construct;
 	Construct.m_Flags = NET_PACKETFLAG_CONTROL;
 	Construct.m_Ack = Ack;

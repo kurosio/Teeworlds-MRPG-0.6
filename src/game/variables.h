@@ -265,8 +265,9 @@ MACRO_CONFIG_INT(ClNotifyWindow, cl_notify_window, 1, 0, 1, CFGFLAG_CLIENT | CFG
 MACRO_CONFIG_INT(ClInactiveRendering, cl_inactive_rendering, 1, 0, 2, CFGFLAG_CLIENT, "0 = Always render, 1 = Stop rendering when minimized, 2 = Stop rendering when window is inactive")
 MACRO_CONFIG_INT(SvMapDistanceActveBot, sv_map_distance_active_bot, 1000, 400, 10000, CFGFLAG_SERVER, "max distance for active bot")
 MACRO_CONFIG_INT(SvMapUpdateRate, sv_mapupdaterate, 5, 1, 100, CFGFLAG_SERVER, "64 player id <-> vanilla id players map update rate")
-MACRO_CONFIG_INT(SvJoinFloodTime, sv_join_flood_time, 8, 0, 60, CFGFLAG_SERVER, "Time window (seconds) used to detect join floods by IP subnet (0 to disable)")
-MACRO_CONFIG_INT(SvJoinFloodSubnetLimit, sv_join_flood_subnet_limit, 6, 0, 64, CFGFLAG_SERVER, "Maximum joins allowed per subnet in sv_join_flood_time before client is kicked (0 to disable)")
+MACRO_CONFIG_INT(SvJoinSpamProtection, sv_join_spam_protection, 1, 0, 2, CFGFLAG_SERVER, "Unified join-spam protection: 0 = legacy limits, 1 = balanced, 2 = strict")
+MACRO_CONFIG_INT(SvJoinFloodTime, sv_join_flood_time, 8, 0, 60, CFGFLAG_SERVER, "Advanced join-flood window in seconds")
+MACRO_CONFIG_INT(SvJoinFloodSubnetLimit, sv_join_flood_subnet_limit, 6, 0, 64, CFGFLAG_SERVER, "Advanced join-flood threshold per subnet")
 
 MACRO_CONFIG_INT(SvPrejoinGate, sv_prejoin_gate, 2, 0, 2, CFGFLAG_SERVER, "Pre-join gate: 0 = disabled, 1 = log violations only, 2 = drop clients that violate it")
 MACRO_CONFIG_INT(SvPrejoinTimeout, sv_prejoin_timeout, 100, 0, 600, CFGFLAG_SERVER, "Pre-join gate: maximum packet-idle seconds before joining (0 to disable; transport keepalives count as activity)")

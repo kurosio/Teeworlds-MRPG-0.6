@@ -161,6 +161,8 @@ protected:
 	CBanRangePool m_BanRangePool;
 	NETADDR m_LocalhostIPV4, m_LocalhostIPV6;
 
+	virtual void SaveAdditionalBans(IOHANDLE) const {}
+
 public:
 	enum
 	{
@@ -175,14 +177,14 @@ public:
 
 	virtual ~CNetBan() {}
 	void Init(class IConsole *pConsole, class IStorageEngine *pStorage);
-	void Update();
+	virtual void Update();
 
 	virtual int BanAddr(const NETADDR *pAddr, int Seconds, const char *pReason);
 	virtual int BanRange(const CNetRange *pRange, int Seconds, const char *pReason);
 	int UnbanByAddr(const NETADDR *pAddr);
 	int UnbanByRange(const CNetRange *pRange);
 	int UnbanByIndex(int Index);
-	void UnbanAll();
+	virtual void UnbanAll();
 	bool IsBanned(const NETADDR *pOrigAddr, char *pBuf, unsigned BufferSize) const;
 
 	static void ConBan(class IConsole::IResult *pResult, void *pUser);

@@ -4,16 +4,67 @@
 
 #include "config.h"
 
+namespace
+{
+struct CProtectionLimits
+{
+	int m_GlobalRate;
+	int m_GlobalBurst;
+	int m_SubnetLimit;
+	int m_SubnetWindow;
+	int m_SubnetBurst;
+	int m_SubnetBlockSeconds;
+	int m_Pressure;
+};
+
+int CapPositive(int Value, int Cap)
+{
+	return Value > 0 ? minimum(Value, Cap) : Cap;
+}
+
+CProtectionLimits GetProtectionLimits()
+{
+	CProtectionLimits Limits{
+		g_Config.m_SvConnFloodGlobalRate,
+		g_Config.m_SvConnFloodGlobalBurst,
+		g_Config.m_SvConnFloodSubnetLimit,
+		g_Config.m_SvConnFloodSubnetWindow,
+		g_Config.m_SvConnFloodSubnetBurst,
+		g_Config.m_SvConnFloodSubnetBlockSeconds,
+		g_Config.m_SvConnFloodPressure};
+
+	if(g_Config.m_SvJoinSpamProtection == 1)
+	{
+		Limits.m_GlobalRate = CapPositive(Limits.m_GlobalRate, 15);
+		Limits.m_GlobalBurst = CapPositive(Limits.m_GlobalBurst, 45);
+		Limits.m_SubnetLimit = CapPositive(Limits.m_SubnetLimit, 14);
+		Limits.m_SubnetWindow = maximum(Limits.m_SubnetWindow, 10);
+		Limits.m_SubnetBurst = CapPositive(Limits.m_SubnetBurst, 14);
+		Limits.m_SubnetBlockSeconds = maximum(Limits.m_SubnetBlockSeconds, 3);
+		Limits.m_Pressure = minimum(Limits.m_Pressure, 75);
+	}
+	else if(g_Config.m_SvJoinSpamProtection >= 2)
+	{
+		Limits.m_GlobalRate = CapPositive(Limits.m_GlobalRate, 6);
+		Limits.m_GlobalBurst = CapPositive(Limits.m_GlobalBurst, 18);
+		Limits.m_SubnetLimit = CapPositive(Limits.m_SubnetLimit, 8);
+		Limits.m_SubnetWindow = maximum(Limits.m_SubnetWindow, 12);
+		Limits.m_SubnetBurst = CapPositive(Limits.m_SubnetBurst, 8);
+		Limits.m_SubnetBlockSeconds = maximum(Limits.m_SubnetBlockSeconds, 8);
+		Limits.m_Pressure = minimum(Limits.m_Pressure, 65);
+	}
+	return Limits;
+}
+}
+
 void CConnectionFloodProtection::Reset()
 {
-	m_GlobalTokens = g_Config.m_SvConnFloodGlobalBurst;
+	m_GlobalTokens = GetProtectionLimits().m_GlobalBurst;
 	m_LastTokenUpdate = time_get();
-	m_GlobalBlockUntil = 0;
-	m_GlobalStrikes = 0;
 	for(auto &Bucket : m_aSubnetBuckets)
 	{
 		Bucket.m_Key = 0;
-		Bucket.m_Tokens = g_Config.m_SvConnFloodSubnetBurst;
+		Bucket.m_Tokens = GetProtectionLimits().m_SubnetBurst;
 		Bucket.m_LastUpdate = 0;
 		Bucket.m_BlockUntil = 0;
 		Bucket.m_Strikes = 0;
@@ -30,13 +81,14 @@ void CConnectionFloodProtection::UpdateGlobalTokens(int64_t Now)
 	if(m_LastTokenUpdate == 0)
 	{
 		m_LastTokenUpdate = Now;
-		m_GlobalTokens = g_Config.m_SvConnFloodGlobalBurst;
+		m_GlobalTokens = GetProtectionLimits().m_GlobalBurst;
 		return;
 	}
 
+	const auto Limits = GetProtectionLimits();
 	const double PassedSeconds = (double)(Now - m_LastTokenUpdate) / (double)time_freq();
 	m_LastTokenUpdate = Now;
-	m_GlobalTokens = minimum((double)(m_GlobalTokens + PassedSeconds * g_Config.m_SvConnFloodGlobalRate), (double)g_Config.m_SvConnFloodGlobalBurst);
+	m_GlobalTokens = minimum((double)(m_GlobalTokens + PassedSeconds * Limits.m_GlobalRate), (double)Limits.m_GlobalBurst);
 }
 
 double CConnectionFloodProtection::TokenCost(int OccupiedSlots, int MaxSlots, bool TrustedAddress) const
@@ -44,47 +96,39 @@ double CConnectionFloodProtection::TokenCost(int OccupiedSlots, int MaxSlots, bo
 	if(MaxSlots <= 0)
 		return TrustedAddress ? 0.35 : 1.0;
 
+	const int Pressure = GetProtectionLimits().m_Pressure;
 	const double Occupancy = (double)OccupiedSlots * 100.0 / (double)MaxSlots;
 	const double BaseCost = TrustedAddress ? 0.35 : 1.0;
-	if(Occupancy <= g_Config.m_SvConnFloodPressure)
+	if(Occupancy <= Pressure)
 		return BaseCost;
 
-	const double Denominator = maximum(1, 100 - g_Config.m_SvConnFloodPressure);
-	const double OverPressure = Occupancy - g_Config.m_SvConnFloodPressure;
+	const double Denominator = maximum(1, 100 - Pressure);
+	const double OverPressure = Occupancy - Pressure;
 	return BaseCost + 2.0 * clamp(OverPressure / Denominator, 0.0, 1.0);
 }
 
 uint64_t CConnectionFloodProtection::MakeSubnetKey(const NETADDR &Addr) const
 {
-	uint64_t Key = 1469598103934665603ULL; // FNV offset basis
-	Key ^= (uint64_t)(unsigned int)Addr.type;
-	Key *= 1099511628211ULL;
+	const bool IsIpv4 = Addr.type == NETTYPE_IPV4 || Addr.type == NETTYPE_WEBSOCKET_IPV4;
+	const unsigned int AddressType = IsIpv4 ? NETTYPE_IPV4 : Addr.type;
+	uint64_t Key = 1469598103934665603ULL;
+	Key = (Key ^ AddressType) * 1099511628211ULL;
 
-	int PrefixBytes = 2;
-	if(Addr.type == NETTYPE_IPV4)
-		PrefixBytes = 3; // /24
-	else if(Addr.type == NETTYPE_IPV6)
-		PrefixBytes = 7; // /56
-
-	for(int i = 0; i < PrefixBytes; i++)
-	{
-		Key ^= Addr.ip[i];
-		Key *= 1099511628211ULL;
-	}
-	return Key;
+	const int PrefixBytes = IsIpv4 ? 3 : Addr.type == NETTYPE_IPV6 ? 7 : 2;
+	for(int i = 0; i < PrefixBytes; ++i)
+		Key = (Key ^ Addr.ip[i]) * 1099511628211ULL;
+	return Key ? Key : 1;
 }
 
 uint64_t CConnectionFloodProtection::MakeAddressKey(const NETADDR &Addr) const
 {
-	uint64_t Key = 1469598103934665603ULL;
-	Key ^= (uint64_t)(unsigned int)Addr.type;
-	Key *= 1099511628211ULL;
-	for(int i = 0; i < 16; i++)
-	{
-		Key ^= Addr.ip[i];
-		Key *= 1099511628211ULL;
-	}
-	return Key;
+	const bool IsIpv4 = Addr.type == NETTYPE_IPV4 || Addr.type == NETTYPE_WEBSOCKET_IPV4;
+	const unsigned int AddressType = IsIpv4 ? NETTYPE_IPV4 : Addr.type;
+	const int AddressBytes = IsIpv4 ? 4 : 16;
+	uint64_t Key = (1469598103934665603ULL ^ AddressType) * 1099511628211ULL;
+	for(int i = 0; i < AddressBytes; ++i)
+		Key = (Key ^ Addr.ip[i]) * 1099511628211ULL;
+	return Key ? Key : 1;
 }
 
 void CConnectionFloodProtection::UpdateSubnetTokens(CSubnetBucket &Bucket, int64_t Now) const
@@ -92,16 +136,15 @@ void CConnectionFloodProtection::UpdateSubnetTokens(CSubnetBucket &Bucket, int64
 	if(Bucket.m_LastUpdate == 0)
 	{
 		Bucket.m_LastUpdate = Now;
-		Bucket.m_Tokens = g_Config.m_SvConnFloodSubnetBurst;
+		Bucket.m_Tokens = GetProtectionLimits().m_SubnetBurst;
 		return;
 	}
 
-	const double Rate = g_Config.m_SvConnFloodSubnetWindow > 0 ?
-							(double)g_Config.m_SvConnFloodSubnetLimit / (double)g_Config.m_SvConnFloodSubnetWindow :
-							0.0;
+	const auto Limits = GetProtectionLimits();
+	const double Rate = Limits.m_SubnetWindow > 0 ? (double)Limits.m_SubnetLimit / Limits.m_SubnetWindow : 0.0;
 	const double PassedSeconds = (double)(Now - Bucket.m_LastUpdate) / (double)time_freq();
 	Bucket.m_LastUpdate = Now;
-	Bucket.m_Tokens = minimum<double>(g_Config.m_SvConnFloodSubnetBurst, Bucket.m_Tokens + PassedSeconds * Rate);
+	Bucket.m_Tokens = minimum<double>(Limits.m_SubnetBurst, Bucket.m_Tokens + PassedSeconds * Rate);
 }
 
 bool CConnectionFloodProtection::IsTrustedAddress(const NETADDR &Addr, int64_t Now) const
@@ -118,29 +161,26 @@ bool CConnectionFloodProtection::IsTrustedAddress(const NETADDR &Addr, int64_t N
 
 CConnectionFloodProtection::EDecision CConnectionFloodProtection::OnConnectionAttempt(const NETADDR &Addr, int OccupiedSlots, int MaxSlots)
 {
-	if(g_Config.m_SvConnFloodGlobalRate <= 0 || g_Config.m_SvConnFloodGlobalBurst <= 0 ||
-		g_Config.m_SvConnFloodSubnetLimit <= 0 || g_Config.m_SvConnFloodSubnetWindow <= 0 || g_Config.m_SvConnFloodSubnetBurst <= 0)
-	{
+	const auto Limits = GetProtectionLimits();
+	const bool GlobalEnabled = Limits.m_GlobalRate > 0 && Limits.m_GlobalBurst > 0;
+	const bool SubnetEnabled = Limits.m_SubnetLimit > 0 && Limits.m_SubnetWindow > 0 && Limits.m_SubnetBurst > 0;
+	if(!GlobalEnabled && !SubnetEnabled)
 		return DECISION_ALLOW;
-	}
 
 	const int64_t Now = time_get();
-	UpdateGlobalTokens(Now);
 	const bool TrustedAddress = IsTrustedAddress(Addr, Now);
-
-	if(m_GlobalBlockUntil > Now && !TrustedAddress)
-		return DECISION_DROP_GLOBAL;
-
-	const double Cost = TokenCost(OccupiedSlots, MaxSlots, TrustedAddress);
-	const double TrustedGraceCost = Cost * 0.45;
-	if(m_GlobalTokens < Cost && (!TrustedAddress || m_GlobalTokens < TrustedGraceCost))
+	if(GlobalEnabled)
 	{
-		m_GlobalStrikes = minimum(m_GlobalStrikes + 1, 10);
-		m_GlobalBlockUntil = Now + (int64_t)(g_Config.m_SvConnFloodGlobalBlockSeconds + m_GlobalStrikes) * time_freq();
-		return DECISION_DROP_GLOBAL;
+		UpdateGlobalTokens(Now);
+		const double Cost = TokenCost(OccupiedSlots, MaxSlots, TrustedAddress);
+		const double TrustedGraceCost = Cost * 0.45;
+		if(m_GlobalTokens < Cost && (!TrustedAddress || m_GlobalTokens < TrustedGraceCost))
+			return DECISION_DROP_GLOBAL;
+		m_GlobalTokens -= Cost;
 	}
-	m_GlobalStrikes = maximum(m_GlobalStrikes - 1, 0);
-	m_GlobalTokens -= Cost;
+
+	if(!SubnetEnabled)
+		return DECISION_ALLOW;
 
 	const uint64_t Key = MakeSubnetKey(Addr);
 	int Candidate = (int)(Key % SUBNET_BUCKETS);
@@ -157,9 +197,9 @@ CConnectionFloodProtection::EDecision CConnectionFloodProtection::OnConnectionAt
 			break;
 		}
 
-			if(Bucket.m_LastUpdate < m_aSubnetBuckets[Oldest].m_LastUpdate)
-				Oldest = Index;
-		}
+		if(Bucket.m_LastUpdate < m_aSubnetBuckets[Oldest].m_LastUpdate)
+			Oldest = Index;
+	}
 	if(!Found)
 		Candidate = Oldest;
 
@@ -169,14 +209,14 @@ CConnectionFloodProtection::EDecision CConnectionFloodProtection::OnConnectionAt
 	Bucket.m_Key = Key;
 	UpdateSubnetTokens(Bucket, Now);
 
-	if(Bucket.m_BlockUntil > Now && !TrustedAddress)
+	if(Bucket.m_BlockUntil > Now)
 		return DECISION_DROP_SUBNET;
 
 	const double SubnetCost = TrustedAddress ? 0.40 : 1.0;
 	if(Bucket.m_Tokens < SubnetCost)
 	{
 		Bucket.m_Strikes = minimum(Bucket.m_Strikes + 1, 10);
-		Bucket.m_BlockUntil = Now + (int64_t)(g_Config.m_SvConnFloodSubnetBlockSeconds + Bucket.m_Strikes) * time_freq();
+		Bucket.m_BlockUntil = Now + (int64_t)(Limits.m_SubnetBlockSeconds + Bucket.m_Strikes) * time_freq();
 		return DECISION_DROP_SUBNET;
 	}
 	Bucket.m_Strikes = maximum(Bucket.m_Strikes - 1, 0);
@@ -185,7 +225,7 @@ CConnectionFloodProtection::EDecision CConnectionFloodProtection::OnConnectionAt
 	return DECISION_ALLOW;
 }
 
-void CConnectionFloodProtection::OnSuccessfulConnect(const NETADDR &Addr)
+void CConnectionFloodProtection::OnClientEnteredGame(const NETADDR &Addr)
 {
 	const int64_t Now = time_get();
 	const uint64_t Key = MakeAddressKey(Addr);

@@ -542,6 +542,7 @@ void CNetBan::ConBansSave(IConsole::IResult *pResult, void *pUser)
 		io_write_newline(File);
 	}
 
+	pThis->SaveAdditionalBans(File);
 	io_close(File);
 	str_format(aBuf, sizeof(aBuf), "saved banlist to '%s'", pResult->GetString(0));
 	pThis->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "net_ban", aBuf);

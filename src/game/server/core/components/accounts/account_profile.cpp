@@ -254,6 +254,13 @@ namespace AccountProfile
 				return;
 			}
 
+			char aBanReason[256];
+			if(pGS->Server()->IsNameBanned(NewNickname.c_str(), aBanReason, sizeof(aBanReason)))
+			{
+				pGS->Chat(ClientID, "This nickname is banned: {~}", aBanReason);
+				return;
+			}
+
 			AccountDb::SaveNickname(AccountID, NewNickname);
 			pGS->Server()->SetClientName(ClientID, NewNickname.c_str());
 			pGS->Chat(ClientID, "Your nickname has been successfully updated.");

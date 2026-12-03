@@ -17,7 +17,7 @@ public:
 
 	void Reset();
 	EDecision OnConnectionAttempt(const NETADDR &Addr, int OccupiedSlots, int MaxSlots);
-	void OnSuccessfulConnect(const NETADDR &Addr);
+	void OnClientEnteredGame(const NETADDR &Addr);
 
 private:
 	struct CSubnetBucket
@@ -40,8 +40,6 @@ private:
 
 	double m_GlobalTokens = 0.0;
 	int64_t m_LastTokenUpdate = 0;
-	int64_t m_GlobalBlockUntil = 0;
-	int m_GlobalStrikes = 0;
 	CSubnetBucket m_aSubnetBuckets[SUBNET_BUCKETS]{};
 	CTrustEntry m_aTrustEntries[TRUST_BUCKETS]{};
 

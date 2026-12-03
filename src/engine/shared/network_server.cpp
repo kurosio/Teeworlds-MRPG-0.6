@@ -11,6 +11,16 @@
 #include <engine/shared/protocol.h>
 
 const int g_DummyMapCrc = 0xD6909B17;
+namespace
+{
+NETADDR NormalizeClientAddress(NETADDR Addr)
+{
+	if(Addr.type == NETTYPE_WEBSOCKET_IPV4)
+		Addr.type = NETTYPE_IPV4;
+	return Addr;
+}
+}
+
 const unsigned char g_aDummyMapData[] = {
 	0x44, 0x41, 0x54, 0x41, 0x04, 0x00, 0x00, 0x00, 0xFA, 0x00, 0x00, 0x00,
 	0xEC, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00,
@@ -53,9 +63,6 @@ bool CNetServer::Open(NETADDR BindAddr, CNetBan *pNetBan, int MaxClients, int Ma
 	m_MaxClients = clamp(MaxClients, 1, (int)MAX_PLAYERS);
 	m_MaxClientsPerIP = MaxClientsPerIP;
 
-	m_NumConAttempts = 0;
-	m_TimeNumConAttempts = time_get();
-
 	m_VConnNum = 0;
 	m_VConnFirst = 0;
 	m_ConnectionFloodProtection.Reset();
@@ -95,14 +102,22 @@ int CNetServer::Close()
 
 int CNetServer::Drop(int ClientID, const char *pReason)
 {
-	// TODO: insert lots of checks here
+	if(ClientID < 0 || ClientID >= MaxClients() || m_aSlots[ClientID].m_Connection.State() == NET_CONNSTATE_OFFLINE)
+		return -1;
 
 	if(m_pfnDelClient)
 		m_pfnDelClient(ClientID, pReason, m_pUser);
 
 	m_aSlots[ClientID].m_Connection.Disconnect(pReason);
-
 	return 0;
+}
+
+void CNetServer::MarkClientTrusted(int ClientID)
+{
+	if(ClientID < 0 || ClientID >= MaxClients() || m_aSlots[ClientID].m_Connection.State() != NET_CONNSTATE_ONLINE)
+		return;
+
+	m_ConnectionFloodProtection.OnClientEnteredGame(*m_aSlots[ClientID].m_Connection.PeerAddress());
 }
 
 int CNetServer::Update()
@@ -149,6 +164,7 @@ void CNetServer::SendControl(NETADDR &Addr, int ControlMsg, const void *pExtra, 
 
 int CNetServer::NumClientsWithAddr(NETADDR Addr)
 {
+	Addr = NormalizeClientAddress(Addr);
 	int FoundAddr = 0;
 	for(int i = 0; i < MaxClients(); ++i)
 	{
@@ -158,25 +174,56 @@ int CNetServer::NumClientsWithAddr(NETADDR Addr)
 					!m_aSlots[i].m_Connection.m_TimeoutSituation)))
 			continue;
 
-		if(!net_addr_comp_noport(&Addr, m_aSlots[i].m_Connection.PeerAddress()))
+		const NETADDR Peer = NormalizeClientAddress(*m_aSlots[i].m_Connection.PeerAddress());
+		if(!net_addr_comp_noport(&Addr, &Peer))
 			FoundAddr++;
 	}
 
 	return FoundAddr;
 }
 
+bool CNetServer::HasTimedOutClientWithAddr(NETADDR Addr) const
+{
+	Addr = NormalizeClientAddress(Addr);
+	for(int i = 0; i < MaxClients(); ++i)
+	{
+		const auto &Connection = m_aSlots[i].m_Connection;
+		if(Connection.State() != NET_CONNSTATE_ERROR || !Connection.m_TimeoutProtected || !Connection.m_TimeoutSituation)
+			continue;
+
+		const NETADDR Peer = NormalizeClientAddress(*Connection.PeerAddress());
+		if(!net_addr_comp_noport(&Addr, &Peer))
+			return true;
+	}
+	return false;
+}
+
 bool CNetServer::Connlimit(NETADDR Addr)
 {
-	int64_t Now = time_get();
-	int Oldest = 0;
+	Addr = NormalizeClientAddress(Addr);
+	int Limit = g_Config.m_SvConnlimit;
+	int Window = g_Config.m_SvConnlimitTime;
+	if(g_Config.m_SvJoinSpamProtection == 1)
+	{
+		Limit = Limit > 0 ? minimum(Limit, 5) : 5;
+		Window = maximum(Window, 60);
+	}
+	else if(g_Config.m_SvJoinSpamProtection >= 2)
+	{
+		Limit = Limit > 0 ? minimum(Limit, 3) : 3;
+		Window = maximum(Window, 60);
+	}
 
+	const int64_t Now = time_get();
+	int Oldest = 0;
 	for(int i = 0; i < NET_CONNLIMIT_IPS; ++i)
 	{
-		if(!net_addr_comp(&m_aSpamConns[i].m_Addr, &Addr))
+		const NETADDR EntryAddr = NormalizeClientAddress(m_aSpamConns[i].m_Addr);
+		if(!net_addr_comp_noport(&EntryAddr, &Addr))
 		{
-			if(m_aSpamConns[i].m_Time > Now - time_freq() * g_Config.m_SvConnlimitTime)
+			if(m_aSpamConns[i].m_Time > Now - time_freq() * Window)
 			{
-				if(m_aSpamConns[i].m_Conns >= g_Config.m_SvConnlimit)
+				if(m_aSpamConns[i].m_Conns >= Limit)
 					return true;
 			}
 			else
@@ -202,32 +249,22 @@ int CNetServer::TryAcceptClient(NETADDR &Addr, SECURITY_TOKEN SecurityToken, boo
 {
 	if(Connlimit(Addr))
 	{
-		const char aMsg[] = "Too many connections in a short time";
-		CNetBase::SendControlMsg(m_Socket, &Addr, 0, NET_CTRLMSG_CLOSE, aMsg, sizeof(aMsg), SecurityToken);
-		return -1; // failed to add client
-	}
-
-	const auto FloodDecision = m_ConnectionFloodProtection.OnConnectionAttempt(Addr, NumOccupiedClientSlots(), MaxClients());
-	if(FloodDecision != CConnectionFloodProtection::DECISION_ALLOW)
-	{
-		const char *pReason = FloodDecision == CConnectionFloodProtection::DECISION_DROP_SUBNET ?
-								  "Connection flood detected from your network" :
-								  "Server is temporarily busy, try again in a moment";
-		CNetBase::SendControlMsg(m_Socket, &Addr, 0, NET_CTRLMSG_CLOSE, pReason, str_length(pReason) + 1, SecurityToken);
+		const char aReason[] = "Too many connections in a short time";
+		CNetBase::SendControlMsg(m_Socket, &Addr, 0, NET_CTRLMSG_CLOSE, aReason, sizeof(aReason), SecurityToken);
 		return -1;
 	}
 
-	// check for sv_max_clients_per_ip
-	if(NumClientsWithAddr(Addr) + 1 > m_MaxClientsPerIP)
+	const int TimedOutClientAllowance = HasTimedOutClientWithAddr(Addr) ? 1 : 0;
+	if(NumClientsWithAddr(Addr) + 1 > m_MaxClientsPerIP + TimedOutClientAllowance)
 	{
-		char aBuf[128];
-		str_format(aBuf, sizeof(aBuf), "Only %d players with the same IP are allowed", m_MaxClientsPerIP);
-		CNetBase::SendControlMsg(m_Socket, &Addr, 0, NET_CTRLMSG_CLOSE, aBuf, str_length(aBuf) + 1, SecurityToken);
-		return -1; // failed to add client
+		char aReason[128];
+		str_format(aReason, sizeof(aReason), "Only %d players with the same IP are allowed", m_MaxClientsPerIP);
+		CNetBase::SendControlMsg(m_Socket, &Addr, 0, NET_CTRLMSG_CLOSE, aReason, str_length(aReason) + 1, SecurityToken);
+		return -1;
 	}
 
 	int Slot = -1;
-	for(int i = 0; i < MaxClients(); i++)
+	for(int i = 0; i < MaxClients(); ++i)
 	{
 		if(m_aSlots[i].m_Connection.State() == NET_CONNSTATE_OFFLINE)
 		{
@@ -235,25 +272,32 @@ int CNetServer::TryAcceptClient(NETADDR &Addr, SECURITY_TOKEN SecurityToken, boo
 			break;
 		}
 	}
-
-	if(Slot == -1)
+	if(Slot < 0)
 	{
-		const char aFullMsg[] = "This server is full";
-		CNetBase::SendControlMsg(m_Socket, &Addr, 0, NET_CTRLMSG_CLOSE, aFullMsg, sizeof(aFullMsg), SecurityToken);
-
-		return -1; // failed to add client
+		const char aReason[] = "This server is full";
+		CNetBase::SendControlMsg(m_Socket, &Addr, 0, NET_CTRLMSG_CLOSE, aReason, sizeof(aReason), SecurityToken);
+		return -1;
 	}
 
-	// init connection slot
-	m_aSlots[Slot].m_Connection.DirectInit(Addr, SecurityToken, Token);
-	m_ConnectionFloodProtection.OnSuccessfulConnect(Addr);
+	if(!VanillaAuth)
+	{
+		const auto FloodDecision = m_ConnectionFloodProtection.OnConnectionAttempt(Addr, NumOccupiedClientSlots(), MaxClients());
+		if(FloodDecision != CConnectionFloodProtection::DECISION_ALLOW)
+		{
+			const char *pReason = FloodDecision == CConnectionFloodProtection::DECISION_DROP_SUBNET ?
+				"Connection flood detected from your network" : "Server is temporarily busy, try again in a moment";
+			CNetBase::SendControlMsg(m_Socket, &Addr, 0, NET_CTRLMSG_CLOSE, pReason, str_length(pReason) + 1, SecurityToken);
+			return -1;
+		}
+	}
 
+	if((VanillaAuth && !m_pfnNewClientNoAuth) || (!VanillaAuth && !m_pfnNewClient))
+		return -1;
+
+	m_aSlots[Slot].m_Connection.DirectInit(Addr, SecurityToken, Token);
 	if(VanillaAuth)
 	{
-		// client sequence is unknown if the auth was done
-		// connection-less
 		m_aSlots[Slot].m_Connection.SetUnknownSeq();
-		// correct sequence
 		m_aSlots[Slot].m_Connection.SetSequence(6);
 	}
 
@@ -268,8 +312,7 @@ int CNetServer::TryAcceptClient(NETADDR &Addr, SECURITY_TOKEN SecurityToken, boo
 		m_pfnNewClientNoAuth(Slot, m_pUser);
 	else
 		m_pfnNewClient(Slot, m_pUser);
-
-	return Slot; // done
+	return Slot;
 }
 
 int CNetServer::NumOccupiedClientSlots() const
@@ -309,34 +352,22 @@ void CNetServer::SendMsgs(NETADDR &Addr, const CPacker **ppMsgs, int Num)
 // connection-less msg packet without token-support
 void CNetServer::OnPreConnMsg(NETADDR &Addr, CNetPacketConstruct &Packet)
 {
-	bool IsCtrl = Packet.m_Flags & NET_PACKETFLAG_CONTROL;
-	int CtrlMsg = m_RecvUnpacker.m_Data.m_aChunkData[0];
+	if(Packet.m_DataSize <= 0)
+		return;
 
-	// log flooding
-	//TODO: remove
-	if(g_Config.m_Debug)
-	{
-		int64_t Now = time_get();
-
-		if(Now - m_TimeNumConAttempts > time_freq())
-			// reset
-			m_NumConAttempts = 0;
-
-		m_NumConAttempts++;
-
-		if(m_NumConAttempts > 100)
-		{
-			dbg_msg("security", "flooding detected");
-
-			m_TimeNumConAttempts = Now;
-			m_NumConAttempts = 0;
-		}
-	}
+	const bool IsCtrl = Packet.m_Flags & NET_PACKETFLAG_CONTROL;
+	const int CtrlMsg = Packet.m_aChunkData[0];
 
 	if(IsCtrl && CtrlMsg == NET_CTRLMSG_CONNECT)
 	{
+		if(Packet.m_DataSize != 1 && Packet.m_DataSize != 1 + (int)sizeof(SECURITY_TOKEN_MAGIC) &&
+			Packet.m_DataSize != 1 + (int)sizeof(SECURITY_TOKEN_MAGIC) + (int)sizeof(SECURITY_TOKEN))
+			return;
 		if(g_Config.m_SvVanillaAntiSpoof && g_Config.m_Password[0] == '\0')
 		{
+			if(m_ConnectionFloodProtection.OnConnectionAttempt(Addr, NumOccupiedClientSlots(), MaxClients()) != CConnectionFloodProtection::DECISION_ALLOW)
+				return;
+
 			bool Flooding = false;
 
 			if(g_Config.m_SvVanConnPerSecond)
@@ -445,18 +476,29 @@ void CNetServer::OnPreConnMsg(NETADDR &Addr, CNetPacketConstruct &Packet)
 	}
 	else if(!IsCtrl && g_Config.m_SvVanillaAntiSpoof && g_Config.m_Password[0] == '\0')
 	{
-		CNetChunkHeader h;
+		if(Packet.m_NumChunks <= 0 || Packet.m_DataSize < 2)
+			return;
 
+		CNetChunkHeader Header;
 		unsigned char *pData = Packet.m_aChunkData;
-		pData = h.Unpack(pData);
+		const int HeaderSize = ((pData[0] >> 6) & NET_CHUNKFLAG_VITAL) ? 3 : 2;
+		if(Packet.m_DataSize < HeaderSize)
+			return;
+		pData = Header.Unpack(pData);
+		if(Header.m_Size <= 0 || Header.m_Size > Packet.m_DataSize - HeaderSize)
+			return;
+
 		CUnpacker Unpacker;
-		Unpacker.Reset(pData, h.m_Size);
-		int Msg = Unpacker.GetInt() >> 1;
+		Unpacker.Reset(pData, Header.m_Size);
+		const int PackedMessage = Unpacker.GetInt();
+		if(Unpacker.Error())
+			return;
+		const int Msg = PackedMessage >> 1;
 
 		if(Msg == NETMSG_INPUT)
 		{
-			SECURITY_TOKEN SecurityToken = Unpacker.GetInt();
-			if(SecurityToken == GetVanillaToken(Addr))
+			const SECURITY_TOKEN SecurityToken = Unpacker.GetInt();
+			if(!Unpacker.Error() && SecurityToken == GetVanillaToken(Addr))
 			{
 				if(g_Config.m_Debug)
 					dbg_msg("security", "new client (vanilla handshake)");
@@ -588,12 +630,11 @@ static bool IsDDNetControlMsg(const CNetPacketConstruct *pPacket)
 	return false;
 }
 
-/*
-	TODO: chopp up this function into smaller working parts
-*/
 int CNetServer::Recv(CNetChunk *pChunk, SECURITY_TOKEN *pResponseToken)
 {
-	while(true)
+	constexpr int MAX_PACKETS_PER_CALL = 256;
+	int PacketsProcessed = 0;
+	while(PacketsProcessed < MAX_PACKETS_PER_CALL)
 	{
 		NETADDR Addr;
 
@@ -605,9 +646,9 @@ int CNetServer::Recv(CNetChunk *pChunk, SECURITY_TOKEN *pResponseToken)
 		unsigned char *pData;
 		int Bytes = net_udp_recv(m_Socket, &Addr, &pData);
 
-		// no more packets for now
 		if(Bytes <= 0)
 			break;
+		++PacketsProcessed;
 
 		// check if we just should drop the packet
 		char aBuf[128];
@@ -638,11 +679,6 @@ int CNetServer::Recv(CNetChunk *pChunk, SECURITY_TOKEN *pResponseToken)
 			}
 			else
 			{
-				// drop invalid ctrl packets
-				if(m_RecvUnpacker.m_Data.m_Flags & NET_PACKETFLAG_CONTROL &&
-					m_RecvUnpacker.m_Data.m_DataSize == 0)
-					continue;
-
 				// normal packet, find matching slot
 				int Slot = GetClientSlot(Addr);
 				if(Slot != -1)
@@ -655,7 +691,7 @@ int CNetServer::Recv(CNetChunk *pChunk, SECURITY_TOKEN *pResponseToken)
 
 					if(m_aSlots[Slot].m_Connection.Feed(&m_RecvUnpacker.m_Data, &Addr, Token))
 					{
-						if(m_RecvUnpacker.m_Data.m_DataSize)
+						if(!(m_RecvUnpacker.m_Data.m_Flags & NET_PACKETFLAG_CONTROL) && m_RecvUnpacker.m_Data.m_NumChunks > 0)
 							m_RecvUnpacker.Start(&Addr, &m_aSlots[Slot].m_Connection, Slot);
 					}
 				}
@@ -681,11 +717,10 @@ int CNetServer::Recv(CNetChunk *pChunk, SECURITY_TOKEN *pResponseToken)
 
 int CNetServer::Send(CNetChunk *pChunk)
 {
-	if(pChunk->m_DataSize >= NET_MAX_PAYLOAD)
-	{
-		dbg_msg("netserver", "packet payload too big. %d. dropping packet", pChunk->m_DataSize);
+	if(!pChunk || pChunk->m_DataSize < 0 ||
+		((pChunk->m_Flags & NETSENDFLAG_CONNLESS) ? pChunk->m_DataSize >= NET_MAX_PAYLOAD : pChunk->m_DataSize > NET_MAX_CHUNK_SIZE) ||
+		(pChunk->m_DataSize > 0 && !pChunk->m_pData))
 		return -1;
-	}
 
 	if(pChunk->m_Flags & NETSENDFLAG_CONNLESS)
 	{
