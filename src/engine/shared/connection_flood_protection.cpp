@@ -55,16 +55,27 @@ CProtectionLimits GetProtectionLimits()
 	}
 	return Limits;
 }
+
+uint64_t HashAddressPrefix(const NETADDR &Addr, int PrefixBytes)
+{
+	const bool IsIpv4 = Addr.type == NETTYPE_IPV4 || Addr.type == NETTYPE_WEBSOCKET_IPV4;
+	const unsigned int AddressType = IsIpv4 ? static_cast<unsigned int>(NETTYPE_IPV4) : static_cast<unsigned int>(Addr.type);
+	uint64_t Key = (1469598103934665603ULL ^ AddressType) * 1099511628211ULL;
+	for(int i = 0; i < PrefixBytes; ++i)
+		Key = (Key ^ Addr.ip[i]) * 1099511628211ULL;
+	return Key ? Key : 1;
+}
 }
 
 void CConnectionFloodProtection::Reset()
 {
-	m_GlobalTokens = GetProtectionLimits().m_GlobalBurst;
+	const auto Limits = GetProtectionLimits();
+	m_GlobalTokens = Limits.m_GlobalBurst;
 	m_LastTokenUpdate = time_get();
 	for(auto &Bucket : m_aSubnetBuckets)
 	{
 		Bucket.m_Key = 0;
-		Bucket.m_Tokens = GetProtectionLimits().m_SubnetBurst;
+		Bucket.m_Tokens = Limits.m_SubnetBurst;
 		Bucket.m_LastUpdate = 0;
 		Bucket.m_BlockUntil = 0;
 		Bucket.m_Strikes = 0;
@@ -110,25 +121,14 @@ double CConnectionFloodProtection::TokenCost(int OccupiedSlots, int MaxSlots, bo
 uint64_t CConnectionFloodProtection::MakeSubnetKey(const NETADDR &Addr) const
 {
 	const bool IsIpv4 = Addr.type == NETTYPE_IPV4 || Addr.type == NETTYPE_WEBSOCKET_IPV4;
-	const unsigned int AddressType = IsIpv4 ? NETTYPE_IPV4 : Addr.type;
-	uint64_t Key = 1469598103934665603ULL;
-	Key = (Key ^ AddressType) * 1099511628211ULL;
-
 	const int PrefixBytes = IsIpv4 ? 3 : Addr.type == NETTYPE_IPV6 ? 7 : 2;
-	for(int i = 0; i < PrefixBytes; ++i)
-		Key = (Key ^ Addr.ip[i]) * 1099511628211ULL;
-	return Key ? Key : 1;
+	return HashAddressPrefix(Addr, PrefixBytes);
 }
 
 uint64_t CConnectionFloodProtection::MakeAddressKey(const NETADDR &Addr) const
 {
 	const bool IsIpv4 = Addr.type == NETTYPE_IPV4 || Addr.type == NETTYPE_WEBSOCKET_IPV4;
-	const unsigned int AddressType = IsIpv4 ? NETTYPE_IPV4 : Addr.type;
-	const int AddressBytes = IsIpv4 ? 4 : 16;
-	uint64_t Key = (1469598103934665603ULL ^ AddressType) * 1099511628211ULL;
-	for(int i = 0; i < AddressBytes; ++i)
-		Key = (Key ^ Addr.ip[i]) * 1099511628211ULL;
-	return Key ? Key : 1;
+	return HashAddressPrefix(Addr, IsIpv4 ? 4 : 16);
 }
 
 void CConnectionFloodProtection::UpdateSubnetTokens(CSubnetBucket &Bucket, int64_t Now) const
