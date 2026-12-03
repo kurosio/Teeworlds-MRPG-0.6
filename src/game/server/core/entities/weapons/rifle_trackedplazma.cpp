@@ -2,12 +2,16 @@
 
 #include <game/server/gamecontext.h>
 
+// safety limit: the plasma must never live longer than this, even if it never hits anything
+static constexpr int MAX_LIFETIME_SECONDS = 10;
+
 CEntityRifleTrackedPlazma::CEntityRifleTrackedPlazma(CGameWorld* pGameWorld, int OwnerCID, vec2 Pos, vec2 Direction)
 : CEntity(pGameWorld, CGameWorld::ENTTYPE_LASER, Pos, 24)
 {
 	m_ClientID = OwnerCID;
 	m_Direction = Direction;
 	m_TrackedCID = -1;
+	m_LifeTicks = Server()->TickSpeed() * MAX_LIFETIME_SECONDS;
 	m_Speed.Init(5.f, 20.f, Server()->TickSpeed(), [](float t)
 	{
 		return 5.f + t * (20.f - 5.0f);
@@ -35,6 +39,14 @@ void CEntityRifleTrackedPlazma::Tick()
 
 	// moving & search potential target
 	m_Pos += m_Direction * m_Speed.GetCurrentValue(Server()->Tick());
+
+	// lifetime or leaving the game layer: without this check the plasma flies outside the map forever
+	// (e.g. when shooting into the sky) and each tick traces long line-of-sight rays for every character
+	if(m_LifeTicks-- <= 0 || GameLayerClipped(m_Pos))
+	{
+		GameWorld()->DestroyEntity(this);
+		return;
+	}
 
 	// search potential target
 	const auto* pTarget = GS()->GetPlayerChar(m_TrackedCID);
@@ -81,15 +93,16 @@ void CEntityRifleTrackedPlazma::SearchPotentialTarget()
 		if(m_ClientID == pChar->GetPlayer()->GetCID() || !pChar->IsAllowedPVP(m_ClientID))
 			continue;
 
+		// check distance before the line of sight, so rays are never longer than the search radius
+		const float Dist = distance(pChar->m_Core.m_Pos, m_Pos);
+		if(Dist >= MinDistance)
+			continue;
+
 		if(GS()->Collision()->IntersectLineWithInvisible(m_Pos, pChar->m_Core.m_Pos, 0, 0))
 			continue;
 
-		float Dist = distance(pChar->m_Core.m_Pos, m_Pos);
-		if(Dist < MinDistance)
-		{
-			MinDistance = Dist;
-			MinDistanceCID = pChar->GetPlayer()->GetCID();
-		}
+		MinDistance = Dist;
+		MinDistanceCID = pChar->GetPlayer()->GetCID();
 	}
 
 	// update tracked player
