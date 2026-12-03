@@ -72,7 +72,7 @@ public:
 	void ApplyGlobalTimePeriod(const std::string& Data) const;
 	void OnHandlePlayerTimePeriod(CPlayer* pPlayer) const;
 
-	static void AsyncClientEnterMsgInfo(std::string_view ClientName, int ClientID);
+	static void AsyncClientEnterMsgInfo(std::string_view ClientName, int ClientID, bool AnnounceJoin);
 	void SyncLocalizationsAsync() const;
 	void SyncLocalizations() const;
 	int SyncLocalizationFiles() const;

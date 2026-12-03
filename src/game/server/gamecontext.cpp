@@ -1227,7 +1227,8 @@ void CGS::OnMessage(int MsgID, CUnpacker* pUnpacker, int ClientID)
 				Server()->Kick(ClientID, "skin is not valid utf8");
 				return;
 			}
-			Server()->SetClientName(ClientID, pMsg->m_pName);
+			if(!Server()->SetClientName(ClientID, pMsg->m_pName))
+				return;
 			Server()->SetClientClan(ClientID, pMsg->m_pClan);
 			Server()->SetClientCountry(ClientID, pMsg->m_Country);
 
@@ -1272,8 +1273,10 @@ void CGS::OnClientEnter(int ClientID, bool FirstEnter)
 
 	if(FirstEnter)
 	{
-		Chat(-1, "'{~}' entered and joined the {~}", Server()->ClientName(ClientID), g_Config.m_SvGamemodeName);
-		CMmoController::AsyncClientEnterMsgInfo(Server()->ClientName(ClientID), ClientID);
+		const bool AnnounceJoin = Server()->ShouldAnnounceJoin(ClientID);
+		if(AnnounceJoin)
+			Chat(-1, "'{~}' entered and joined the {~}", Server()->ClientName(ClientID), g_Config.m_SvGamemodeName);
+		CMmoController::AsyncClientEnterMsgInfo(Server()->ClientName(ClientID), ClientID, AnnounceJoin);
 		return;
 	}
 
@@ -1296,22 +1299,24 @@ void CGS::OnClientDrop(int ClientID, const char* pReason)
 		// information
 		if((Server()->ClientIngame(ClientID) || Server()->IsClientChangingWorld(ClientID)) && IsPlayerInWorld(ClientID))
 		{
-			// messages & rage left
+			const bool AnnounceLeave = Server()->ShouldAnnounceLeave(ClientID);
 			const auto* pChar = pPlayer->GetCharacter();
 			if(pChar && pChar->GetLastPlayerAttacker(3))
 			{
 				if(HasWorldFlag(WORLD_FLAG_RATING_SYSTEM))
 				{
-					Chat(-1, "'{~}' rage left {~} and lost {} rating points!", Server()->ClientName(ClientID),
-						g_Config.m_SvGamemodeName, g_Config.m_SvRageQuitDecreaseRating);
+					if(AnnounceLeave)
+						Chat(-1, "'{~}' rage left {~} and lost {} rating points!", Server()->ClientName(ClientID),
+							g_Config.m_SvGamemodeName, g_Config.m_SvRageQuitDecreaseRating);
 					pPlayer->Account()->GetRatingSystem().DecreaseRating(g_Config.m_SvRageQuitDecreaseRating);
 				}
-				else
+				else if(AnnounceLeave)
 					Chat(-1, "'{~}' rage left the {~}", Server()->ClientName(ClientID), g_Config.m_SvGamemodeName);
 			}
 			else
 			{
-				Chat(-1, "'{~}' has left the {}", Server()->ClientName(ClientID), g_Config.m_SvGamemodeName);
+				if(AnnounceLeave)
+					Chat(-1, "'{~}' has left the {}", Server()->ClientName(ClientID), g_Config.m_SvGamemodeName);
 				Console()->PrintFormat(IConsole::OUTPUT_LEVEL_STANDARD, "game", "leave player='%d:%s'", ClientID, Server()->ClientName(ClientID));
 			}
 

@@ -13,6 +13,8 @@
 #include <engine/shared/snapshot.h>
 #include <engine/shared/uuid_manager.h>
 
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "cache.h"
@@ -33,6 +35,10 @@ class CServer : public IServer
 	class CServerBan* m_pServerBan {};
 	class IRegister* m_pRegister{};
 	char m_aServerRegionCountry[128] {};
+	std::unordered_map<std::string, int64_t> m_JoinAnnouncementTimes;
+	int64_t m_LastJoinAnnouncementTime = 0;
+	int64_t m_LastNewPlayerAnnouncementTime = 0;
+	int64_t m_LastJoinAnnouncementCleanup = 0;
 
 public:
 	class IGameServer* GameServer(int WorldID = 0) const override;
@@ -113,6 +119,7 @@ public:
 		int m_ClientVersion;
 		bool m_IsClientMRPG;
 		bool m_JoinFloodChecked;
+		bool m_SuppressJoinAnnouncements;
 
 		int m_LastVitalSeq;
 		int m_MapChangeSeq;
@@ -184,7 +191,8 @@ public:
 	int GetCurrentTypeday() const override;
 
 	// basic
-	void SetClientName(int ClientID, const char* pName) override;
+	bool SetClientName(int ClientID, const char* pName) override;
+	bool IsNameBanned(const char* pName, char* pReason, unsigned ReasonSize) const override;
 	void SetClientClan(int ClientID, char const* pClan) override;
 	void SetClientCountry(int ClientID, int Country) override;
 	void SetClientScore(int ClientID, int Score) override;
@@ -241,6 +249,9 @@ public:
 	int SendMsg(CMsgPacker* pMsg, int Flags, int ClientID, int64_t Mask = -1, int WorldID = -1) override;
 	int SendMotd(int ClientID, const char *pText) override;
 	void MarkReadyToEnterSent(int ClientID) override;
+	bool ShouldAnnounceJoin(int ClientID) override;
+	bool ShouldAnnounceLeave(int ClientID) const override;
+	bool ShouldAnnounceNewPlayer() override;
 
 	void DoSnapshot(int WorldID);
 

@@ -112,13 +112,17 @@ int CNetConnection::Flush()
 
 int CNetConnection::QueueChunkEx(int Flags, int DataSize, const void *pData, int Sequence)
 {
-	if(m_State == NET_CONNSTATE_OFFLINE || m_State == NET_CONNSTATE_ERROR)
+	if(m_State == NET_CONNSTATE_OFFLINE || m_State == NET_CONNSTATE_ERROR || DataSize < 0 || DataSize > NET_MAX_CHUNK_SIZE || (DataSize > 0 && !pData))
 		return -1;
 
 	unsigned char *pChunkData;
+	const int HeaderSize = Flags & NET_CHUNKFLAG_VITAL ? NET_MAX_CHUNKHEADERSIZE : NET_MAX_CHUNKHEADERSIZE - 1;
+	const int MaxDataSize = (int)sizeof(m_Construct.m_aChunkData) - (int)sizeof(SECURITY_TOKEN);
+	if(DataSize + HeaderSize > MaxDataSize)
+		return -1;
 
-	// check if we have space for it, if not, flush the connection
-	if(m_Construct.m_DataSize + DataSize + NET_MAX_CHUNKHEADERSIZE > (int)sizeof(m_Construct.m_aChunkData) - (int)sizeof(SECURITY_TOKEN))
+	if(m_Construct.m_NumChunks >= NET_MAX_PACKET_CHUNKS ||
+		m_Construct.m_DataSize + DataSize + HeaderSize > MaxDataSize)
 		Flush();
 
 	// pack all the data

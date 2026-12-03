@@ -55,6 +55,9 @@ public:
 	virtual int SendMsg(CMsgPacker *pMsg, int Flags, int ClientID, int64_t Mask = -1, int WorldID = -1) = 0;
 	virtual int SendMotd(int ClientID, const char* pText) = 0;
 	virtual void MarkReadyToEnterSent(int ClientID) = 0;
+	virtual bool ShouldAnnounceJoin(int ClientID) = 0;
+	virtual bool ShouldAnnounceLeave(int ClientID) const = 0;
+	virtual bool ShouldAnnounceNewPlayer() = 0;
 	virtual void SetSpectatorID(int ClientID, int SpectatorID) = 0;
 	virtual int GetSpectatorID(int ClientID) const = 0;
 
@@ -173,7 +176,8 @@ public:
 	virtual int GetCurrentTypeday() const = 0;
 
 	// main client functions
-	virtual void SetClientName(int ClientID, char const *pName) = 0;
+	virtual bool SetClientName(int ClientID, char const *pName) = 0;
+	virtual bool IsNameBanned(const char *pName, char *pReason, unsigned ReasonSize) const = 0;
 	virtual void SetClientClan(int ClientID, char const *pClan) = 0;
 	virtual void SetClientCountry(int ClientID, int Country) = 0;
 	virtual void SetClientScore(int ClientID, int Score) = 0;

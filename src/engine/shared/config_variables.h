@@ -289,8 +289,7 @@ MACRO_CONFIG_INT(SvConnFloodSubnetLimit, sv_conn_flood_subnet_limit, 14, 0, 1000
 MACRO_CONFIG_INT(SvConnFloodSubnetWindow, sv_conn_flood_subnet_window, 6, 0, 60, CFGFLAG_SERVER, "Distributed conn flood protection: subnet window in seconds")
 MACRO_CONFIG_INT(SvConnFloodSubnetBurst, sv_conn_flood_subnet_burst, 14, 1, 10000, CFGFLAG_SERVER, "Distributed conn flood protection: burst tokens for subnet limiter")
 MACRO_CONFIG_INT(SvConnFloodSubnetBlockSeconds, sv_conn_flood_subnet_block_seconds, 2, 0, 60, CFGFLAG_SERVER, "Distributed conn flood protection: base subnet block duration")
-MACRO_CONFIG_INT(SvConnFloodGlobalBlockSeconds, sv_conn_flood_global_block_seconds, 1, 0, 60, CFGFLAG_SERVER, "Distributed conn flood protection: base global block duration")
-MACRO_CONFIG_INT(SvConnFloodTrustSeconds, sv_conn_flood_trust_seconds, 900, 0, 86400, CFGFLAG_SERVER, "Distributed conn flood protection: successful IP trust lifetime")
+MACRO_CONFIG_INT(SvConnFloodTrustSeconds, sv_conn_flood_trust_seconds, 900, 0, 86400, CFGFLAG_SERVER, "Distributed conn flood protection: trust lifetime after a client enters the game")
 MACRO_CONFIG_INT(SvConnFloodPressure, sv_conn_flood_pressure, 80, 0, 100, CFGFLAG_SERVER, "Distributed conn flood protection: starts tightening when slots usage reaches this percentage")
 
 #if defined(CONF_FAMILY_UNIX)
