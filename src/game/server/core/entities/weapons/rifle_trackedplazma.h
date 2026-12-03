@@ -7,6 +7,7 @@ class CEntityRifleTrackedPlazma : public CEntity
 {
 	vec2 m_Direction {};
 	int m_TrackedCID {};
+	int m_LifeTicks {};
 	bool m_Tracking {};
 	Interpolation<float> m_Speed{};
 
