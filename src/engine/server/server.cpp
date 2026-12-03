@@ -139,6 +139,15 @@ void CServer::CClient::Reset()
 	m_Score = -1;
 	m_NextMapChunk = 0;
 	m_JoinFloodChecked = false;
+
+	m_LastVitalSeq = -1;
+	m_MapChangeSeq = -1;
+	m_MapLastChunkSeq = -1;
+	m_MapChunksSent.clear();
+	m_ReadyToEnterSeq = -1;
+	m_PreJoinState = STATE_EMPTY;
+	m_PreJoinStateTime = 0;
+	m_PreJoinLastLogTime = 0;
 }
 
 CServer::CServer()
@@ -761,7 +770,13 @@ int CServer::SendMsg(CMsgPacker* pMsg, int Flags, int ClientID, int64_t Mask, in
 			Packet.m_DataSize = Pack.Size();
 
 			if(!(Flags & MSGFLAG_NOSEND))
-				m_NetServer.Send(&Packet);
+			{
+				const bool Sent = m_NetServer.Send(&Packet) == 0;
+				if(Flags & MSGFLAG_VITAL)
+				{
+					m_aClients[ClientID].m_LastVitalSeq = Sent ? m_NetServer.ClientSequence(ClientID) : -1;
+				}
+			}
 		}
 	}
 	return 0;
@@ -997,7 +1012,7 @@ void CServer::SendMapData(int ClientID, int Chunk)
 	unsigned char* pCurrentMapData = MultiWorlds()->GetWorld(WorldID)->MapDetail()->GetData();
 	const unsigned Crc = MultiWorlds()->GetWorld(WorldID)->MapDetail()->GetCrc();
 
-	unsigned int ChunkSize = 1024 - 128;
+	unsigned int ChunkSize = MAP_DATA_CHUNK_SIZE;
 	const unsigned int Offset = Chunk * ChunkSize;
 	int Last = 0;
 
@@ -1017,7 +1032,17 @@ void CServer::SendMapData(int ClientID, int Chunk)
 	Msg.AddInt(Chunk);
 	Msg.AddInt(ChunkSize);
 	Msg.AddRaw(&pCurrentMapData[Offset], ChunkSize);
+
+	auto& Client = m_aClients[ClientID];
+	const int PrevVitalSeq = Client.m_LastVitalSeq;
 	SendMsg(&Msg, MSGFLAG_VITAL | MSGFLAG_FLUSH, ClientID);
+
+	if(ChunkSize > 0 && Chunk < (int)Client.m_MapChunksSent.size() && !Client.m_MapChunksSent[Chunk] &&
+		Client.m_LastVitalSeq >= 0 && Client.m_LastVitalSeq != PrevVitalSeq)
+	{
+		Client.m_MapChunksSent[Chunk] = true;
+		Client.m_MapLastChunkSeq = Client.m_LastVitalSeq;
+	}
 
 	if(g_Config.m_Debug)
 	{
@@ -1061,12 +1086,105 @@ void CServer::SendMap(int ClientID)
 	}
 
 	m_aClients[ClientID].m_NextMapChunk = 0;
+
+	auto& Client = m_aClients[ClientID];
+	Client.m_MapChangeSeq = Client.m_LastVitalSeq;
+	Client.m_MapLastChunkSeq = -1;
+	Client.m_MapChunksSent.assign((pMapDetail->GetSize() + MAP_DATA_CHUNK_SIZE - 1) / MAP_DATA_CHUNK_SIZE, false);
 }
 
 void CServer::SendConnectionReady(int ClientID)
 {
 	CMsgPacker Msg(NETMSG_CON_READY, true);
 	SendMsg(&Msg, MSGFLAG_VITAL | MSGFLAG_FLUSH, ClientID);
+}
+
+void CServer::MarkReadyToEnterSent(int ClientID)
+{
+	if(ClientID < 0 || ClientID >= MAX_CLIENTS)
+		return;
+
+	m_aClients[ClientID].m_ReadyToEnterSeq = m_aClients[ClientID].m_LastVitalSeq;
+}
+
+void CServer::RejectPreJoin(int ClientID, const char* pStage, const char* pReason)
+{
+	char aAddrStr[NETADDR_MAXSTRSIZE];
+	net_addr_str(m_NetServer.ClientAddr(ClientID), aAddrStr, sizeof(aAddrStr), true);
+
+	const bool Enforce = g_Config.m_SvPrejoinGate >= 2;
+	Console()->PrintFormat(IConsole::OUTPUT_LEVEL_STANDARD, "security", "pre-join gate: %s. cid=%d addr=%s stage=%s%s",
+		pReason, ClientID, aAddrStr, pStage, Enforce ? "" : " (not enforced, sv_prejoin_gate is not 2)");
+
+	if(Enforce)
+		Kick(ClientID, pReason);
+}
+
+bool CServer::CheckPreJoinAck(int ClientID, int RequiredSeq, const char* pStage)
+{
+	if(g_Config.m_SvPrejoinGate == 0)
+		return true;
+	if(RequiredSeq >= 0 && m_NetServer.ClientHasAcked(ClientID, RequiredSeq))
+		return true;
+
+	char aBuf[256];
+	str_format(aBuf, sizeof(aBuf), "client did not acknowledge the %s (required seq %d, peer ack %d)",
+		pStage, RequiredSeq, m_NetServer.ClientPeerAck(ClientID));
+	RejectPreJoin(ClientID, pStage, aBuf);
+
+	// when the gate only logs, the client may proceed
+	return g_Config.m_SvPrejoinGate < 2;
+}
+
+void CServer::CheckPreJoinTimeouts()
+{
+	if(g_Config.m_SvPrejoinGate == 0)
+		return;
+
+	const int64_t Now = time_get();
+	for(int i = 0; i < MAX_PLAYERS; i++)
+	{
+		auto& Client = m_aClients[i];
+		if(Client.m_State <= CClient::STATE_EMPTY || Client.m_State >= CClient::STATE_INGAME)
+			continue;
+
+		if(IsClientChangingWorld(i))
+			continue;
+
+		if(Client.m_PreJoinState != Client.m_State)
+		{
+			Client.m_PreJoinState = Client.m_State;
+			Client.m_PreJoinStateTime = Now;
+			Client.m_PreJoinLastLogTime = 0;
+		}
+
+		int StateTimeout = 0;
+		if(Client.m_State <= CClient::STATE_AUTH)
+			StateTimeout = g_Config.m_SvPrejoinAuthTimeout;
+		else if(Client.m_State == CClient::STATE_CONNECTING)
+			StateTimeout = g_Config.m_SvPrejoinConnectTimeout;
+		else
+			StateTimeout = g_Config.m_SvPrejoinReadyTimeout;
+
+		const int64_t InactiveSeconds = (Now - m_NetServer.ClientLastRecvTime(i)) / time_freq();
+		const int64_t StateSeconds = (Now - Client.m_PreJoinStateTime) / time_freq();
+
+		const bool IdleTimedOut = g_Config.m_SvPrejoinTimeout > 0 && InactiveSeconds >= g_Config.m_SvPrejoinTimeout;
+		const bool StateTimedOut = StateTimeout > 0 && StateSeconds >= StateTimeout;
+		if(!IdleTimedOut && !StateTimedOut)
+			continue;
+
+		if(g_Config.m_SvPrejoinGate == 1 && Client.m_PreJoinLastLogTime != 0 && Now - Client.m_PreJoinLastLogTime < time_freq() * 10)
+			continue;
+
+		char aBuf[128];
+		if(IdleTimedOut)
+			str_format(aBuf, sizeof(aBuf), "client sent no packets for %lld seconds before joining the game", (long long)InactiveSeconds);
+		else
+			str_format(aBuf, sizeof(aBuf), "client did not join the game within %d seconds", StateTimeout);
+		RejectPreJoin(i, "timeout", aBuf);
+		Client.m_PreJoinLastLogTime = Now;
+	}
 }
 
 void CServer::SendRconLine(int ClientID, const char* pLine)
@@ -1255,6 +1373,11 @@ void CServer::ProcessClientPacket(CNetChunk* pPacket)
 		{
 			if((pPacket->m_Flags & NET_CHUNKFLAG_VITAL) != 0 && m_aClients[ClientID].m_State == CClient::STATE_CONNECTING)
 			{
+				const auto& ReadyClient = m_aClients[ClientID];
+				const int RequiredMapSeq = ReadyClient.m_MapLastChunkSeq >= 0 ? ReadyClient.m_MapLastChunkSeq : ReadyClient.m_MapChangeSeq;
+				if(!CheckPreJoinAck(ClientID, RequiredMapSeq, "map"))
+					return;
+
 				if(!m_aClients[ClientID].m_ChangeWorld)
 				{
 					char aAddrStr[NETADDR_MAXSTRSIZE];
@@ -1294,6 +1417,9 @@ void CServer::ProcessClientPacket(CNetChunk* pPacket)
 
 			if((pPacket->m_Flags & NET_CHUNKFLAG_VITAL) != 0 && m_aClients[ClientID].m_State == CClient::STATE_READY && GameServer(WorldID)->IsClientReady(ClientID))
 			{
+				if(!CheckPreJoinAck(ClientID, m_aClients[ClientID].m_ReadyToEnterSeq, "ready to enter message"))
+					return;
+
 				if(!m_aClients[ClientID].m_ChangeWorld)
 				{
 					char aAddrStr[NETADDR_MAXSTRSIZE];
@@ -2141,6 +2267,8 @@ int CServer::Run(ILogger* pLogger)
 				// update game time
 				if(Tick() % TickSpeed() == 0)
 				{
+					CheckPreJoinTimeouts();
+
 					// update game typeday
 					if(m_GameTypeday != GetCurrentTypeday())
 					{

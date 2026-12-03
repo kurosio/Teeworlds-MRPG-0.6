@@ -284,6 +284,8 @@ public:
 
 	int AckSequence() const { return m_Ack; }
 	int SeqSequence() const { return m_Sequence; }
+	int PeerAckSequence() const { return m_PeerAck; }
+	bool HasAcked(int Sequence) const;
 	int SecurityToken() const { return m_SecurityToken; }
 	CStaticRingBuffer<CNetChunkResend, NET_CONN_BUFFERSIZE> *ResendBuffer() { return &m_Buffer; }
 
@@ -419,6 +421,14 @@ public:
 	// status requests
 	const NETADDR *ClientAddr(int ClientID) const { return m_aSlots[ClientID].m_Connection.PeerAddress(); }
 	bool HasSecurityToken(int ClientID) const { return m_aSlots[ClientID].m_Connection.SecurityToken() != NET_SECURITY_TOKEN_UNSUPPORTED; }
+	// Sequence of the last vital chunk that was assigned to this client (0 if none was sent yet)
+	int ClientSequence(int ClientID) const { return m_aSlots[ClientID].m_Connection.SeqSequence(); }
+	// Highest vital sequence that the client acknowledged so far
+	int ClientPeerAck(int ClientID) const { return m_aSlots[ClientID].m_Connection.PeerAckSequence(); }
+	// Whether the client acknowledged everything up to the given vital sequence
+	bool ClientHasAcked(int ClientID, int Sequence) const { return m_aSlots[ClientID].m_Connection.HasAcked(Sequence); }
+	// Time of the last valid packet received from this client
+	int64_t ClientLastRecvTime(int ClientID) const { return m_aSlots[ClientID].m_Connection.LastRecvTime(); }
 	NETADDR Address() const { return m_Address; }
 	NETSOCKET Socket() const { return m_Socket; }
 	CNetBan *NetBan() const { return m_pNetBan; }
