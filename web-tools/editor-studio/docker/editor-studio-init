@@ -1,0 +1,33 @@
+#!/bin/sh
+# Prepares the database of Editor Studio (data/editor-studio.sqlite) from the
+# environment of the container:
+#
+#   docker compose exec -T editor-studio editor-studio-init
+#
+# The entry point of the image runs it on every start (EDITOR_STUDIO_INIT=0
+# skips it), so that "docker compose up -d" alone is enough. It is safe to
+# repeat: what is not passed stays as it is (tools/init-db.php), the password of
+# the administrator is generated and printed only when there is none yet.
+set -eu
+
+cd /var/www/html
+
+set -- \
+    --host="${EDITOR_DB_HOST:-host.docker.internal}" \
+    --port="${EDITOR_DB_PORT:-3306}" \
+    --database="${EDITOR_DB_NAME:-mrpg_shared}" \
+    --db-user="${EDITOR_DB_USER:-mrpg_user}" \
+    --db-password="${EDITOR_DB_PASSWORD:-}" \
+    --user="${EDITOR_ADMIN_USER:-admin}"
+
+[ -z "${EDITOR_SKINS_API:-}" ] || set -- "$@" "--skins-api=${EDITOR_SKINS_API}"
+if [ "${EDITOR_ALLOW_REMOTE:-1}" = "1" ]; then
+    set -- "$@" --allow-remote-editor
+    [ -z "${EDITOR_ALLOWED_IPS:-}" ] || set -- "$@" "--allowed-editor-ips=${EDITOR_ALLOWED_IPS}"
+fi
+
+php tools/init-db.php "$@"
+
+# It runs as root; the Apache worker must own what it writes.
+chown -R www-data:www-data /var/www/html/data 2>/dev/null || \
+    echo "[editor-studio] WARNING: could not change the owner of data/ — the studio may not be able to save its settings" >&2

@@ -36,12 +36,13 @@ private:
 	};
 
 	static constexpr int SUBNET_BUCKETS = 2048;
-	static constexpr int TRUST_BUCKETS = 4096;
+	static constexpr int TRUST_BUCKETS = 16384;
+	static constexpr int TRUST_WAYS = 4;
 
 	double m_GlobalTokens = 0.0;
 	int64_t m_LastTokenUpdate = 0;
 	CSubnetBucket m_aSubnetBuckets[SUBNET_BUCKETS]{};
-	CTrustEntry m_aTrustEntries[TRUST_BUCKETS]{};
+	CTrustEntry m_aTrustEntries[TRUST_BUCKETS * TRUST_WAYS]{};
 
 	uint64_t MakeSubnetKey(const NETADDR &Addr) const;
 	uint64_t MakeAddressKey(const NETADDR &Addr) const;

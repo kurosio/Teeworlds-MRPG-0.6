@@ -5,15 +5,22 @@ The browser cannot read or write `/root/mmorpg/server_lang` directly. This proje
 - the built Vite frontend from `dist/`
 - the API for reading/writing translation files from `TRANSLATION_ROOT`
 
-## Fast start on a remote server
+## Docker (Ubuntu and Windows)
 
-From the project directory:
+The editor runs in the Docker stack of the utilities — see [`../../DOCKER.md`](../../DOCKER.md):
+`deploy.sh` (systemd service `mmoteeworlds-tools`) on Ubuntu, `run_docker_stack.bat` on Windows.
+The container needs neither Node.js nor a build on the machine.
 
-```bash
-chmod +x start-web-editor.sh
-TRANSLATION_ROOT=/root/mmorpg/server_lang ./start-web-editor.sh start
+## Fast start without Docker (Windows)
+
+From the project directory (Node.js 20.19 or newer is required):
+
+```bat
+start-web-editor.cmd start
 ```
 
+`start-web-editor.cmd` is a thin wrapper around `web-editor-control.mjs`. The script imports the
+shared launcher helpers from `../lib/launcher-utils.mjs`, so it has to stay inside `web-tools/tools`.
 The script will:
 
 1. install npm dependencies if `node_modules` is missing;
@@ -22,25 +29,28 @@ The script will:
 4. bind to `0.0.0.0`, so the editor is reachable from another machine;
 5. use port `3001`, or the next free port if `3001` is already busy.
 
+`TRANSLATION_ROOT` defaults to `/root/mmorpg/server_lang` when that directory exists and to
+`server_lang` in the root of the repository otherwise.
+
 Useful commands:
 
-```bash
-./start-web-editor.sh status
-./start-web-editor.sh logs
-./start-web-editor.sh restart
-./start-web-editor.sh stop
+```bat
+start-web-editor.cmd status
+start-web-editor.cmd logs
+start-web-editor.cmd restart
+start-web-editor.cmd stop
 ```
 
-Custom port:
+The same commands exist as npm scripts: `npm run web`, `npm run web:stop`, `npm run web:restart`
+and `npm run web:logs`.
 
-```bash
-PORT=3010 TRANSLATION_ROOT=/root/mmorpg/server_lang ./start-web-editor.sh start
-```
+Custom port and bind host:
 
-Custom bind host:
-
-```bash
-HOST=0.0.0.0 PORT=3010 TRANSLATION_ROOT=/root/mmorpg/server_lang ./start-web-editor.sh start
+```bat
+set HOST=0.0.0.0
+set PORT=3010
+set TRANSLATION_ROOT=C:\teeworlds\server_lang
+start-web-editor.cmd start
 ```
 
 Open in browser:
@@ -59,6 +69,20 @@ npm run build
 HOST=0.0.0.0 PORT=3001 TRANSLATION_ROOT=/root/mmorpg/server_lang npm run start
 ```
 
+On Windows (`cmd`):
+
+```bat
+npm install
+npm run build
+set HOST=0.0.0.0
+set PORT=3001
+set TRANSLATION_ROOT=C:\teeworlds\server_lang
+npm run start
+```
+
+For development, `npm run dev:full` starts the API server and the Vite dev server together
+(the Vite server proxies `/api` to port `3001`).
+
 Do not use `npm run preview` for this workflow. `vite preview` does not provide `/api/translations`.
 
 ## Fix for `EADDRINUSE :::3001`
@@ -71,10 +95,11 @@ Use one of these options:
 PORT=3002 TRANSLATION_ROOT=/root/mmorpg/server_lang npm run start
 ```
 
-or use the fast-start script, which automatically selects the next free port:
+or use the fast-start script on Windows, which automatically selects the next free port:
 
-```bash
-TRANSLATION_ROOT=/root/mmorpg/server_lang ./start-web-editor.sh start
+```bat
+set TRANSLATION_ROOT=C:\teeworlds\server_lang
+start-web-editor.cmd start
 ```
 
 To find the old process:
@@ -83,7 +108,11 @@ To find the old process:
 ss -ltnp | grep ':3001'
 ```
 
-Then stop it if needed.
+```bat
+netstat -ano | findstr :3001
+```
+
+Then stop it if needed (`npm run web:stop` stops the editor started by the script).
 
 ## Firewall / remote access
 

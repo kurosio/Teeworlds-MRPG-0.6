@@ -1,7 +1,7 @@
 # models/econ.py
 """Events parsed from the Econ output of a game server."""
-from dataclasses import dataclass
-from typing import Union
+from dataclasses import dataclass, field
+from typing import Any, Dict, Union
 
 SYSTEM_NICKNAME = "***"
 
@@ -21,4 +21,12 @@ class EconBridgeToggle:
     enabled: bool
 
 
-EconEvent = Union[EconChatMessage, EconBridgeToggle]
+@dataclass(frozen=True)
+class EconAnnounce:
+    """A game announcement of the console system 'announce' (one JSON object per line)."""
+    kind: str
+    data: Dict[str, Any] = field(default_factory=dict)
+    version: int = 1
+
+
+EconEvent = Union[EconChatMessage, EconBridgeToggle, EconAnnounce]

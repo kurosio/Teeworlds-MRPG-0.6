@@ -205,13 +205,14 @@ bool CNetServer::Connlimit(NETADDR Addr)
 	int Window = g_Config.m_SvConnlimitTime;
 	if(g_Config.m_SvJoinSpamProtection == 1)
 	{
-		Limit = Limit > 0 ? minimum(Limit, 5) : 5;
-		Window = maximum(Window, 60);
+		// keep the regular per-ip limits, they are enough to stop a single host without hitting players that reconnect
+		Limit = Limit > 0 ? minimum(Limit, 8) : 8;
+		Window = maximum(Window, 20);
 	}
 	else if(g_Config.m_SvJoinSpamProtection >= 2)
 	{
-		Limit = Limit > 0 ? minimum(Limit, 3) : 3;
-		Window = maximum(Window, 60);
+		Limit = Limit > 0 ? minimum(Limit, 5) : 5;
+		Window = maximum(Window, 30);
 	}
 
 	const int64_t Now = time_get();

@@ -4,23 +4,31 @@ Configuration of the Teeworlds <-> Discord bridge.
 
 Settings live in an INI file (bridge.cfg, see bridge.cfg.example). One bridge
 process serves any number of game servers: every `[server:TAG]` section adds
-one server, and TAG is what its messages are labelled with on Discord.
+one server, holds its chat and announcement channels and TAG is what its
+messages are labelled with on Discord.
 """
 import configparser
 import logging
 import os
 import re
 from dataclasses import dataclass, field
-from typing import Dict, List, Mapping, Optional
+from typing import Dict, Iterable, List, Mapping, Optional
+
+from utils.announce_format import KNOWN_KINDS
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_CONFIG_PATH = os.path.join(BASE_DIR, "bridge.cfg")
 CONFIG_ENV_VAR = "DISCORD_BRIDGE_CONFIG"
 TOKEN_ENV_VAR = "DISCORD_BOT_TOKEN"
 ECON_PASSWORD_ENV_VAR = "ECON_PASSWORD"
+# Public address of skins_api for the Discord avatars (the stack sets it from
+# SKINS_PUBLIC_URL in web-tools/.env): Discord downloads the avatar itself, so
+# the address must be reachable from the internet, not from the container.
+SKIN_API_URL_ENV_VAR = "DISCORD_SKIN_API_URL"
 
 SERVER_SECTION_PREFIX = "server:"
 MAX_TAG_LENGTH = 16
+MAX_REGION_LENGTH = 64
 TOKEN_PLACEHOLDERS = {"", "....", "YOUR_DISCORD_BOT_TOKEN"}
 PASSWORD_PLACEHOLDER = "CHANGE_ME"
 
@@ -38,15 +46,36 @@ class ConfigError(Exception):
         super().__init__("; ".join(self.problems))
 
 
+DEFAULT_PING_EVENTS = frozenset({"mini_event", "boss_spawn"})
+DEFAULT_SILENT_EVENTS = frozenset({"boss_kill", "dungeon", "level", "test"})
+
+
+@dataclass(frozen=True)
+class AnnounceSettings:
+    """Game announcements of one server (the announce_* options of its [server:TAG] section)."""
+    channel_id: Optional[int] = None
+    role_id: Optional[int] = None
+    events: frozenset = KNOWN_KINDS
+    ping_events: frozenset = DEFAULT_PING_EVENTS
+    silent_events: frozenset = DEFAULT_SILENT_EVENTS
+    show_join_button: bool = True
+    queue_size: int = 50
+    max_age_seconds: float = 300.0
+    self_assign_role: bool = False
+
+
 @dataclass(frozen=True)
 class ServerConfig:
-    """One game server: its Econ endpoint and how it is shown on Discord."""
+    """One game server: its Econ endpoint, its Discord channels and how it is shown."""
     tag: str
     name: str
+    region: str
     econ_host: str
     econ_port: int
     econ_password: str = field(repr=False)
+    channel_id: int = 0   # chat channel of this server
     game_address: Optional[str] = None
+    announce: AnnounceSettings = AnnounceSettings()
 
     @property
     def label(self) -> str:
@@ -72,7 +101,7 @@ class EconSettings:
 @dataclass(frozen=True)
 class DiscordSettings:
     token: str = field(repr=False)
-    channel_id: int = 0
+    channel_id: Optional[int] = None   # chat channel shared by the servers without one of their own
     command_prefix: str = "!"
     admin_role_id: Optional[int] = None
     webhook_name: str = "Teeworlds Bridge"
@@ -126,6 +155,11 @@ class BridgeConfig:
                 return server
         return None
 
+    @property
+    def announce_enabled(self) -> bool:
+        """Announcements are on as soon as one server has an announce_channel_id."""
+        return any(server.announce.channel_id is not None for server in self.servers)
+
 
 # option names accepted per section; anything else is reported as a typo
 _KNOWN_OPTIONS: Dict[str, set] = {
@@ -137,7 +171,10 @@ _KNOWN_OPTIONS: Dict[str, set] = {
     "econ": {"host", "password", "connect_timeout", "auth_timeout", "read_timeout", "send_timeout",
              "reconnect_delay", "reconnect_delay_max"},
     "logging": {"file", "level", "status_level"},
-    "server": {"name", "econ_host", "econ_port", "econ_password", "game_address", "enabled"},
+    "server": {"name", "region", "channel_id", "econ_host", "econ_port", "econ_password", "game_address", "enabled",
+               "announce_channel_id", "announce_role_id", "announce_events", "announce_ping_events",
+               "announce_silent_events", "announce_show_join_button", "announce_queue_size",
+               "announce_max_age_seconds", "announce_self_assign_role"},
 }
 
 _BOOL_VALUES = {"1": True, "yes": True, "true": True, "on": True,
@@ -158,6 +195,10 @@ class _Section:
 
     def problem(self, message: str):
         self._problems.append(f"[{self.name}] {message}")
+
+    def has(self, option: str) -> bool:
+        """True when the option is present, even with an empty value."""
+        return option in self._values
 
     def raw(self, option: str) -> Optional[str]:
         """Returns the stripped value or None when it is missing/empty."""
@@ -217,6 +258,22 @@ class _Section:
             return default
         return getattr(logging, value.upper())
 
+    def names(self, option: str, default: Iterable[str]) -> frozenset:
+        """A comma separated list of known announcement types; an explicitly empty value means 'none'."""
+        value = self.raw(option)
+        if value is None:
+            return frozenset() if option in self._values else frozenset(default)
+        names = set()
+        for name in value.split(","):
+            name = name.strip()
+            if not name:
+                continue
+            if name not in KNOWN_KINDS:
+                self.problem(f"{option}: unknown event '{name}' (known: {', '.join(sorted(KNOWN_KINDS))})")
+                continue
+            names.add(name)
+        return frozenset(names)
+
     def _in_range(self, option, number, default, minimum, maximum):
         if minimum is not None and number < minimum:
             self.problem(f"{option} must be >= {minimum}, got {number}")
@@ -233,11 +290,8 @@ def resolve_config_path(cli_path: Optional[str] = None, env: Optional[Mapping[st
     return os.path.abspath(cli_path or env.get(CONFIG_ENV_VAR) or DEFAULT_CONFIG_PATH)
 
 
-def load_config(path: Optional[str] = None, env: Optional[Mapping[str, str]] = None) -> BridgeConfig:
-    """Reads and validates the configuration file. Raises ConfigError with every problem found."""
-    env = os.environ if env is None else env
-    path = resolve_config_path(path, env)
-
+def read_config_parser(path: str) -> configparser.ConfigParser:
+    """Opens the INI file. Raises ConfigError when it is missing or cannot be read."""
     if not os.path.isfile(path):
         example = os.path.join(BASE_DIR, "bridge.cfg.example")
         raise ConfigError([f"config file not found: {path} (copy {example} to bridge.cfg and edit it)"])
@@ -249,8 +303,53 @@ def load_config(path: Optional[str] = None, env: Optional[Mapping[str, str]] = N
             parser.read_file(config_file)
     except (configparser.Error, OSError, UnicodeDecodeError) as e:
         raise ConfigError([f"cannot read {path}: {e}"])
+    return parser
 
-    return parse_config(parser, env, path)
+
+def load_config(path: Optional[str] = None, env: Optional[Mapping[str, str]] = None) -> BridgeConfig:
+    """Reads and validates the configuration file. Raises ConfigError with every problem found."""
+    env = os.environ if env is None else env
+    path = resolve_config_path(path, env)
+    return parse_config(read_config_parser(path), env, path)
+
+
+def token_is_set(path: Optional[str] = None, env: Optional[Mapping[str, str]] = None) -> bool:
+    """True when a bot token is configured, without validating the rest of the file.
+
+    A missing or unreadable file counts as "not configured". Used by the Docker
+    image (main.py --idle-if-unconfigured): without a token the bridge cannot
+    log in, so the container stays idle instead of failing in a restart loop.
+    """
+    env = os.environ if env is None else env
+    if (env.get(TOKEN_ENV_VAR) or "").strip() not in TOKEN_PLACEHOLDERS:
+        return True
+    try:
+        parser = read_config_parser(resolve_config_path(path, env))
+    except ConfigError:
+        return False
+    return parser.get("discord", "token", fallback="").strip() not in TOKEN_PLACEHOLDERS
+
+
+def _announce_settings(section: _Section) -> AnnounceSettings:
+    """Reads the announce_* options of one [server:TAG] section."""
+    settings = AnnounceSettings(
+        channel_id=section.integer("announce_channel_id", None, minimum=1),
+        role_id=section.integer("announce_role_id", None, minimum=1),
+        events=section.names("announce_events", KNOWN_KINDS),
+        ping_events=section.names("announce_ping_events", DEFAULT_PING_EVENTS),
+        silent_events=section.names("announce_silent_events", DEFAULT_SILENT_EVENTS),
+        show_join_button=section.boolean("announce_show_join_button", True),
+        queue_size=section.integer("announce_queue_size", 50, minimum=1, maximum=10000),
+        max_age_seconds=section.number("announce_max_age_seconds", 300.0, minimum=0.0),
+        self_assign_role=section.boolean("announce_self_assign_role", False),
+    )
+    both = settings.ping_events & settings.silent_events
+    if both:
+        section.problem("events cannot be in announce_ping_events and announce_silent_events at the same time: "
+                        f"{', '.join(sorted(both))}")
+    if settings.self_assign_role and settings.role_id is None:
+        section.problem("announce_self_assign_role needs announce_role_id")
+    return settings
 
 
 def parse_config(parser: configparser.ConfigParser, env: Optional[Mapping[str, str]] = None,
@@ -260,7 +359,9 @@ def parse_config(parser: configparser.ConfigParser, env: Optional[Mapping[str, s
     problems: List[str] = []
 
     for section in parser.sections():
-        if section not in _KNOWN_OPTIONS and not section.lower().startswith(SERVER_SECTION_PREFIX):
+        if section == "announce":
+            problems.append("[announce] was removed: its options are now the announce_* options of [server:TAG]")
+        elif section not in _KNOWN_OPTIONS and not section.lower().startswith(SERVER_SECTION_PREFIX):
             problems.append(f"[{section}] unknown section (servers are declared as [server:TAG])")
         elif section == "server":
             problems.append("[server] the server tag is missing, use [server:TAG]")
@@ -270,13 +371,11 @@ def parse_config(parser: configparser.ConfigParser, env: Optional[Mapping[str, s
     token = (env.get(TOKEN_ENV_VAR) or "").strip() or section.text("token", "")
     if token in TOKEN_PLACEHOLDERS:
         section.problem(f"token is not set (or use the {TOKEN_ENV_VAR} environment variable)")
-    channel_id = section.integer("channel_id", None, minimum=1)
-    if channel_id is None:
-        section.problem("channel_id is required (the channel the servers are bridged to)")
+    channel_id = section.integer("channel_id", None, minimum=1)   # shared chat channel, see [server:TAG]
     command_prefix = section.text("command_prefix", "!")
     discord_settings = DiscordSettings(
         token=token,
-        channel_id=channel_id or 0,
+        channel_id=channel_id,
         command_prefix=command_prefix,
         admin_role_id=section.integer("admin_role_id", None, minimum=1),
         webhook_name=section.text("webhook_name", "Teeworlds Bridge")[:80],
@@ -296,7 +395,8 @@ def parse_config(parser: configparser.ConfigParser, env: Optional[Mapping[str, s
         queue_size=section.integer("queue_size", 200, minimum=1, maximum=100000),
         webhook_send_timeout=section.number("webhook_send_timeout", 10.0, minimum=1.0),
         player_cache_timeout=section.number("player_cache_timeout", 3.0, minimum=0.1),
-        skin_api_url=section.text("skin_api_url", "http://127.0.0.1:8000/render"),
+        skin_api_url=(env.get(SKIN_API_URL_ENV_VAR) or "").strip()
+        or section.text("skin_api_url", "http://127.0.0.1:8000/render"),
         server_skin=section.text("server_skin", "bowlingball"),
         unknown_skin=section.text("unknown_skin", "default"),
     )
@@ -310,7 +410,7 @@ def parse_config(parser: configparser.ConfigParser, env: Optional[Mapping[str, s
         master_url=section.text("master_url", "https://master1.ddnet.org/ddnet/15/servers.json"),
         show_join_button=section.boolean("show_join_button", True),
         # an explicitly empty value disables the links
-        player_url=section.raw("player_url") or ("" if "player_url" in section._values
+        player_url=section.raw("player_url") or ("" if section.has("player_url")
                                                  else "https://ddnet.org/players/{name}"),
     )
 
@@ -331,7 +431,7 @@ def parse_config(parser: configparser.ConfigParser, env: Optional[Mapping[str, s
 
     # --- [logging] ---
     section = _Section(parser, "logging", problems, _KNOWN_OPTIONS["logging"])
-    log_file = section.raw("file") or (None if "file" in section._values else "bridge.log")
+    log_file = section.raw("file") or (None if section.has("file") else "bridge.log")
     if log_file and path and not os.path.isabs(log_file):
         log_file = os.path.join(os.path.dirname(os.path.abspath(path)), log_file)
     logging_settings = LoggingSettings(
@@ -365,9 +465,21 @@ def parse_config(parser: configparser.ConfigParser, env: Optional[Mapping[str, s
         econ_port = section.integer("econ_port", None, minimum=1, maximum=65535)
         econ_password = section.text("econ_password", default_econ_password)
         game_address = section.raw("game_address")
+        name = section.text("name", tag)
+        region = section.text("region", "")
+        if len(region) > MAX_REGION_LENGTH:
+            section.problem(f"region must be at most {MAX_REGION_LENGTH} characters")
+            region = region[:MAX_REGION_LENGTH]
+        region = region or name[:MAX_REGION_LENGTH]   # the name is the default region
+        chat_channel_id = section.integer("channel_id", None, minimum=1)
+        if chat_channel_id is None:
+            chat_channel_id = channel_id
+        announce = _announce_settings(section)
 
         if econ_port is None:
             section.problem("econ_port is required (ec_port of the game server)")
+        if chat_channel_id is None:
+            section.problem("channel_id is required (or set channel_id in [discord])")
         if not econ_password or econ_password == PASSWORD_PLACEHOLDER:
             section.problem("econ_password is not set (and there is no default password in [econ])")
             econ_password = ""
@@ -377,7 +489,7 @@ def parse_config(parser: configparser.ConfigParser, env: Optional[Mapping[str, s
                 section.problem(f"game_address must look like 1.2.3.4:8303, got '{game_address}'")
                 game_address = None
 
-        if not enabled or econ_port is None or not econ_password:
+        if not enabled or econ_port is None or not econ_password or chat_channel_id is None:
             continue
 
         econ_endpoint = (econ_host.lower(), econ_port)
@@ -389,11 +501,14 @@ def parse_config(parser: configparser.ConfigParser, env: Optional[Mapping[str, s
 
         servers.append(ServerConfig(
             tag=tag,
-            name=section.text("name", tag),
+            name=name,
+            region=region or name,
             econ_host=econ_host,
             econ_port=econ_port,
             econ_password=econ_password,
+            channel_id=chat_channel_id,
             game_address=game_address,
+            announce=announce,
         ))
 
     if declared == 0:

@@ -53,6 +53,7 @@ public:
 	int GetBonusPercent(MiniEventType Type) const;
 	int GetBonusPercent() const { return GetBonusPercent(m_Data.m_Type); }
 	void FormatBroadcastLine(std::string& Result) const;
+	static const char* GetMiniEventName(MiniEventType Type);
 
 private:
 	void ScheduleNextRoll();
@@ -60,8 +61,6 @@ private:
 	void StartRandomMiniEvent();
 	void StopMiniEvent();
 	void SyncMultiplier();
-
-	static const char* GetMiniEventName(MiniEventType Type);
 };
 
 #endif

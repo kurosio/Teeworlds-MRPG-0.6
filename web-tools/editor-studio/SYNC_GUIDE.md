@@ -1,234 +1,267 @@
-# Синхронизация между базами данных
+# Synchronization between databases
 
-## Обзор
+## Overview
 
-Модуль синхронизации позволяет безопасно применять изменения из одной базы данных в другую. Все CRUD-операции (создание, обновление, удаление) автоматически записываются в историю изменений и могут быть применены в целевую БД после проверки совместимости структур.
+The synchronization module allows applying changes from one database to another safely. All
+CRUD operations (create, update, delete) are automatically recorded in the change history and
+can be applied to the target DB after checking the compatibility of the structures.
 
-## Архитектура
+## Architecture
 
-### Компоненты
+### Components
 
-1. **`api/db-sync.php`** — серверный API:
-   - Сравнение структур БД (schema comparison)
-   - Безопасное применение операций в целевую БД
-   - Управление профилями подключений
-   - Валидация и транзакции
+1. **`api/db-sync.php`** — the server API:
+   - comparison of DB structures (schema comparison)
+   - safe applying of operations to the target DB
+   - management of connection profiles
+   - validation and transactions
 
-2. **`editor-core/db-sync.js`** — клиентский модуль:
-   - Запись истории изменений в localStorage
-   - UI для кнопки синхронизации и модалки
-   - API для взаимодействия с сервером
+2. **`editor-core/db-sync.js`** — the client module:
+   - recording of the change history in localStorage
+   - UI for the synchronization button and the modal
+   - API for the interaction with the server
 
-3. **Интеграция в `db-crud.js`** — автоматическая запись всех CRUD-операций
+3. **Integration in `db-crud.js`** — automatic recording of all CRUD operations
 
-4. **CSS стили в `editor-theme.css`** — UI компоненты синхронизации
+4. **CSS styles in `editor-theme.css`** — UI components of the synchronization
 
-## Использование
+## Usage
 
-### 1. Настройка целевого подключения
+### 1. Configuring the target connection
 
-Перейдите в **Настройки** → раздел **Синхронизация между БД**:
+Go to **Settings** → the section **Sync between databases**:
 
-1. Нажмите **«Добавить профиль»**
-2. Заполните параметры подключения к целевой БД:
-   - Название профиля (например, "Production DB")
+1. Press **"Add a profile"**.
+2. Fill in the parameters of the connection to the target DB:
+   - profile name (for example, "Production DB")
    - Host, Port, Database, User, Password
-3. Отметьте **«Сделать целевым подключением»**
-4. Нажмите **«Сохранить и проверить»**
+3. Check **"Make it the target connection"**.
+4. Press **"Save and test"**.
 
-Система автоматически проверит подключение и сохранит профиль.
+The system automatically checks the connection and saves the profile.
 
-### 2. Работа в редакторах
+### 2. Working in the editors
 
-Все изменения в любом редакторе автоматически записываются в историю:
+All changes in any editor are automatically recorded in the history:
 
-- **Создание записи** → операция `create`
-- **Обновление записи** → операция `update`
-- **Удаление записи** → операция `delete`
+- **Creating a record** → operation `create`
+- **Updating a record** → operation `update`
+- **Deleting a record** → operation `delete`
 
-Кнопка **«Синхро»** с badge (количество неприменённых операций) появляется в toolbar каждого редактора.
+The button **"Sync"** with a badge (the number of unapplied operations) appears in the toolbar
+of every editor.
 
-### 3. Применение изменений
+### 3. Applying changes
 
-1. Нажмите кнопку **«Синхро»** в любом редакторе
-2. Проверьте информацию о целевом подключении
-3. Нажмите **«Проверить структуру»** для сравнения схем БД
-4. Если структуры совместимы — введите **«Применить»** в поле подтверждения
-5. Нажмите **«Применить в {название подключения}»**
+1. Press the button **"Sync"** in any editor.
+2. Check the information about the target connection.
+3. Press **"Check the schema"** to compare the DB schemas.
+4. If the structures are compatible — type **Apply** in the confirmation field.
+5. Press **"Apply to {connection name}"**.
 
-### 4. Обратная синхронизация (целевая → текущая БД)
+### 4. Reverse synchronization (target → current DB)
 
-Кнопка «Синхро» → раздел **«Обратная синхронизация: целевая → текущая БД»**:
+The "Sync" button → the section **"Reverse sync: target → current database"**:
 
-1. **«Проверить загрузку»** — сравнивает структуры и показывает, сколько строк будет в каждой таблице «сейчас» и «станет». Список таблиц, которые **не затрагиваются**, показан с причиной.
-2. Введите **«Перезаписать»** (или **«OVERWRITE»**) — кнопка «Загрузить из …» включится только после правильного ввода.
-3. При нажатии сначала создаётся **полный дамп текущей БД** (`data/db-dumps/…before_reverse_sync.sql`), и только потом данные перезаписываются. Если дамп не создался — загрузка не начинается.
+1. **"Check the load"** — compares the structures and shows how many rows there will be in
+   every table "now" and "after". The list of tables that are **not touched** is shown with the
+   reason.
+2. Type **Overwrite** — the button "Load from …" is enabled only after the correct input.
+3. On the press, first a **full dump of the current DB** is created
+   (`data/db-dumps/…before_reverse_sync.sql`), and only then the data is overwritten. If the
+   dump was not created — the load does not start.
 
-Что происходит:
+What happens:
 
-- Данные текущей БД заменяются данными целевой для всех таблиц из карты с направлением «цель → текущая» (см. таблицу ниже).
-- **Аккаунты не трогаются**: `tw_accounts` и все `tw_accounts_*`.
-- Таблицы, которые ссылаются на аккаунты по внешнему ключу (`tw_dungeons_records`, `tw_voucher_redeemed`), тоже не трогаются: иначе их строки указывали бы на аккаунты, которые остаются локальными.
-- Всё выполняется в **одной транзакции**. Внешние ключи на время копирования отключены, поэтому `DELETE` не каскадирует в аккаунтные таблицы. При любой ошибке всё откатывается.
-- Структуры сравниваются заранее: если в целевой БД есть таблица или колонка, которых нет в текущей, загрузка блокируется.
-- Загрузка блокируется, пока в истории есть **неприменённые** операции (иначе они потерялись бы). Сначала примените их или очистите историю.
-- Если целевая БД совпадает с текущей (хост, порт и имя базы), загрузка запрещена.
-- После успешной загрузки страница обновляется, `AUTO_INCREMENT` выравнивается по целевой БД.
+- The data of the current DB is replaced with the data of the target for all tables from the
+  map with the direction "target → current" (see the table below).
+- **Accounts are not touched**: `tw_accounts` and all `tw_accounts_*`.
+- Tables that reference accounts by a foreign key (`tw_dungeons_records`,
+  `tw_voucher_redeemed`) are not touched either: otherwise their rows would point to accounts
+  that stay local.
+- Everything runs in **one transaction**. Foreign keys are disabled for the time of the copy,
+  so `DELETE` does not cascade into the account tables. On any error everything is rolled
+  back.
+- The structures are compared in advance: if the target DB has a table or a column that the
+  current one does not have, the load is blocked.
+- The load is blocked while there are **unapplied** operations in the history (otherwise they
+  would be lost). Apply them first or clear the history.
+- If the target DB is the same as the current one (host, port and database name), the load is
+  forbidden.
+- After a successful load the page is refreshed, `AUTO_INCREMENT` is aligned with the target
+  DB.
 
-## Карта синхронизации таблиц
+## Table synchronization map
 
-Полная карта также доступна в **Настройки → Карта синхронизации таблиц** (живые данные из текущей БД, с поиском).
+The full map is also available in **Settings → Table sync map** (live data from the current
+DB, with search).
 
-Направления:
+Directions:
 
-- **⇄ обе стороны** — есть редактор: записи уходят в целевую БД через «Синхро» и могут быть загружены обратно.
-- **← только загрузка** — редактора нет, таблица подтягивается только при обратной загрузке. Это кандидаты на новые редакторы.
-- **→ только запись** — есть редактор, но загрузка из цели запрещена (сейчас таких нет).
-- **не синхронизируется** — исключено (аккаунты или связь с аккаунтами). Причина указана в примечании.
+- **⇄ Both directions** — there is an editor: records go to the target DB through "Sync" and
+  can be loaded back.
+- **← Load only** — there is no editor, the table is only pulled on the reverse load. These
+  are candidates for new editors.
+- **→ Write only** — there is an editor, but loading from the target is forbidden (there are
+  none at the moment).
+- **Not synced** — excluded (accounts or a relation to accounts). The reason is given in the
+  note.
 
-Таблица сгенерирована из `mrpg_shared.sql` и белого списка `get_resource_whitelist()`. Таблицы локальной базы `mrpg_local` (гильдии, группы, аукцион, владельцы домов — список в `docs/mariadb.md`) в общей базе не хранятся, поэтому в карте их нет и редактор их не синхронизирует:
+The table is generated from `mrpg_shared.sql` and the whitelist `get_resource_whitelist()`.
+The tables of the local database `mrpg_local` (guilds, groups, auction, house owners — the
+list is in `docs/mariadb.md`) are not stored in the shared database, so they are not in the
+map and the editor does not synchronize them:
 
-| Таблица | Редактор | Ресурс | Направление | Примечание |
+| Table | Editor | Resource | Direction | Note |
 |---|---|---|---|---|
-| `tw_aethers` | `aethers-editor.html` | `aethers` | ⇄ обе стороны |  |
-| `tw_bots_info` | `bots-info-editor.html` | `bots_info` | ⇄ обе стороны |  |
-| `tw_bots_mobs` | `mobs-editor.html` | `bots_mobs` | ⇄ обе стороны |  |
-| `tw_bots_npc` | `bots-npc-editor.html` | `bots_npc` | ⇄ обе стороны |  |
-| `tw_bots_quest` | `quests-editor.html` | `quest_bots` | ⇄ обе стороны |  |
-| `tw_crafts_list` | `crafts-editor.html` | `crafts` | ⇄ обе стороны |  |
-| `tw_dungeons` | `dungeons-editor.html` | `dungeons` | ⇄ обе стороны |  |
-| `tw_items_list` | `items-editor.html` | `items` | ⇄ обе стороны |  |
-| `tw_quests_list` | `quests-editor.html` | `quests` | ⇄ обе стороны |  |
-| `tw_voucher` | `vouchers-editor.html` | `vouchers` | ⇄ обе стороны |  |
-| `tw_warehouses` | `warehouse-editor.html` | `warehouses` | ⇄ обе стороны |  |
-| `tw_worlds` | `worlds-editor.html` | `worlds` | ⇄ обе стороны |  |
-| `enum_behavior_mobs` | — | — | ← только загрузка | нет редактора |
-| `enum_effects_list` | — | — | ← только загрузка | нет редактора |
-| `enum_professions` | — | — | ← только загрузка | нет редактора |
-| `tw_achievements` | — | — | ← только загрузка | нет редактора |
-| `tw_attributes` | — | — | ← только загрузка | нет редактора |
-| `tw_dungeons_door` | — | — | ← только загрузка | нет редактора |
-| `tw_guilds_houses` | — | — | ← только загрузка | нет редактора |
-| `tw_houses` | — | — | ← только загрузка | нет редактора |
-| `tw_quest_boards` | — | — | ← только загрузка | нет редактора |
-| `tw_quests_board_list` | — | — | ← только загрузка | нет редактора |
-| `tw_rhythm_records` | — | — | ← только загрузка | нет редактора |
-| `tw_skills_list` | — | — | ← только загрузка | нет редактора |
-| `tw_skills_tree` | — | — | ← только загрузка | нет редактора |
-| `tw_world_swap` | — | — | ← только загрузка | нет редактора |
-| `tw_accounts` | — | — | не синхронизируется | аккаунты |
-| `tw_accounts_achievements` | — | — | не синхронизируется | аккаунты |
-| `tw_accounts_aethers` | — | — | не синхронизируется | аккаунты |
-| `tw_accounts_bans` | — | — | не синхронизируется | аккаунты |
-| `tw_accounts_data` | — | — | не синхронизируется | аккаунты |
-| `tw_accounts_items` | — | — | не синхронизируется | аккаунты |
-| `tw_accounts_mailbox` | — | — | не синхронизируется | аккаунты |
-| `tw_accounts_professions` | — | — | не синхронизируется | аккаунты |
-| `tw_accounts_quests` | — | — | не синхронизируется | аккаунты |
-| `tw_accounts_skill_tree` | — | — | не синхронизируется | аккаунты |
-| `tw_accounts_skills` | — | — | не синхронизируется | аккаунты |
-| `tw_dungeons_records` | — | — | не синхронизируется | ссылается на аккаунты: `tw_accounts_data` |
-| `tw_voucher_redeemed` | — | — | не синхронизируется | ссылается на аккаунты: `tw_accounts_data` |
+| `tw_aethers` | `aethers-editor.html` | `aethers` | ⇄ both directions |  |
+| `tw_bots_info` | `bots-info-editor.html` | `bots_info` | ⇄ both directions |  |
+| `tw_bots_mobs` | `mobs-editor.html` | `bots_mobs` | ⇄ both directions |  |
+| `tw_bots_npc` | `bots-npc-editor.html` | `bots_npc` | ⇄ both directions |  |
+| `tw_bots_quest` | `quests-editor.html` | `quest_bots` | ⇄ both directions |  |
+| `tw_crafts_list` | `crafts-editor.html` | `crafts` | ⇄ both directions |  |
+| `tw_dungeons` | `dungeons-editor.html` | `dungeons` | ⇄ both directions |  |
+| `tw_items_list` | `items-editor.html` | `items` | ⇄ both directions |  |
+| `tw_quests_list` | `quests-editor.html` | `quests` | ⇄ both directions |  |
+| `tw_voucher` | `vouchers-editor.html` | `vouchers` | ⇄ both directions |  |
+| `tw_warehouses` | `warehouse-editor.html` | `warehouses` | ⇄ both directions |  |
+| `tw_worlds` | `worlds-editor.html` | `worlds` | ⇄ both directions |  |
+| `enum_behavior_mobs` | — | — | ← load only | no editor |
+| `enum_effects_list` | — | — | ← load only | no editor |
+| `enum_professions` | — | — | ← load only | no editor |
+| `tw_achievements` | — | — | ← load only | no editor |
+| `tw_attributes` | — | — | ← load only | no editor |
+| `tw_dungeons_door` | — | — | ← load only | no editor |
+| `tw_guilds_houses` | — | — | ← load only | no editor |
+| `tw_houses` | — | — | ← load only | no editor |
+| `tw_quest_boards` | — | — | ← load only | no editor |
+| `tw_quests_board_list` | — | — | ← load only | no editor |
+| `tw_rhythm_records` | — | — | ← load only | no editor |
+| `tw_skills_list` | — | — | ← load only | no editor |
+| `tw_skills_tree` | — | — | ← load only | no editor |
+| `tw_world_swap` | — | — | ← load only | no editor |
+| `tw_accounts` | — | — | not synced | accounts |
+| `tw_accounts_achievements` | — | — | not synced | accounts |
+| `tw_accounts_aethers` | — | — | not synced | accounts |
+| `tw_accounts_bans` | — | — | not synced | accounts |
+| `tw_accounts_data` | — | — | not synced | accounts |
+| `tw_accounts_items` | — | — | not synced | accounts |
+| `tw_accounts_mailbox` | — | — | not synced | accounts |
+| `tw_accounts_professions` | — | — | not synced | accounts |
+| `tw_accounts_quests` | — | — | not synced | accounts |
+| `tw_accounts_skill_tree` | — | — | not synced | accounts |
+| `tw_accounts_skills` | — | — | not synced | accounts |
+| `tw_dungeons_records` | — | — | not synced | references accounts: `tw_accounts_data` |
+| `tw_voucher_redeemed` | — | — | not synced | references accounts: `tw_accounts_data` |
 
-## Как добавить новый редактор с синхронизацией
+The texts of the notes in the live map are returned by the server in Russian; the table above
+gives their meaning.
 
-1. Создайте страницу `my-editor.html` и добавьте в `studio.manifest.js`.
-2. Добавьте ресурс в `$RESOURCES` в `api/db-crud.php` (таблица, колонки, JSON-колонки).
-3. Добавьте ресурс в `get_resource_whitelist()` в `api/db-sync.php` с ключом `'editor' => 'my-editor.html'`. Этот список намеренно продублирован (см. комментарий в файле).
-4. (Необязательно) добавьте подпись ресурса в `RESOURCE_LABELS` в `editor-core/db-sync.js`.
+## How to add a new editor with synchronization
 
-Таблица «Обе стороны» / «Только загрузка» в настройках обновится сама: новый редактор переведёт таблицу из «только загрузка» в «обе стороны».
+1. Create the page `my-editor.html` and add it to `studio.manifest.js`.
+2. Add the resource to `$RESOURCES` in `api/db-crud.php` (table, columns, JSON columns).
+3. Add the resource to `get_resource_whitelist()` in `api/db-sync.php` with the key
+   `'editor' => 'my-editor.html'`. This list is duplicated on purpose (see the comment in the
+   file).
+4. (Optional) add the label of the resource to `RESOURCE_LABELS` in `editor-core/db-sync.js`.
 
-## Безопасность
+The table "Both directions" / "Load only" in the settings updates itself: the new editor
+moves the table from "load only" to "both directions".
 
-### Проверка структур (Schema Comparison)
+## Security
 
-Перед применением изменений система сравнивает структуры БД:
+### Schema comparison
 
-- **Наличие таблиц** — все таблицы из whitelist должны существовать в целевой БД
-- **Совместимость колонок** — типы данных должны быть совместимы
-- **Первичные ключи** — PK должны совпадать
-- **Nullable** — проверяется совместимость NULL/NOT NULL
+Before applying changes the system compares the DB structures:
 
-#### Уровни проблем:
+- **Presence of tables** — all tables from the whitelist must exist in the target DB
+- **Compatibility of columns** — the data types must be compatible
+- **Primary keys** — the PKs must match
+- **Nullable** — the compatibility of NULL/NOT NULL is checked
 
-- **Critical** — несовместимость, применение невозможно
-  - Отсутствие таблицы
-  - Отсутствие колонки
-  - Несовместимый тип данных
+#### Levels of problems:
 
-- **Warning** — предупреждение, применение возможно
-  - Разный размер типа (varchar(100) vs varchar(255))
-  - Различия в nullable
-  - Различия в PK
+- **Critical** — incompatibility, applying is impossible
+  - a table is missing
+  - a column is missing
+  - an incompatible data type
 
-### Валидация операций
+- **Warning** — a warning, applying is possible
+  - a different size of the type (varchar(100) vs varchar(255))
+  - differences in nullable
+  - differences in PK
 
-Все операции валидируются перед выполнением:
+### Validation of operations
 
-- **Whitelist ресурсов** — только разрешённые таблицы
-- **Whitelist колонок** — только разрешённые поля
-- **Типы данных** — проверка и нормализация
-- **ID записей** — валидация для update/delete
+All operations are validated before execution:
 
-### Транзакции
+- **Whitelist of resources** — only allowed tables
+- **Whitelist of columns** — only allowed fields
+- **Data types** — check and normalization
+- **IDs of records** — validation for update/delete
 
-Все операции выполняются в одной транзакции:
+### Transactions
 
-- Если **все операции успешны** → commit
-- Если **хотя бы одна операция провалилась** → rollback всех изменений
+All operations run in one transaction:
 
-Это гарантирует атомарность — либо все изменения применяются, либо ни одно.
+- If **all operations succeed** → commit
+- If **at least one operation fails** → rollback of all changes
 
-### Подтверждение
+This guarantees atomicity — either all changes are applied, or none.
 
-Для применения изменений требуется ввести фразу **«Применить»** (или **«APPLY»**).
+### Confirmation
 
-Это защищает от случайного применения изменений.
+To apply changes one has to type the phrase **Apply** (`APPLY`, or the Russian equivalent of
+the word, case-insensitive).
 
-Для обратной загрузки (целевая → текущая) требуется фраза **«Перезаписать»** (или **«OVERWRITE»**), а перед загрузкой создаётся полный дамп текущей БД.
+This protects from applying changes accidentally.
 
-## История изменений
+For the reverse load (target → current) the phrase **Overwrite** is required (`OVERWRITE`, or
+the Russian equivalent), and a full dump of the current DB is created before the load.
 
-### Хранение
+## Change history
 
-История хранится в `localStorage` браузера:
+### Storage
 
-- Ключ: `es_sync_history`
-- Максимум: 500 записей
-- Формат: JSON массив операций
+The history is stored in the `localStorage` of the browser:
 
-### Структура записи
+- Key: `es_sync_history`
+- Maximum: 500 records
+- Format: a JSON array of operations
+
+### Structure of a record
 
 ```javascript
 {
   id: "unique_id",
-  resource: "items",           // название ресурса
+  resource: "items",           // name of the resource
   action: "update",            // create | update | delete
-  data: { ... },               // данные операции (для create/update)
-  record_id: 42,               // ID записи (для update/delete)
-  label: "Обновление items #42",
-  timestamp: 1696700000000,    // время операции
-  applied: false,              // применена ли операция
-  applied_at: null             // время применения
+  data: { ... },               // data of the operation (for create/update)
+  record_id: 42,               // ID of the record (for update/delete)
+  record_name: "Old Parchment",// name of the record, for the list in the modal
+  label: "update items #42",   // default label: "<action> <resource> #<id>"
+  timestamp: 1696700000000,    // time of the operation
+  applied: false,              // whether the operation is applied
+  applied_at: null             // time of applying
 }
 ```
 
-### Управление историей
+### Managing the history
 
-В модалке синхронизации можно:
+In the synchronization modal one can:
 
-- **Просмотреть** все неприменённые операции (сгруппированы по ресурсам)
-- **Удалить** отдельные операции из очереди (кнопка ✕)
-- **Очистить** всю историю (кнопка «Очистить историю»)
+- **View** all unapplied operations (grouped by resources)
+- **Delete** single operations from the queue (the ✕ button)
+- **Clear** the whole history (the "Clear history" button)
 
-После успешного применения операции автоматически помечаются как `applied: true`.
+After a successful applying the operations are automatically marked as `applied: true`.
 
-## Поддерживаемые ресурсы
+## Supported resources
 
-Синхронизация работает со всеми редакторами, использующими `DBCrud`:
+The synchronization works with all editors that use `DBCrud`:
 
-| Ресурс | Таблица | Редактор |
+| Resource | Table | Editor |
 |--------|---------|----------|
 | `vouchers` | `tw_voucher` | vouchers-editor.html |
 | `bots_mobs` | `tw_bots_mobs` | mobs-editor.html |
@@ -245,26 +278,26 @@
 
 ## API Reference
 
-### Клиентский API (`EditorCore.Sync`)
+### Client API (`EditorCore.Sync`)
 
 ```javascript
-// Записать операцию
+// Record an operation
 Sync.record(resource, action, { id, data, label })
 
-// Получить историю
+// Get the history
 Sync.getHistory()
 
-// Получить неприменённые операции
+// Get unapplied operations
 Sync.getUnappliedOperations()
 Sync.getUnappliedCount()
 
-// Пометить как применённые
+// Mark as applied
 Sync.markAsApplied(entryIds)
 
-// Очистить историю
+// Clear the history
 Sync.clearHistory({ onlyApplied: false })
 
-// Удалить записи
+// Remove records
 Sync.removeEntries(entryIds)
 
 // UI
@@ -272,7 +305,7 @@ Sync.mountSyncButton(container, { editorName })
 Sync.openSyncModal({ editorName })
 Sync.updateAllBadges()
 
-// API вызовы
+// API calls
 Sync.listProfiles()
 Sync.getTarget()
 Sync.saveTarget(payload)
@@ -280,13 +313,15 @@ Sync.compareSchema({ targetProfileId })
 Sync.applyOperations({ operations, targetProfileId, confirmPhrase })
 ```
 
-### Серверный API (`api/db-sync.php`)
+### Server API (`api/db-sync.php`)
 
 #### `GET ?action=list_profiles`
-Возвращает список профилей синхронизации (без паролей).
+
+Returns the list of synchronization profiles (without passwords).
 
 #### `POST ?action=save_target`
-Сохраняет/обновляет профиль целевого подключения.
+
+Saves/updates the profile of the target connection.
 
 ```json
 {
@@ -302,10 +337,12 @@ Sync.applyOperations({ operations, targetProfileId, confirmPhrase })
 ```
 
 #### `POST ?action=get_target`
-Возвращает текущий целевой профиль.
+
+Returns the current target profile.
 
 #### `POST ?action=compare_schema`
-Сравнивает структуры исходной и целевой БД.
+
+Compares the structures of the source and of the target DB.
 
 ```json
 {
@@ -313,7 +350,8 @@ Sync.applyOperations({ operations, targetProfileId, confirmPhrase })
 }
 ```
 
-Возвращает:
+Returns:
+
 ```json
 {
   "ok": true,
@@ -328,24 +366,31 @@ Sync.applyOperations({ operations, targetProfileId, confirmPhrase })
 ```
 
 #### `GET ?action=sync_map`
-Карта таблиц: для каждой таблицы текущей БД — редактор, ресурс, `push` (запись через «Синхро») и `pull` (обратная загрузка), с причиной исключения.
+
+The map of tables: for every table of the current DB — the editor, the resource, `push` (write
+through "Sync") and `pull` (reverse load), with the reason of the exclusion.
 
 #### `POST ?action=pull_preview`
-Проверка обратной загрузки без изменений: совместимость структур, строки «сейчас» и «станет» по таблицам, исключённые таблицы.
+
+A check of the reverse load without changes: the compatibility of the structures, the rows
+"now" and "after" by table, the excluded tables.
 
 ```json
 { "target_profile_id": "" }
 ```
 
 #### `POST ?action=pull_from_target`
-Перезаписывает данные текущей БД данными целевой (кроме аккаунтов). Дамп создаёт клиент через `api/db-maintenance.php?action=create_dump` до вызова.
+
+Overwrites the data of the current DB with the data of the target (except accounts). The dump
+is created by the client through `api/db-maintenance.php?action=create_dump` before the call.
 
 ```json
-{ "target_profile_id": "", "confirm_phrase": "Перезаписать" }
+{ "target_profile_id": "", "confirm_phrase": "OVERWRITE" }
 ```
 
 #### `POST ?action=apply_operations`
-Применяет операции в целевую БД.
+
+Applies the operations to the target DB.
 
 ```json
 {
@@ -355,11 +400,12 @@ Sync.applyOperations({ operations, targetProfileId, confirmPhrase })
     { "action": "delete", "resource": "items", "id": 43 }
   ],
   "target_profile_id": "abc123",
-  "confirm_phrase": "Применить"
+  "confirm_phrase": "APPLY"
 }
 ```
 
-Возвращает:
+Returns:
+
 ```json
 {
   "ok": true,
@@ -370,64 +416,76 @@ Sync.applyOperations({ operations, targetProfileId, confirmPhrase })
 }
 ```
 
-## Ограничения
+## Limitations
 
-- **Максимум 1000 операций** за одно применение
-- **История хранится локально** — при очистке localStorage история теряется
-- **Запись («Синхро → цель») только для whitelisted таблиц** — нельзя отправить в цель произвольные таблицы
-- **Обратная загрузка** затрагивает все таблицы, кроме аккаунтов и таблиц, связанных с аккаунтами по внешнему ключу. Связи без внешнего ключа (например, `tw_rhythm_records`) автоматически не определяются — проверяйте карту перед загрузкой
-- **Требуется совместимость схем** — нельзя применить изменения в БД с другой структурой
+- **Maximum 1000 operations** per one applying
+- **The history is stored locally** — when localStorage is cleared, the history is lost
+- **Writing ("Sync → target") only for whitelisted tables** — arbitrary tables cannot be sent
+  to the target
+- **The reverse load** touches all tables except accounts and tables related to accounts by a
+  foreign key. Relations without a foreign key (for example, `tw_rhythm_records`) are not
+  detected automatically — check the map before loading
+- **Compatibility of schemas is required** — changes cannot be applied to a DB with a
+  different structure
 
 ## Troubleshooting
 
-### «Целевая БД не настроена»
-→ Перейдите в Настройки → Синхронизация и добавьте профиль.
+### "Target database is not configured"
 
-### «Структуры несовместимы»
-→ Целевая БД имеет другую схему. Обновите структуру целевой БД или используйте дамп из исходной БД.
+→ Go to Settings → Synchronization and add a profile.
 
-### «Требуется подтверждение»
-→ Введите фразу **«Применить»** в поле подтверждения.
+### "Schemas are incompatible"
 
-### «Превышено время ожидания»
-→ Увеличьте `FETCH_TIMEOUT_MS` в `db-sync.js` или проверьте сетевое подключение.
+→ The target DB has a different schema. Update the structure of the target DB or use a dump
+from the source DB.
 
-### «Обратная загрузка заблокирована: есть неприменённые изменения»
-→ Примените их в целевую БД или очистите историю в модалке «Синхро».
+### "Confirmation required"
 
-### «Целевая БД совпадает с текущей»
-→ Настройте отдельный профиль целевой БД. Загрузка из самой себя запрещена.
+→ Type the phrase **Apply** in the confirmation field.
 
-### Операции не записываются
-→ Проверьте, что `db-sync.js` загружается после `db-crud.js` в `page-loader.js`.
+### "The request timed out"
 
-## Примеры использования
+→ Increase `FETCH_TIMEOUT_MS` in `db-sync.js` or check the network connection.
 
-### Сценарий 1: Разработка → Production
+### "Reverse load is blocked: there are unapplied changes"
 
-1. Разработчик вносит изменения в локальную БД через редакторы
-2. Все изменения автоматически записываются в историю
-3. Перед релизом разработчик настраивает подключение к Production БД
-4. Проверяет совместимость структур
-5. Применяет все накопленные изменения в Production
+→ Apply them to the target DB or clear the history in the "Sync" modal.
 
-### Сценарий 2: Тестирование на staging
+### "The target database is the current one"
 
-1. Копируем Production БД на staging
-2. Тестируем изменения в редакторах на staging
-3. Если всё OK — применяем те же изменения в Production через синхронизацию
+→ Configure a separate profile of the target DB. Loading from itself is forbidden.
 
-### Сценарий 3: Откат изменений
+### Operations are not recorded
 
-1. Если изменения привели к проблемам — используем дамп БД для восстановления
-2. Очищаем историю синхронизации
-3. Начинаем заново
+→ Check that `db-sync.js` is loaded after `db-crud.js` in `page-loader.js`.
 
-## Будущие улучшения
+## Usage examples
 
-- [ ] Экспорт/импорт истории в JSON
-- [ ] Синхронизация истории между браузерами
-- [ ] Фильтрация операций по ресурсам
-- [ ] Предпросмотр SQL-запросов перед применением
-- [ ] Поддержка массовых операций (batch)
-- [ ] Интеграция с Git для версионирования изменений
+### Scenario 1: Development → Production
+
+1. The developer makes changes in the local DB through the editors.
+2. All changes are automatically recorded in the history.
+3. Before the release the developer configures the connection to the Production DB.
+4. Checks the compatibility of the structures.
+5. Applies all accumulated changes to Production.
+
+### Scenario 2: Testing on staging
+
+1. Copy the Production DB to staging.
+2. Test the changes in the editors on staging.
+3. If everything is OK — apply the same changes to Production through the synchronization.
+
+### Scenario 3: Rolling back changes
+
+1. If the changes led to problems — use the DB dump to restore.
+2. Clear the synchronization history.
+3. Start again.
+
+## Future improvements
+
+- [ ] Export/import of the history in JSON
+- [ ] Synchronization of the history between browsers
+- [ ] Filtering of operations by resources
+- [ ] Preview of SQL queries before applying
+- [ ] Support of bulk operations (batch)
+- [ ] Integration with Git for versioning of changes

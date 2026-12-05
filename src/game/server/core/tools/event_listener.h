@@ -11,6 +11,9 @@ class CCraftItem;
 class CPlayerItem;
 class CCharacter;
 class CPlayerQuest;
+class CPlayerBot;
+class CDungeonData;
+enum class MiniEventType : int;
 
 #define LIST_OF_ALL_EVENTS(XEV) \
     XEV(CharacterDamage,                OnCharacterDamage,                CPlayer* pFrom, CPlayer* pTo, int Damage) \
@@ -30,7 +33,12 @@ class CPlayerQuest;
     XEV(PlayerUnequipItem,              OnPlayerUnequipItem,              CPlayer* pPlayer, CPlayerItem* pItem) \
     XEV(PlayerEnchantItem,              OnPlayerEnchantItem,              CPlayer* pPlayer, CPlayerItem* pItem) \
     XEV(PlayerDurabilityItem,           OnPlayerDurabilityItem,           CPlayer* pPlayer, CPlayerItem* pItem, int OldDurability) \
-    XEV(PlayerQuestChangeState,         OnPlayerQuestChangeState,         CPlayer* pPlayer, CPlayerQuest* pQuest, QuestState NewState)
+    XEV(PlayerQuestChangeState,         OnPlayerQuestChangeState,         CPlayer* pPlayer, CPlayerQuest* pQuest, QuestState NewState) \
+    XEV(PlayerProfessionLevelUp,        OnPlayerProfessionLevelUp,        CPlayer* pPlayer, CProfession* pProfession, int OldLevel, int NewLevel) \
+    XEV(MiniEventStart,                 OnMiniEventStart,                 int WorldID, MiniEventType EventType, int BonusPercent, int DurationMinutes, int ChainLevel) \
+    XEV(BossSpawn,                      OnBossSpawn,                      CPlayerBot* pBoss) \
+    XEV(BossDeath,                      OnBossDeath,                      CPlayerBot* pBoss, const std::vector<std::pair<int, int>>& vSortedDamage, int TotalDamage) \
+    XEV(DungeonFinish,                  OnDungeonFinish,                  CDungeonData* pDungeon, const std::vector<int>& vFinishers, int DurationSeconds)
 
 // event listener
 class IEventListener

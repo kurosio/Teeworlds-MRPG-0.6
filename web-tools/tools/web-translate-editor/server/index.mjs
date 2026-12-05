@@ -340,7 +340,7 @@ async function handleUpdateEventSettings(req, res) {
   const result = await withChangeRequestLock(async () => {
     const current = await readEventSettings();
     const incoming = body.eventSettings && typeof body.eventSettings === 'object' ? body.eventSettings : body;
-    const eventSettings = await writeEventSettings({
+    return saveEventSettingsAndRefreshTop({
       ...current,
       ...incoming,
       translationRewards: {
@@ -348,9 +348,6 @@ async function handleUpdateEventSettings(req, res) {
         ...(incoming.translationRewards || {}),
       },
     });
-    const changeRequests = await readChangeRequests();
-    const topContributors = await recomputeAndSaveTopContributors(changeRequests, eventSettings);
-    return { eventSettings, topContributors };
   });
   sendJson(res, 200, result);
 }
@@ -358,9 +355,10 @@ async function handleUpdateEventSettings(req, res) {
 async function handleResetTopContributors(_req, res) {
   const result = await withChangeRequestLock(async () => {
     const current = await readEventSettings();
-    const eventSettings = await writeEventSettings({ ...current, topResetAt: new Date().toISOString() });
-    const changeRequests = await readChangeRequests();
-    const topContributors = await recomputeAndSaveTopContributors(changeRequests, eventSettings);
+    const { eventSettings, topContributors } = await saveEventSettingsAndRefreshTop({
+      ...current,
+      topResetAt: new Date().toISOString(),
+    });
     return { ok: true, eventSettings, topContributors };
   });
   sendJson(res, 200, result);
@@ -441,9 +439,7 @@ async function handleCreateChangeRequest(req, res) {
       return { statusCode: 409, payload: { error: 'Change request already exists' } };
     }
 
-    const changeRequests = await writeChangeRequests([incoming[0], ...current]);
-    const eventSettings = await readEventSettings();
-    const topContributors = await recomputeAndSaveTopContributors(changeRequests, eventSettings);
+    const { changeRequests, eventSettings, topContributors } = await saveRequestsAndRefreshTop([incoming[0], ...current]);
     return { statusCode: 200, payload: { ok: true, request: incoming[0], changeRequests, topContributors, eventSettings } };
   });
 
@@ -482,6 +478,26 @@ async function recomputeAndSaveTopContributors(changeRequests, eventSettings = n
   const topContributors = normalizeTopContributors(buildTopContributorsFromRequests(changeRequests, settings));
   await atomicWriteJson(TOP_CONTRIBUTORS_FILE, { topContributors });
   return topContributors;
+}
+
+// Every write of the requests or of the settings refreshes the leaderboard.
+// These two helpers are the only places that do it, so the three values a
+// client needs after a write (requests, settings, top) never drift apart.
+
+// Saves the requests, then recomputes the top from them and the current settings.
+async function saveRequestsAndRefreshTop(changeRequests) {
+  const saved = await writeChangeRequests(changeRequests);
+  const eventSettings = await readEventSettings();
+  const topContributors = await recomputeAndSaveTopContributors(saved, eventSettings);
+  return { changeRequests: saved, eventSettings, topContributors };
+}
+
+// Saves the settings, then recomputes the top from them and the saved requests.
+async function saveEventSettingsAndRefreshTop(eventSettings) {
+  const saved = await writeEventSettings(eventSettings);
+  const changeRequests = await readChangeRequests();
+  const topContributors = await recomputeAndSaveTopContributors(changeRequests, saved);
+  return { eventSettings: saved, topContributors };
 }
 
 async function applyChangesToTranslationFile(file, changes) {
@@ -621,9 +637,7 @@ async function handleUpdateChangeRequest(req, res, requestId) {
     }
 
     current[index] = normalized[0];
-    const changeRequests = await writeChangeRequests(current);
-    const eventSettings = await readEventSettings();
-    const topContributors = await recomputeAndSaveTopContributors(changeRequests, eventSettings);
+    const { changeRequests, eventSettings, topContributors } = await saveRequestsAndRefreshTop(current);
     return { statusCode: 200, payload: { ok: true, request: normalized[0], changeRequests, topContributors, eventSettings } };
   });
 
@@ -637,9 +651,7 @@ async function handleDeleteChangeRequest(_req, res, requestId) {
     if (next.length === current.length) {
       return { statusCode: 404, payload: { error: 'Change request not found' } };
     }
-    const changeRequests = await writeChangeRequests(next);
-    const eventSettings = await readEventSettings();
-    const topContributors = await recomputeAndSaveTopContributors(changeRequests, eventSettings);
+    const { changeRequests, eventSettings, topContributors } = await saveRequestsAndRefreshTop(next);
     return { statusCode: 200, payload: { ok: true, changeRequests, topContributors, eventSettings } };
   });
 
@@ -701,9 +713,7 @@ async function handleApproveChangeRequest(req, res, requestId) {
     };
 
     current[index] = approvedRequest;
-    const changeRequests = await writeChangeRequests(current);
-    const eventSettings = await readEventSettings();
-    const topContributors = await recomputeAndSaveTopContributors(changeRequests, eventSettings);
+    const { changeRequests, eventSettings, topContributors } = await saveRequestsAndRefreshTop(current);
 
     return {
       statusCode: 200,
@@ -950,7 +960,7 @@ server.on('error', (error) => {
     console.error('Use another port, for example:');
     console.error(`  PORT=${PORT + 1} TRANSLATION_ROOT=${TRANSLATION_ROOT} npm run start`);
     console.error('Or stop the old process:');
-    console.error(`  ./start-web-editor.sh stop`);
+    console.error('  npm run web:stop');
   } else if (error?.code === 'EACCES') {
     console.error(`\nNo permission to listen on ${HOST}:${PORT}. Use a port above 1024 or run with proper permissions.`);
   } else {
@@ -975,3 +985,16 @@ server.listen(PORT, HOST, () => {
   console.log(`Translation root: ${TRANSLATION_ROOT}`);
   console.log('API health check: /api/health');
 });
+
+// Docker stops a container with SIGTERM. Without a handler Node.js as PID 1
+// ignores the signal and Docker waits for its kill timeout; with one the
+// server closes the listener, finishes the requests in flight and exits.
+for (const signal of ['SIGTERM', 'SIGINT']) {
+  process.on(signal, () => {
+    console.log(`${signal}: shutting down`);
+    server.closeIdleConnections?.();
+    server.close(() => process.exit(0));
+    // a connection that never ends must not block the shutdown
+    setTimeout(() => process.exit(0), 5000).unref();
+  });
+}

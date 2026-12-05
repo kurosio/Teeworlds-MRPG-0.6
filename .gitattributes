@@ -1,3 +1,12 @@
 # Shell scripts must keep LF line endings — CRLF breaks the shebang
 # ("cannot execute: required file not found") and the syntax under dash/sh.
 *.sh text eol=lf
+# Windows batch/cmd files must keep CRLF line endings: cmd.exe misreads labels and
+# multi-line blocks when the file has LF endings only.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+# Extensionless POSIX shell script (runs inside the container: a CRLF shebang
+# breaks it with "/bin/sh^M: bad interpreter")
+web-tools/editor-studio/docker/editor-studio-init text eol=lf
+# Dockerfiles are parsed line by line: keep LF on every platform.
+Dockerfile text eol=lf

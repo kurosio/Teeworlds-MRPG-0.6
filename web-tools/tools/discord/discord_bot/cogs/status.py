@@ -13,6 +13,7 @@ import urllib.parse
 # Project imports
 from services.server_status import PlayerCache, ServerStatus
 from discord_bot.bot import DiscordBridgeBot
+from utils.announce_format import connect_url
 
 logger = logging.getLogger("TeeworldsBridge.StatusCog")
 
@@ -29,7 +30,6 @@ class StatusCog(commands.Cog):
 
     def __init__(self, bot: DiscordBridgeBot):
         self.bot = bot
-        self.config = bot.config
         self.settings = bot.config.status
         self.status_service = bot.status_service
         self.status_channel: Optional[discord.TextChannel] = None
@@ -208,9 +208,6 @@ class StatusCog(commands.Cog):
 
     # --- embeds ------------------------------------------------------------------------
 
-    def _connect_url(self, status: ServerStatus) -> str:
-        return f"https://ddnet.org/connect-to/?addr={status.server.game_address}"
-
     def _bridge_state(self, status: ServerStatus) -> str:
         return "🟢 connected" if self.bot.server_hub.is_connected(status.server.tag) else "🔴 offline"
 
@@ -247,7 +244,7 @@ class StatusCog(commands.Cog):
         description = "\n".join([
             f"**Map:** `{self._map_name(info)}` (`{game_type}`)",
             f"**Online:** {player_count} / {max_players}",
-            f"**Connect:** [`{address}`]({self._connect_url(status)})",
+            f"**Connect:** [`{address}`]({connect_url(status.server.game_address)})",
             bridge_line,
         ])
         return discord.Embed(
@@ -300,7 +297,7 @@ class StatusCog(commands.Cog):
             max_players = info.get("max_clients", info.get("max_players", "?"))
             lines.append(
                 f"{'🟢' if status.players else '🔵'} **{label}** "
-                f"[{discord.utils.escape_markdown(str(info.get('name') or server.name))}]({self._connect_url(status)})"
+                f"[{discord.utils.escape_markdown(str(info.get('name') or server.name))}]({connect_url(status.server.game_address)})"
                 f" — {len(status.players)}/{max_players} · `{self._map_name(info)}`"
             )
 
@@ -352,7 +349,7 @@ class StatusCog(commands.Cog):
         for status in listed:
             label = "Join Server" if len(statuses) == 1 else f"Join {status.server.tag}"
             view.add_item(discord.ui.Button(
-                label=label[:80], style=discord.ButtonStyle.url, url=self._connect_url(status), emoji="🎮"
+                label=label[:80], style=discord.ButtonStyle.url, url=connect_url(status.server.game_address), emoji="🎮"
             ))
         return view
 

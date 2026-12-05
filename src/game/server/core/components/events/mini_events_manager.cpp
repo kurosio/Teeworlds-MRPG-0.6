@@ -98,6 +98,8 @@ void CMiniEventsManager::StartRandomMiniEvent()
 	GS()->ChatWorld(GS()->GetWorldID(), "", "- Duration: {} min.", DurationMinutes);
 	GS()->ChatWorld(GS()->GetWorldID(), "", mystd::aesthetic::wrapLinePillar(8).c_str());
 
+	g_EventListenerManager.Notify<IEventListener::MiniEventStart>(GS()->GetWorldID(), m_Data.m_Type,
+		GetBonusPercent(m_Data.m_Type), DurationMinutes, m_Data.m_ChainLevel);
 }
 
 void CMiniEventsManager::StopMiniEvent()

@@ -1,47 +1,48 @@
 # DDNet Web Map Preview (vendored)
 
-В `web-tools/editor-studio/vendor/ddnet-map/` лежит урезанная копия рендера карт
-DDNet. Она нужна для выбора координат «прямо на карте» в редакторах
+`web-tools/editor-studio/vendor/ddnet-map/` holds a reduced copy of the DDNet map renderer.
+It is needed to pick coordinates "right on the map" in the editors
 (`editor-core/point-map.js`).
 
-Источник: <https://github.com/Djahmo/DDNet-Web-Map-Preview> (ветка `master`),
-каталог `core/`. Оригинальный рендер — `twwebgl.js` из клиента DDNet/Teeworlds
-(те же структуры карт `.map`: datafile v4, группы, слои, тайлы, квады).
+Source: <https://github.com/Djahmo/DDNet-Web-Map-Preview> (branch `master`), directory `core/`.
+The original renderer is `twwebgl.js` from the DDNet/Teeworlds client (the same `.map`
+structures: datafile v4, groups, layers, tiles, quads).
 
-## Что взято
+## What was taken
 
-| Файл | Назначение | Лицензия |
+| file | purpose | license |
 | --- | --- | --- |
-| `twwebgl.js` | разбор и WebGL-рендер карты, камера, зум | DDNet/Teeworlds, zlib |
-| `twdatafile.js` | контейнер datafile v4 | DDNet/Teeworlds, zlib |
-| `dataviewext.js` | little-endian чтение из `DataView` | DDNet/Teeworlds, zlib |
-| `zlib.min.js` | распаковка сжатых данных карты | MIT (imaya/zlib.js) |
-| `gl-matrix.min.js` | матрицы камеры | MIT |
-| `jquery-4.0.0-slim.min.js` | события мыши/тача в рендере | MIT |
-| `jquery.mousewheel.js` | колесо мыши | MIT |
+| `twwebgl.js` | parsing and WebGL rendering of the map, camera, zoom | DDNet/Teeworlds, zlib |
+| `twdatafile.js` | datafile v4 container | DDNet/Teeworlds, zlib |
+| `dataviewext.js` | little-endian reads from `DataView` | DDNet/Teeworlds, zlib |
+| `zlib.min.js` | unpacking of compressed map data | MIT (imaya/zlib.js) |
+| `gl-matrix.min.js` | camera matrices | MIT |
+| `jquery-4.0.0-slim.min.js` | mouse/touch events in the renderer | MIT |
+| `jquery.mousewheel.js` | mouse wheel | MIT |
 
-`crc32.min.js` **не** вендорится: он нужен был только для отладочной печати
-контрольной суммы (Apache-2.0). В `twdatafile.js` проверка обёрнута в `typeof`.
+`crc32.min.js` is **not** vendored: it was needed only for the debug print of the checksum
+(Apache-2.0). In `twdatafile.js` the check is wrapped in `typeof`.
 
-## Что изменено
+## What was changed
 
-- `twdatafile.js` — убраны отладочные `console.log`, расчёт CRC32 выполняется
-  только если библиотека `CRC32` подключена. Изменения помечены `PATCH (Editor Studio)`.
-- `picker.html`, `picker.css`, `picker.js` — наши собственные: полноэкранная
-  карта с точкой, панорамой, зумом колесом и кнопками «Применить / Отмена».
-  Оригинальный `index.html`/`bootstrap.js`/`config.js` не используются — вместо
-  них редактор сам задаёт `window.twConfig` (в том числе адрес картинок
-  `mapres`, чтобы карта рисовалась без интернета).
+- `twdatafile.js` — the debug `console.log` calls were removed, and the CRC32 calculation runs
+  only when the `CRC32` library is loaded. The changes are marked `PATCH (Editor Studio)`.
+- `picker.html`, `picker.css`, `picker.js` — our own files: a full-screen map with a point,
+  panning, wheel zoom and the buttons "Apply / Cancel" (the picker shows Russian labels
+  unless the address contains `lang=en`). The original
+  `index.html`/`bootstrap.js`/`config.js` are not used — the editor sets `window.twConfig`
+  itself instead (including the address of the `mapres` images, so that the map is drawn
+  without internet access).
 
-## Как это работает в редакторе
+## How it works in the editor
 
-1. Страница редактора открывает `vendor/ddnet-map/picker.html` в модальном окне.
-2. В адресе передаются: `map` (адрес `.map` через `api/map-file.php`),
-   `mapres` (адрес текстур через `api/map-asset.php`), `x`, `y`, `world`, `lang`.
-3. Средство просмотра грузит `.map` тем же XHR, что и оригинальная библиотека,
-   ставит камеру на точку и рисует перекрестие.
-4. Клик по карте (или правка полей X/Y) меняет точку; «Применить» отправляет
-   координаты в родительское окно через `postMessage`.
+1. The editor page opens `vendor/ddnet-map/picker.html` in a modal window.
+2. The address passes: `map` (address of the `.map` through `api/map-file.php`), `mapres`
+   (address of the textures through `api/map-asset.php`), `x`, `y`, `world`, `lang`.
+3. The viewer loads the `.map` with the same XHR as the original library, puts the camera on
+   the point and draws a crosshair.
+4. A click on the map (or an edit of the X/Y fields) moves the point; "Apply" sends
+   the coordinates to the parent window through `postMessage`.
 
-Карты берутся из репозитория игры (`maps/`), текстуры — из `data/mapres/`
-(см. `api/map-file.php` и `api/map-asset.php`, там же настраиваемые пути).
+Maps are taken from the game repository (`maps/`), textures from `data/mapres/`
+(see `api/map-file.php` and `api/map-asset.php`, where the paths are configurable).

@@ -1560,6 +1560,56 @@ function test_http_endpoint(string $url): array
 }
 
 /**
+ * Проверка адреса, который начинается с «/»: запрос идёт в этот же веб-сервер.
+ * Так проверяется встроенный прокси /skins-api/ из Docker-образа (сервис
+ * skins_api стека web-tools/docker-compose.yml): браузер дописывает такой адрес
+ * к адресу страницы, а сервер обращается к самому себе.
+ *
+ * В отличие от test_http_endpoint() внутренние адреса здесь не запрещены:
+ * целью всегда является этот сервер (127.0.0.1), а не произвольный узел, и
+ * никакая переадресация не выполняется.
+ *
+ * @return array{ok: bool, error?: string, status?: int}
+ */
+function test_local_endpoint(string $path): array
+{
+    // «//host» и обратные слэши не должны превращаться в другой узел.
+    if ($path === '' || $path[0] !== '/' || str_starts_with($path, '//') || preg_match('/[\s\\\\]/', $path) === 1) {
+        return ['ok' => false, 'error' => 'Некорректный адрес'];
+    }
+    if (!function_exists('curl_init')) {
+        return ['ok' => false, 'error' => 'На сервере не установлено расширение cURL'];
+    }
+
+    $ch = curl_init('http://127.0.0.1' . $path);
+    if ($ch === false) {
+        return ['ok' => false, 'error' => 'Не удалось запустить cURL'];
+    }
+
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_FOLLOWLOCATION => false,
+        CURLOPT_TIMEOUT        => 8,
+        CURLOPT_CONNECTTIMEOUT => 3,
+        CURLOPT_USERAGENT      => 'EditorStudio/1.0',
+        CURLOPT_PROTOCOLS      => CURLPROTO_HTTP,
+    ]);
+
+    curl_exec($ch);
+    $err  = curl_error($ch);
+    $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+    curl_close($ch);
+
+    if ($err !== '') {
+        return ['ok' => false, 'error' => $err];
+    }
+    if ($code < 200 || $code >= 400) {
+        return ['ok' => false, 'error' => 'HTTP status ' . $code, 'status' => $code];
+    }
+    return ['ok' => true, 'status' => $code];
+}
+
+/**
  * Запрос к мосту карт (map-api) — общий для настроек (проверка) и для
  * api/map.php (сама отдача файлов).
  *

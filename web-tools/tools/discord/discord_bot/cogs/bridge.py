@@ -1,26 +1,29 @@
 # discord_bot/cogs/bridge.py
 """
-Chat bridge between one Discord channel and any number of game servers.
+Chat bridge between Discord and any number of game servers.
 
-Game -> Discord: the chat of every server is posted to the channel through a webhook, the
-nickname is prefixed with the tag of the server it was written on ("[EU] nickname").
-Discord -> game: a message written in the channel is said on all servers at once.
+Game -> Discord: the chat of every server is posted to the chat channel of that
+server through a webhook, the nickname is prefixed with the tag of the server it
+was written on ("[EU] nickname").
+Discord -> game: a message written in the chat channel of a server is said on
+that server (a channel shared by several servers reaches all of them).
 """
 import asyncio
-import discord
-from discord.ext import commands
-import logging
 import json
+import logging
 import os
 import re
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
+
+import discord
+from discord.ext import commands
 
 # Project imports
 from config import BASE_DIR, ServerConfig
+from discord_bot.bot import DiscordBridgeBot
 from models.econ import EconBridgeToggle, EconChatMessage, EconEvent
 from utils.helpers import (clean_message, format_discord_username, format_duration, format_game_lines,
                            get_flag_emoji, get_skin_url)
-from discord_bot.bot import DiscordBridgeBot
 
 logger = logging.getLogger("TeeworldsBridge.BridgeCog")
 
@@ -38,7 +41,8 @@ class BridgeCog(commands.Cog):
         self.hub = bot.server_hub
         self.status_service = bot.status_service
         self.webhook_manager = bot.webhook_manager
-        self.target_channel: Optional[discord.TextChannel] = None
+        self.channels: Dict[str, discord.TextChannel] = {}   # server key -> its chat channel
+        self._channel_tags: Dict[int, List[str]] = {}        # chat channel id -> tags of the servers using it
 
         # chat waiting to be posted to Discord, in the order it was received from the servers
         self._outbox: "asyncio.Queue[OutboxItem]" = asyncio.Queue(maxsize=self.settings.queue_size)
@@ -46,9 +50,18 @@ class BridgeCog(commands.Cog):
         self._dropped_messages = 0
         self._ready_event = asyncio.Event()
 
-        self._muted_file = os.path.join(BASE_DIR, "muted_players.json")
+        # Persistent name lists. They live next to main.py, or in
+        # $DISCORD_BRIDGE_STATE_DIR when it is set (a volume in Docker).
+        state_dir = os.environ.get("DISCORD_BRIDGE_STATE_DIR", "").strip() or BASE_DIR
+        try:
+            os.makedirs(state_dir, exist_ok=True)
+        except OSError as e:
+            logger.warning(f"Cannot create the state directory {state_dir}: {e}; using {BASE_DIR}")
+            state_dir = BASE_DIR
+
+        self._muted_file = os.path.join(state_dir, "muted_players.json")
         self.muted_players: set = self._load_json_set(self._muted_file)
-        self._bridge_disabled_file = os.path.join(BASE_DIR, "bridge_disabled.json")
+        self._bridge_disabled_file = os.path.join(state_dir, "bridge_disabled.json")
         self.bridge_disabled_players: set = self._load_json_set(self._bridge_disabled_file)
 
     # --- persistent name lists ---------------------------------------------------------
@@ -154,49 +167,41 @@ class BridgeCog(commands.Cog):
 
     @commands.Cog.listener()
     async def on_ready(self):
-        """Called once the bot is ready. Finds channel, initializes webhook, starts the server links."""
+        """Resolves the chat channel of every server, prepares the webhooks and starts the links (once)."""
         logger.info("Bridge Cog: Bot is ready. Initializing...")
-        channel_id = self.config.discord.channel_id
-
-        # search channel (cache first, then API fetch fallback)
-        channel = self.bot.get_channel(channel_id)
-        if channel is None:
-            try:
-                channel = await self.bot.fetch_channel(channel_id)
-                logger.debug(f"Bridge Cog fetched channel {channel_id} via API.")
-            except discord.NotFound:
-                logger.error(f"Bridge channel {channel_id} was not found via API.")
-            except discord.Forbidden:
-                logger.error(f"Missing permissions to fetch bridge channel {channel_id} via API.")
-            except discord.HTTPException as e:
-                logger.error(f"HTTP error while fetching bridge channel {channel_id}: {e}")
-
-        if not isinstance(channel, discord.TextChannel):
-            logger.critical(f"Bridge channel {channel_id} not found or not text! Bridge disabled.")
-            self.target_channel = None
-            self._ready_event.set()
-            return
-
-        self.target_channel = channel
-        logger.info(f"Bridge Cog found target channel: #{self.target_channel.name} ({channel_id})")
-
-        # initialize webhook
-        try:
-            initialized = await self.webhook_manager.initialize(channel)
-            if initialized and self.webhook_manager.is_ready():
-                logger.info("Webhook manager initialized successfully by Bridge Cog.")
+        channels: Dict[str, discord.TextChannel] = {}
+        for server in self.hub.servers:
+            channel = await self.bot.resolve_text_channel(server.channel_id, "chat")
+            if channel is not None:
+                channels[server.key] = channel
+                logger.info(f"Chat of {server.label} goes to #{channel.name} ({channel.id}).")
+            elif server.key in self.channels:
+                channels[server.key] = self.channels[server.key]   # a transient error: keep the known channel
             else:
-                logger.error("Webhook manager failed to initialize (check permissions/logs). Bridge might use fallback.")
-        except Exception as e:
-            logger.exception(f"Error initializing webhook manager: {e}")
+                logger.critical(f"Chat channel {server.channel_id} of {server.label} not found or not text! "
+                                f"Its chat is not bridged.")
+        self.channels = channels
 
-        # start posting to Discord and connecting to the servers (on_ready may fire again on reconnects)
+        tags: Dict[int, List[str]] = {}
+        for server in self.hub.servers:
+            channel = channels.get(server.key)
+            if channel is not None:
+                tags.setdefault(channel.id, []).append(server.tag)
+        self._channel_tags = tags
+
+        for channel in {channel.id: channel for channel in channels.values()}.values():
+            if not await self.webhook_manager.initialize(channel):
+                logger.error(f"No webhook for #{channel.name}: the chat is posted by the bot account instead.")
+
+        # on_ready fires again on every reconnect: the loops and links must not be started twice
+        self._ready_event.set()
+        if not channels:
+            logger.critical("No usable chat channel! Bridge disabled.")
+            return
         if self._sender_task is None or self._sender_task.done():
             self._sender_task = asyncio.create_task(self._discord_sender_loop(), name="DiscordSenderLoop")
             self._sender_task.add_done_callback(self._log_task_exception)
         self.hub.start(self._on_server_event)
-
-        self._ready_event.set()
         logger.info("Bridge Cog initialization complete.")
 
     async def cog_unload(self):
@@ -219,11 +224,12 @@ class BridgeCog(commands.Cog):
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
-        """Listens for messages in the bridge channel and relays them to every game server."""
+        """A message written in the chat channel of a server is said on that server."""
         await self._ready_event.wait()
 
-        # ignore messages from bots (including the bridge webhook) or outside of the bridge channel
-        if message.author.bot or not self.target_channel or message.channel.id != self.target_channel.id:
+        # ignore messages from bots (including the bridge webhooks) and channels no server is bridged to
+        tags = self._channel_tags.get(message.channel.id)
+        if message.author.bot or not tags:
             return
 
         # ignore commands
@@ -253,7 +259,7 @@ class BridgeCog(commands.Cog):
             return
 
         logger.info(f"📤 Relaying to Teeworlds: {author_name}: {content[:100]}...")
-        results = await self.hub.broadcast(lines)
+        results = await self.hub.broadcast(lines, tags=tags)
         delivered = [tag for tag, ok in results.items() if ok]
         missed = [tag for tag, ok in results.items() if not ok]
 
@@ -272,9 +278,7 @@ class BridgeCog(commands.Cog):
         """Receives the events of every server (called from the Econ reader tasks, must not block)."""
         if isinstance(event, EconBridgeToggle):
             self._handle_bridge_toggle(server, event)
-        elif isinstance(event, EconChatMessage):
-            if self._is_suppressed(event):
-                return
+        elif isinstance(event, EconChatMessage) and server.key in self.channels and not self._is_suppressed(event):
             self._enqueue((server, event))
 
     def _handle_bridge_toggle(self, server: ServerConfig, event: EconBridgeToggle):
@@ -367,11 +371,11 @@ class BridgeCog(commands.Cog):
         return format_discord_username(server.label, message.nickname, flag_emoji), avatar_url
 
     async def _relay_to_discord(self, server: ServerConfig, message: EconChatMessage):
-        """Posts one chat message of a game server to the bridge channel."""
-        if not self.target_channel:
-            logger.error("Cannot relay chat message: Target channel is None.")
+        """Posts one chat message of a game server to the chat channel of that server."""
+        channel = self.channels.get(server.key)
+        if channel is None:   # lost between queueing and posting
+            logger.warning(f"Dropped a message of {server.label}: its chat channel is gone.")
             return
-
         logger.info(f"📨 Relaying to Discord: {server.label} {message.nickname}: {message.message[:100]}...")
         username, avatar_url = await self.build_discord_identity(server, message)
         if avatar_url is None:
@@ -379,7 +383,8 @@ class BridgeCog(commands.Cog):
 
         try:
             await asyncio.wait_for(
-                self.webhook_manager.send(username=username, content=message.message, avatar_url=avatar_url),
+                self.webhook_manager.send(channel_id=channel.id, username=username,
+                                          content=message.message, avatar_url=avatar_url),
                 timeout=self.settings.webhook_send_timeout
             )
         except asyncio.TimeoutError:

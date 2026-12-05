@@ -1,0 +1,13 @@
+# Python caches and local environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Secrets and runtime state of the host never belong in the image: the config
+# is mounted at run time, the state lives in a volume (web-tools/docker-compose.yml).
+*.cfg
+!bridge.cfg.example
+*.log
+muted_players.json
+bridge_disabled.json

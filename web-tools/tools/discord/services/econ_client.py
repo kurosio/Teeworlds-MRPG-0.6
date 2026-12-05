@@ -7,13 +7,14 @@ Every configured server gets its own EconClient: it keeps the connection alive
 the bridge send `say` commands to that server.
 """
 import asyncio
+import json
 import logging
 import re
 import time
 from typing import Awaitable, Callable, List, Optional
 
 from config import EconSettings, ServerConfig
-from models.econ import EconBridgeToggle, EconChatMessage, EconEvent, SYSTEM_NICKNAME
+from models.econ import EconAnnounce, EconBridgeToggle, EconChatMessage, EconEvent, SYSTEM_NICKNAME
 from utils.helpers import clean_message
 
 EventHandler = Callable[[EconEvent], Awaitable[None]]
@@ -33,12 +34,47 @@ _PLAYER_CHAT_RE = re.compile(r"^-?\d+:-?\d+:(?P<nick>.+?): (?P<message>.*)$", re
 _SYSTEM_CHAT_PREFIX = SYSTEM_NICKNAME + " "
 _BRIDGE_TOGGLE_RE = re.compile(r"^\[BRIDGE_(?P<action>DISABLE|ENABLE)\] (?P<nick>.+)$", re.DOTALL)
 
+ANNOUNCE_SYSTEM = "announce"
+ANNOUNCE_PROTOCOL_VERSION = 1
+_ANNOUNCE_MAX_CHARS = 1024          # an econ line never carries more (CConsoleNetConnection::Send)
+_ANNOUNCE_KIND_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+
+# CConsoleNetConnection::Send writes "<line>\n\0\0" ("<line>\r\n\0" on Windows): a line only
+# ends where the newline is followed by that NUL padding.
+_FRAME_END = b"\x00"
+_MAX_LINE_BYTES = 8 * 1024           # a console line of the server is at most 1021 bytes
+
+
 class EconAuthError(Exception):
     """The server rejected the Econ password."""
 
 
 _AUTH_OK_MARKER = "authentication successful"
 _AUTH_FAIL_MARKERS = ("wrong password", "authentication failed")
+
+
+def parse_announce(text: str) -> Optional[EconAnnounce]:
+    """
+    Parses the payload of an 'announce' console line. Anything malformed (a cut line,
+    a newer major protocol, a missing type) is ignored instead of guessed.
+    """
+    if not text.startswith("{") or len(text) > _ANNOUNCE_MAX_CHARS:
+        return None
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+
+    version = payload.pop("v", None)
+    kind = payload.pop("type", None)
+    # bool is an int in Python: {"v": true} must not pass as version 1
+    if type(version) is not int or not 1 <= version <= ANNOUNCE_PROTOCOL_VERSION:
+        return None
+    if not isinstance(kind, str) or not _ANNOUNCE_KIND_RE.match(kind):
+        return None
+    return EconAnnounce(kind=kind, data=payload, version=version)
 
 
 def parse_econ_line(line: str, discord_tag: str) -> Optional[EconEvent]:
@@ -66,6 +102,9 @@ def parse_econ_line(line: str, discord_tag: str) -> Optional[EconEvent]:
         if not nickname or not message:
             return None
         return EconChatMessage(nickname=nickname, message=message)
+
+    if system == ANNOUNCE_SYSTEM:
+        return parse_announce(text)
 
     if system == "bridge":
         toggle = _BRIDGE_TOGGLE_RE.match(text)
@@ -136,6 +175,28 @@ class EconClient:
         # the server terminates lines with "\n" (or "\r\n") followed by NUL padding
         return clean_message(data.decode("utf-8", "replace"))
 
+    async def _read_line(self) -> bytes:
+        """
+        One console line exactly as the server frames it, b"" when the connection is closed.
+
+        A newline that is not followed by the NUL padding is text: a player can put one into a
+        chat message, and it must not turn the rest of his message into a console line of its
+        own (a fake announcement, a fake /bridge_disable).
+        """
+        data = b""
+        while True:
+            try:
+                chunk = await self._reader.readuntil(_FRAME_END)
+            except asyncio.IncompleteReadError:
+                return b""
+            except asyncio.LimitOverrunError as e:
+                raise ValueError("oversized Econ line") from e
+            if chunk.endswith(b"\n" + _FRAME_END):
+                return data + chunk
+            data += chunk.lstrip(_FRAME_END)   # the second padding byte of the previous line
+            if len(data) > _MAX_LINE_BYTES:
+                raise ValueError("oversized Econ line")
+
     # --- connection -------------------------------------------------------------------
 
     async def connect(self) -> bool:
@@ -175,7 +236,7 @@ class EconClient:
         await self._writer.drain()
 
         while True:
-            data = await self._reader.readline()
+            data = await self._read_line()
             if not data:
                 raise EOFError("connection closed during authentication (banned or too many econ clients?)")
             line = self._decode(data).lower()
@@ -276,17 +337,17 @@ class EconClient:
 
     async def _read_until_disconnected(self, handler: EventHandler):
         while self.is_connected and not self._stopping:
-            reader = self._reader
             try:
-                data = await asyncio.wait_for(reader.readline(), timeout=self.settings.read_timeout)
+                data = await asyncio.wait_for(self._read_line(), timeout=self.settings.read_timeout)
             except asyncio.TimeoutError:
                 # a quiet server and a dead connection look the same: probe it
                 if not await self._send_raw(b"\n"):
                     return
                 continue
-            except ValueError as e:
-                self.logger.warning(f"Skipping oversized Econ line: {e}")
-                continue
+            except ValueError:
+                # the stream keeps the oversized data: there is no way to resynchronise it
+                await self._drop("oversized Econ line")
+                return
             except (OSError, EOFError) as e:
                 await self._drop(f"read error: {e or type(e).__name__}")
                 return

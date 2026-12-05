@@ -152,11 +152,14 @@ bool CConnectionFloodProtection::IsTrustedAddress(const NETADDR &Addr, int64_t N
 	if(g_Config.m_SvConnFloodTrustSeconds <= 0)
 		return false;
 	const uint64_t Key = MakeAddressKey(Addr);
-	const int Index = (int)(Key % TRUST_BUCKETS);
-	const auto &Entry = m_aTrustEntries[Index];
-	if(Entry.m_Key != Key)
-		return false;
-	return (Now - Entry.m_LastSeen) <= (int64_t)g_Config.m_SvConnFloodTrustSeconds * time_freq();
+	const CTrustEntry *pEntries = &m_aTrustEntries[(Key % TRUST_BUCKETS) * TRUST_WAYS];
+	const int64_t MaxAge = (int64_t)g_Config.m_SvConnFloodTrustSeconds * time_freq();
+	for(int i = 0; i < TRUST_WAYS; i++)
+	{
+		if(pEntries[i].m_Key == Key && (Now - pEntries[i].m_LastSeen) <= MaxAge)
+			return true;
+	}
+	return false;
 }
 
 CConnectionFloodProtection::EDecision CConnectionFloodProtection::OnConnectionAttempt(const NETADDR &Addr, int OccupiedSlots, int MaxSlots)
@@ -173,10 +176,10 @@ CConnectionFloodProtection::EDecision CConnectionFloodProtection::OnConnectionAt
 	{
 		UpdateGlobalTokens(Now);
 		const double Cost = TokenCost(OccupiedSlots, MaxSlots, TrustedAddress);
-		const double TrustedGraceCost = Cost * 0.45;
-		if(m_GlobalTokens < Cost && (!TrustedAddress || m_GlobalTokens < TrustedGraceCost))
+		// an address that already entered the game is a known player and is never dropped here
+		if(!TrustedAddress && m_GlobalTokens < Cost)
 			return DECISION_DROP_GLOBAL;
-		m_GlobalTokens -= Cost;
+		m_GlobalTokens = m_GlobalTokens > Cost ? m_GlobalTokens - Cost : 0.0;
 	}
 
 	if(!SubnetEnabled)
@@ -209,10 +212,14 @@ CConnectionFloodProtection::EDecision CConnectionFloodProtection::OnConnectionAt
 	Bucket.m_Key = Key;
 	UpdateSubnetTokens(Bucket, Now);
 
+	// a known player is never blocked because of other hosts in the same subnet
+	if(TrustedAddress)
+		return DECISION_ALLOW;
+
 	if(Bucket.m_BlockUntil > Now)
 		return DECISION_DROP_SUBNET;
 
-	const double SubnetCost = TrustedAddress ? 0.40 : 1.0;
+	const double SubnetCost = 1.0;
 	if(Bucket.m_Tokens < SubnetCost)
 	{
 		Bucket.m_Strikes = minimum(Bucket.m_Strikes + 1, 10);
@@ -229,7 +236,18 @@ void CConnectionFloodProtection::OnClientEnteredGame(const NETADDR &Addr)
 {
 	const int64_t Now = time_get();
 	const uint64_t Key = MakeAddressKey(Addr);
-	const int Index = (int)(Key % TRUST_BUCKETS);
-	m_aTrustEntries[Index].m_Key = Key;
-	m_aTrustEntries[Index].m_LastSeen = Now;
+	CTrustEntry *pEntries = &m_aTrustEntries[(Key % TRUST_BUCKETS) * TRUST_WAYS];
+	int Target = 0;
+	for(int i = 0; i < TRUST_WAYS; i++)
+	{
+		if(pEntries[i].m_Key == Key || pEntries[i].m_Key == 0)
+		{
+			Target = i;
+			break;
+		}
+		if(pEntries[i].m_LastSeen < pEntries[Target].m_LastSeen)
+			Target = i;
+	}
+	pEntries[Target].m_Key = Key;
+	pEntries[Target].m_LastSeen = Now;
 }

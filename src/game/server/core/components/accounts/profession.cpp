@@ -76,6 +76,7 @@ void CProfession::AddExperience(uint64_t Experience)
 
 	// append experience
 	m_Experience += Experience;
+	const int OldLevel = m_Level;
 
 	// check level up
 	while(m_Experience >= ExperienceNeed)
@@ -109,6 +110,8 @@ void CProfession::AddExperience(uint64_t Experience)
 	}
 
 	// notify listener & progress bar
+	if(m_Level > OldLevel)
+		g_EventListenerManager.Notify<IEventListener::PlayerProfessionLevelUp>(pPlayer, this, OldLevel, m_Level);
 	g_EventListenerManager.Notify<IEventListener::PlayerProfessionLeveling>(pPlayer, this, m_Level);
 	pPlayer->ProgressBar(pProfessionName, m_Level, m_Experience, ExperienceNeed, Experience);
 }

@@ -266,27 +266,11 @@ COUNTRY_TO_ISO_MAP: Dict[int, Optional[str]] = {
 def get_flag_emoji(country_code: int) -> str:
     """Converts a Teeworlds country code to a Discord flag emoji string."""
     iso_code = COUNTRY_TO_ISO_MAP.get(country_code)
-    unknown_emoji_flag = "🌐"
-
-    if iso_code:
-        if len(iso_code) == 2:
-            try:
-                regional_indicators = "".join([chr(0x1F1E6 + ord(char.upper()) - ord('A')) for char in iso_code])
-                logger.debug(f"Converted country code {country_code} (ISO: {iso_code}) to emoji: {regional_indicators}")
-                return regional_indicators
-            except Exception as e:
-                logger.warning(f"Could not convert ISO code '{iso_code}' to regional indicators: {e}")
-                return unknown_emoji_flag
-
-        elif iso_code == "EU":
-            logger.debug(f"Using specific emoji for EU (code {country_code})")
-            return "🇪🇺"
-        else:
-            logger.debug(f"No standard :flag_xx: emoji for code {country_code} (Mapped to: {iso_code}). Using fallback.")
-            return unknown_emoji_flag
-    else:
-        logger.debug(f"Country code {country_code} not found in map. Using fallback emoji.")
-        return unknown_emoji_flag
+    if not iso_code:
+        return "🌐"
+    if len(iso_code) == 2:   # ISO 3166-1: two regional indicator symbols
+        return "".join(chr(0x1F1E6 + ord(char.upper()) - ord("A")) for char in iso_code)
+    return "🇪🇺" if iso_code == "EU" else "🌐"   # subdivisions have no flag emoji
 
 
 def normalize_nickname(nickname: str) -> str:

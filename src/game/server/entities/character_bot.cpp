@@ -158,6 +158,8 @@ void CCharacterBotAI::Die(int Killer, int Weapon)
 					}
 				}
 			}
+
+			g_EventListenerManager.Notify<IEventListener::BossDeath>(m_pBotPlayer, vStats, TotalDamage);
 		}
 
 		const int BotWorldID = m_pBotPlayer->GetCurrentWorldID();

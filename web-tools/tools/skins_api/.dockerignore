@@ -1,0 +1,15 @@
+# Python caches and local environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Logs and launcher of the host
+*.log
+*.pid
+run_win.bat
+
+# Downloaded skin sheets: the image keeps only the fallback sheet, the cache
+# lives in a volume (web-tools/docker-compose.yml).
+skins/*
+!skins/default.png

@@ -1,0 +1,16 @@
+# Installed packages and build output: both are produced inside the image.
+node_modules
+dist
+
+# Admin credentials of the host file: the image takes them from the build
+# arguments (VITE_ADMIN_USERNAME / VITE_ADMIN_PASSWORD_HASH in web-tools/.env).
+.env
+.env.*
+
+# Runtime files of the host launcher
+*.log
+*.pid
+.web-editor.pid
+
+# Documentation
+*.md
