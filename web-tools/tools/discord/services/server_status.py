@@ -173,8 +173,3 @@ class ServerStatusService:
         async with self._cache_lock:
             cache = self._player_caches.get(tag.casefold(), {})
             return cache.get(normalize_nickname(nickname)) or cache.get(nickname)
-
-    async def get_player_cache(self, tag: str) -> PlayerCache:
-        """Returns a copy of the player cache of the given server."""
-        async with self._cache_lock:
-            return dict(self._player_caches.get(tag.casefold(), {}))
