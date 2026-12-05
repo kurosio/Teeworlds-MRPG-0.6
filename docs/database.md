@@ -476,6 +476,13 @@ thread, writes leave it at once.
   every later write of the same file is asynchronous. The attribute file is
   only a cache of the leaders: the accounts that log in refresh it, and a
   missing or corrupt file just leaves the list empty for a moment.
+* **`reload_localization`.** The command rewrites the language files and rebuilds
+  the language table while chat messages read it. Moving it off the game thread
+  needs a snapshot-and-swap of the whole localization subsystem; until then the
+  command stays on the tick and is serialized by `gs_LocalizationSyncMutex`
+  against the periodic `sync_lines` maintenance, which does run on the workers.
+* **The path finder.** A dedicated long-lived worker with its own queue, because
+  a path search is unbounded work that must not occupy a database worker.
 
 The specialists list has no file at all any more: `CLevelingTracker` is filled
 by the database (see below), so there is no second copy that can disagree with
@@ -510,10 +517,3 @@ waits on the same tag, which is how it tells "loading" from "no records yet";
 `Db::HasTagCompleted` answers whether a tag ever produced an answer. The two
 in-memory leaderboards are derived on every draw, so a fresh answer is visible
 immediately instead of after a cache lifetime.
-* **`reload_localization`.** The command rewrites the language files and rebuilds
-  the language table while chat messages read it. Moving it off the game thread
-  needs a snapshot-and-swap of the whole localization subsystem; until then the
-  command stays on the tick and is serialized by `gs_LocalizationSyncMutex`
-  against the periodic `sync_lines` maintenance, which does run on the workers.
-* **The path finder.** A dedicated long-lived worker with its own queue, because
-  a path search is unbounded work that must not occupy a database worker.

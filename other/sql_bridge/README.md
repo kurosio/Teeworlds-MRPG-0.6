@@ -102,7 +102,7 @@ terminal (falling back to `/dev/null` stdin when there is none).
 
 The replica flow also sets up the **local** side: it optionally creates the
 per-server database `mrpg_local_<location>` (e.g. `mrpg_local_eu`), imports
-`mrpg_local.sql`, verifies the table count (expected 10), and creates a
+`mrpg_local.sql`, verifies the table count (expected 6), and creates a
 dedicated account for the game server's `sv_sql_local_*` connection (default
 `mrpg_local@127.0.0.1`). It receives `ALL PRIVILEGES` on its own local
 database and MariaDB's `READ ONLY ADMIN` privilege: the latter is needed to
@@ -667,7 +667,7 @@ sv_sql_local_use_tls 0
 mariadb -h 127.0.0.1 -P 33060 -u mrpg_user -p mrpg_shared \
   -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='mrpg_shared';"
 
-# local database directly on the local MariaDB (10 tables, none in mrpg_shared)
+# local database directly on the local MariaDB (6 tables, none in mrpg_shared)
 mariadb -h 127.0.0.1 -P 3306 -u mrpg_local -p mrpg_local_eu -e "SHOW TABLES;"
 
 # replica health
@@ -768,7 +768,7 @@ move out. In this guide it is called `mrpg_shared`.
   `sv_sql_local_database` must exist on the host named by `sv_sql_local_host`
   with the tables of `mrpg_local.sql`, and that login needs a `GRANT`.
 * **`Tables not found in the local database`** — import `mrpg_local.sql`
-  there; the server checks all ten tables at startup.
+  there; the server checks all six local tables at startup.
 * **`Local tables found in the shared database`** — the split is incomplete;
   remove them from `mrpg_shared` and wait for the replicas (step 2.6).
 * **Replication broken** — `SHOW SLAVE STATUS\G` shows `Last_IO_Error` /

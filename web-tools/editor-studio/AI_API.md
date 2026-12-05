@@ -1,73 +1,155 @@
-# AI API — руководство для автономных агентов (Editor Studio)
+# AI API — guide for autonomous agents (Editor Studio)
 
-Единый программный интерфейс `api/ai.php` позволяет AI-агенту (локально или удалённо через гостевую учётную запись) **автономно изучать структуру и данные игры**, находить логические ошибки и битые ссылки, предлагать улучшения, создавать новые игровые сущности и сценарии, проверять изменения и отправлять их пакетами на одобрение администратору — **без чтения исходного кода проекта и без возможности напрямую изменить боевую БД или файлы сервера**.
-
----
-
-## 1. Модель безопасности и изоляция гостя
-
-1. **Никакой прямой записи в игровую БД или ФС:** гостевой сессии запрещены все мутирующие методы `api/db-crud.php`, `api/db.php`, `api/api.php`, а также админ-действия `approve` / `reject` / `delete` в `api/change-requests.php` (возвращается `403`, `code: "guest_forbidden"`).
-2. **Персональные права по вкладкам (`pages`):** агент видит и может предлагать изменения **только** для ресурсов, включённых его гостевой учётной записи администратором. Доступ к административным разделам (например, `vouchers`) или невыданным вкладкам жёстко блокируется (`403`, `code: "resource_forbidden"`).
-3. **Машиночитаемый контракт без прямого доступа к `.json`/`.md`:** `apache-config.conf` и `router.php` запрещают прямой HTTP-доступ к `.json` и `.md` файлам и каталогу `scenarios/*.json`. **Прямой `GET /openapi.json` работает только там, где активен rewrite на PHP (Docker-образ с `apache-config.conf`, `router.php` для `php -S`): на хостингах без rewrite он тоже закрыт правилом на `*.json` и отвечает `403`. Поэтому каноническая точка спецификации — `GET api/ai.php?action=openapi` (работает везде), а `/openapi.json` — алиас для re-written установок.** Сценарии читаются исключительно через `api/ai.php` (`action=list|get|analyze`) с проверкой имени файла и запретом symlink/path traversal.
-4. **Двойная защита POST-запросов:** каждый `POST` требует cookie PHP-сессии (`PHPSESSID`), совпадающий заголовок `Origin`, `Content-Type: application/json` и актуальный `X-Editor-CSRF`.
-5. **Оптимистичная блокировка и идемпотентность:** изменение сценариев защищено `baseHash` (SHA-256), доработка ожидающей заявки — полем `version`, повторная отправка по сети — ключом `idempotency_key`.
+The single programmatic interface `api/ai.php` lets an AI agent (locally or remotely through a
+guest account) **autonomously study the structure and the data of the game**, find logical
+errors and broken references, suggest improvements, create new game entities and scenarios,
+verify changes and send them in batches for approval by an administrator — **without reading
+the source code of the project and without any possibility to change the live database or the
+server files directly**.
 
 ---
 
-## 2. Машиночитаемое описание и `manifest`
+## 1. Security model and guest isolation
 
-### OpenAPI 3.1.0, Single-Link `/ai` Onboarding и `manifest`
+1. **No direct writes to the game database or the file system:** a guest session is forbidden
+   all mutating methods of `api/db-crud.php`, `api/db.php`, `api/api.php`, as well as the admin
+   actions `approve` / `reject` / `delete` in `api/change-requests.php` (`403`,
+   `code: "guest_forbidden"` is returned).
+2. **Personal permissions by tabs (`pages`):** the agent sees and can propose changes **only**
+   for the resources that the administrator enabled in its guest account. Access to
+   administrative sections (for example, `vouchers`) or to tabs that were not granted is
+   strictly blocked (`403`, `code: "resource_forbidden"`).
+3. **Machine-readable contract without direct access to `.json`/`.md`:** `apache-config.conf`
+   and `router.php` forbid direct HTTP access to `.json` and `.md` files and to the directory
+   `scenarios/*.json`. **A direct `GET /openapi.json` works only where the rewrite to PHP is
+   active (the Docker image with `apache-config.conf`, `router.php` for `php -S`): on hostings
+   without a rewrite it is closed by the rule on `*.json` as well and answers `403`.** The
+   canonical entry point of the specification is therefore `GET api/ai.php?action=openapi`
+   (works everywhere), and `/openapi.json` is an alias for rewritten installations. Scenarios
+   are read exclusively through `api/ai.php` (`action=list|get|analyze`) with a check of the
+   file name and a ban on symlinks/path traversal.
+4. **Double protection of POST requests:** every `POST` requires a PHP session cookie
+   (`PHPSESSID`), a matching `Origin` header, `Content-Type: application/json` and a current
+   `X-Editor-CSRF`.
+5. **Optimistic locking and idempotency:** a change of scenarios is protected by `baseHash`
+   (SHA-256), a revision of a pending request by the `version` field, a repeated send over the
+   network by the `idempotency_key` key.
 
-1. **Единая точка подключения (`/ai`) и `/llms.txt`**:
-   - `GET /ai` (или `/ai/`) — публичная страница подключения для браузера, LLM и веб-агентов (без секретов и локальных путей сервера), содержащая 4 готовые вкладки конфигурации (MCP HTTP, MCP Stdio, Chat Prompt, cURL), опциональную локальную подстановку токена в браузере (только в памяти) и интерактивный тест токена.
-   - `GET /ai?format=json` (или `Accept: application/json`) — машиночитаемый JSON онбординга.
-   - `GET /llms.txt` (и кросс-хостинговый `GET api/ai.php?action=llms_txt`) — публичный компактный Markdown-справочник для LLM и автономных агентов (протокол, эндпоинты, MCP-инструменты, символические ссылки `ref`/`$alias`, операторы фильтрации и рецепты).
-   - `GET /.well-known/ai-plugin.json` (алиас `api/ai.php?action=discovery`) — стандартный дескриптор автообнаружения.
+---
+
+## 2. Machine-readable description and `manifest`
+
+### OpenAPI 3.1.0, single-link `/ai` onboarding and `manifest`
+
+1. **Single entry point (`/ai`) and `/llms.txt`**:
+   - `GET /ai` (or `/ai/`) — the public onboarding page for a browser, an LLM and web agents
+     (no secrets and no local server paths), containing 4 ready-made configuration tabs (MCP
+     HTTP, MCP Stdio, Chat Prompt, cURL), an optional local substitution of the token in the
+     browser (in memory only) and an interactive token test.
+   - `GET /ai?format=json` (or `Accept: application/json`) — machine-readable onboarding JSON.
+   - `GET /llms.txt` (and the cross-hosting `GET api/ai.php?action=llms_txt`) — a public compact
+     Markdown reference for LLMs and autonomous agents (protocol, endpoints, MCP tools,
+     symbolic references `ref`/`$alias`, filtering operators and recipes).
+   - `GET /.well-known/ai-plugin.json` (alias `api/ai.php?action=discovery`) — the standard
+     auto-discovery descriptor.
 2. **OpenAPI 3.1.0**:
-   - `GET api/ai.php?action=openapi` — публичная спецификация `3.1.0` (версия API `2.1.0`), работает на любом хостинге (**рекомендуемый основной URL**).
-   - `GET /openapi.json` — тот же документ, но только при активном rewrite (Docker / `router.php`); без него — `403`.
+   - `GET api/ai.php?action=openapi` — the public OpenAPI `3.1.0` specification
+     (`info.version` `2.0.0`), works on any hosting (**the recommended main URL**).
+   - `GET /openapi.json` — the same document, but only with an active rewrite (Docker /
+     `router.php`); without it — `403`.
 3. **MCP Server v2.1.0 (JSON-RPC 2.0)**:
-   - `POST /mcp` (или `api/mcp.php`) — согласование версий протокола (`2024-11-05`, `2025-03-26`, `2025-06-18`), **19 типизированных инструментов с `annotations`** (`readOnlyHint` / `idempotentHint` / `destructiveHint`): `get_manifest`, `get_schema`, `search_editor`, `get_context`, `list_records`, `get_record`, `get_references`, `analyze_scenario`, `analyze_map`, `get_map_screenshot`, `find_similar`, `validate_operations`, `preview_operations`, `apply_patch`, `propose_changes`, `copy_record`, `patch_json_record`, `get_history`, `manage_change_request`.
-   - Динамические `resources/list`, `resources/templates/list` и `resources/read`: `mrpg://manifest`, `mrpg://openapi`, `mrpg://llms.txt`, `mrpg://cookbook`, `mrpg://schema/<resource>`, `mrpg://context/<resource>/<id>`.
-   - 5 специализированных `prompts/*`: `create_mrpg_item`, `create_mrpg_quest_scene`, `safe_json_patch_edit`, `inspect_map_and_place_object`, `review_and_revise_request`.
-   - Инструмент `get_map_screenshot` возвращает нативный мультимодальный MCP-блок `type: "image"` (`image/png`) + компактные метаданные координат и построек.
-   - `node tools/mcp-stdio.mjs --url https://... --token esai_...` — stdio-мост для Claude Desktop, Codex CLI, Cursor, Windsurf и локальных клиентов (по умолчанию ходит на `/api/mcp.php`, поддерживает `--check` / `--health` для быстрой диагностики подключения, `--timeout <сек>` / `EDITOR_STUDIO_TIMEOUT` с таймаутом 30с по умолчанию и структурированными JSON-RPC ошибками `-32002`).
+   - `POST /mcp` (or `api/mcp.php`) — negotiation of protocol versions (`2024-11-05`,
+     `2025-03-26`, `2025-06-18`), **19 typed tools with `annotations`** (`readOnlyHint` /
+     `idempotentHint` / `destructiveHint`): `get_manifest`, `get_schema`, `search_editor`,
+     `get_context`, `list_records`, `get_record`, `get_references`, `analyze_scenario`,
+     `analyze_map`, `get_map_screenshot`, `find_similar`, `validate_operations`,
+     `preview_operations`, `apply_patch`, `propose_changes`, `copy_record`, `patch_json_record`,
+     `get_history`, `manage_change_request`.
+   - Dynamic `resources/list`, `resources/templates/list` and `resources/read`:
+     `mrpg://manifest`, `mrpg://openapi`, `mrpg://llms.txt`, `mrpg://cookbook`,
+     `mrpg://schema/<resource>`, `mrpg://context/<resource>/<id>`.
+   - 5 specialized `prompts/*`: `create_mrpg_item`, `create_mrpg_quest_scene`,
+     `safe_json_patch_edit`, `inspect_map_and_place_object`, `review_and_revise_request`.
+   - The tool `get_map_screenshot` returns a native multimodal MCP block `type: "image"`
+     (`image/png`) plus compact metadata of coordinates and structures.
+   - `node tools/mcp-stdio.mjs --url https://... --token esai_...` — a stdio bridge for Claude
+     Desktop, Codex CLI, Cursor, Windsurf and local clients (by default it calls
+     `/api/mcp.php`, supports `--check` / `--health` for a quick connection diagnostic,
+     `--timeout <seconds>` / `EDITOR_STUDIO_TIMEOUT` with a default timeout of 30 s and
+     structured JSON-RPC errors `-32002`).
 
-### Живой `manifest` (v2.1)
+### Live `manifest` (`api_version` `2.0`)
+
 ```http
 GET /editor-studio/api/ai.php?action=manifest
 ```
-После входа (Bearer-токеном или гостевой сессией) возвращает актуальное состояние:
-- `capabilities` и `discovery_urls`: поддерживаемые возможности (`model_agnostic`, `auto_resource_discovery`, `mcp_jsonrpc_2_0`, `mcp_tool_annotations`, `llms_txt`, `global_search`, `entity_context`, `batch_get`, `rich_filter_operators`, `sorting`, `symbolic_refs`, `self_healing_validation`, `change_request_lifecycle`, `bearer_tokens`, `scoped_rbac`, `patch_json_merge`, `copy_records`, `dangerous_confirmation_gate`, `optimistic_concurrency`, `idempotent_propose`, `scenario_analysis`, `scenario_corpus_dependency_check`, `similar_records_search`, `similar_records_create_warning`, `verify_before_propose`, `map_intelligence`, `map_screenshot_render`). Поле `recommended_workflow` внутри manifest фиксирует безопасный цикл `search_editor → get_context → analyze → similar → apply_patch → validate → preview → propose → manage_change_request`.
-- `auth`: роль (`guest` / `admin`), способ входа (`bearer_token` / `session`), активные `token_scopes` (`read`, `create`, `update`, `delete`), `granted_pages`, `direct_db_writes_allowed: false`.
-- `limits`: персональные лимиты аккаунта (`max_operations`, `max_pending`, `cooldown`, длина `nickname`/`message`, `max_scenario_bytes`).
-- `pagination`: `default_limit: 50`, `max_limit: 500`, `default_max_bytes: 524288`, `max_response_bytes: 2097152`.
-- `error_format`: единая схема ответа об ошибке.
-- `operation_types`: `create`, `update`, `copy`, `delete` (принимаются оба синонима ключа: `type` и `action`).
-- `temp_id_convention`: диапазон временных ID `2000000000..2000999999`.
-- `resources_summary` и `resources`: **полные схемы + примеры (`examples`) доступных ресурсов**, включая автоматически обнаруженные новые таблицы из `db-resources.php` (`auto_discovered: true`). Если нужен только компактный заголовок без схем, передайте `?include_schemas=0`.
-- `scenario_schema` и `map_schema`: допустимые `components`, события `on_*`, правила задержек/текста/координат, идентификаторы тайлов DDNet v4 (`tile * 32 + 16`).
+
+After login (with a Bearer token or a guest session) it returns the current state:
+
+- `capabilities` and `discovery_urls`: supported capabilities (`model_agnostic`,
+  `auto_resource_discovery`, `mcp_jsonrpc_2_0`, `mcp_tool_annotations`, `llms_txt`,
+  `global_search`, `entity_context`, `batch_get`, `rich_filter_operators`, `sorting`,
+  `symbolic_refs`, `self_healing_validation`, `change_request_lifecycle`, `bearer_tokens`,
+  `scoped_rbac`, `patch_json_merge`, `copy_records`, `dangerous_confirmation_gate`,
+  `optimistic_concurrency`, `idempotent_propose`, `scenario_analysis`,
+  `scenario_corpus_dependency_check`, `similar_records_search`,
+  `similar_records_create_warning`, `verify_before_propose`, `map_intelligence`,
+  `map_screenshot_render`). The `recommended_workflow` field inside the manifest fixes the
+  safe cycle `search_editor → get_context → analyze → similar → apply_patch → validate →
+  preview → propose → manage_change_request`.
+- `auth`: the role (`guest` / `admin`), the login method (`bearer_token` / `session`), the
+  active `token_scopes` (`read`, `create`, `update`, `delete`), `granted_pages`,
+  `direct_db_writes_allowed: false`.
+- `limits`: personal limits of the account (`max_operations`, `max_pending`, `cooldown`, the
+  length of `nickname`/`message`, `max_scenario_bytes`).
+- `pagination`: `default_limit: 50`, `max_limit: 500`, `default_max_bytes: 524288`,
+  `max_response_bytes: 2097152`.
+- `error_format`: the unified error response schema.
+- `operation_types`: `create`, `update`, `copy`, `delete` (both key synonyms are accepted:
+  `type` and `action`).
+- `temp_id_convention`: the range of temporary IDs `2000000000..2000999999`.
+- `resources_summary` and `resources`: **full schemas + examples (`examples`) of the available
+  resources**, including automatically discovered new tables from `db-resources.php`
+  (`auto_discovered: true`). If only a compact header without schemas is needed, pass
+  `?include_schemas=0`.
+- `scenario_schema` and `map_schema`: allowed `components`, `on_*` events, the rules of
+  delays/text/coordinates, DDNet v4 tile identifiers (`tile * 32 + 16`).
 
 ---
 
-## 3. Аутентификация: Scoped AI-токены и Гостевая сессия
+## 3. Authentication: scoped AI tokens and guest session
 
-### Вариант A (рекомендуется для AI/MCP): Scoped Bearer AI Token
-Администратор выпускает токен в разделе **Guest users** (`guests-editor.html` -> `New token`), привязывая его к гостевому аккаунту, пресету прав (`Read only` / `Content author` / `Full access` или произвольному набору `read`, `create`, `update`, `delete`) и, при желании, сужая список вкладок (`pages`) внутри уже выданных гостю. Сразу после выпуска модал показывает готовые к копированию конфиги (**MCP HTTP**, **MCP Stdio**, **Chat prompt**) с подставленным URL и токеном.
+### Option A (recommended for AI/MCP): scoped Bearer AI token
+
+The administrator issues a token in the **Guest users** section (`guests-editor.html` →
+`New token`), binding it to a guest account, to a permission preset (`Read only` /
+`Content author` / `Full access` or a custom set of `read`, `create`, `update`, `delete`) and,
+if desired, narrowing the list of tabs (`pages`) inside the ones already granted to the guest.
+Right after the issue the modal shows ready-to-copy configurations (**MCP HTTP**, **MCP
+Stdio**, **Chat prompt**) with the URL and the token filled in.
+
 ```http
 GET /editor-studio/api/ai.php?action=manifest
-Authorization: Bearer esai_<ваш_токен>
-```
-Токены работают как в REST API (`api/ai.php`, `api/change-requests.php`, `api/auth.php?action=status`), так и в MCP (`/mcp`, `tools/mcp-stdio.mjs`), не требуют cookie и `X-Editor-CSRF`, хранятся в SQLite в виде `sha256`-хеша и могут быть мгновенно отозваны. Проверить токен и подключение можно одной командой:
-```bash
-node tools/mcp-stdio.mjs --url https://your-host/editor-studio --token esai_<ваш_токен> --check
+Authorization: Bearer esai_<your_token>
 ```
 
-### Вариант B (браузерная сессия + CSRF)
+Tokens work both in the REST API (`api/ai.php`, `api/change-requests.php`,
+`api/auth.php?action=status`) and in MCP (`/mcp`, `tools/mcp-stdio.mjs`), do not require a
+cookie and `X-Editor-CSRF`, are stored in SQLite as a `sha256` hash and can be revoked
+instantly. The token and the connection can be checked with one command:
+
+```bash
+node tools/mcp-stdio.mjs --url https://your-host/editor-studio --token esai_<your_token> --check
+```
+
+### Option B (browser session + CSRF)
+
 ```http
 GET /editor-studio/api/auth.php?action=status
 ```
-Затем:
+
+Then:
+
 ```http
 POST /editor-studio/api/auth.php?action=guest_login
 Content-Type: application/json
@@ -79,65 +161,89 @@ X-Editor-CSRF: <csrf>
   "password": "your-guest-password"
 }
 ```
-В ответе вернётся `role: "guest"` и **обновлённый** `csrf` — для всех последующих cookie-`POST` запросов нужно использовать новый `csrf`.
+
+The response returns `role: "guest"` and an **updated** `csrf` — the new `csrf` must be used
+for all following cookie `POST` requests.
 
 ---
 
-## 4. Единый формат ответов и ошибок
+## 4. Unified response and error format
 
-Успешный ответ всегда содержит `"ok": true`.  
-Любая ошибка (включая `400`, `401`, `403`, `404`, `405`, `409`, `413`, `415`, `429`) возвращается в едином JSON-формате:
+A successful response always contains `"ok": true`.
+Any error (including `400`, `401`, `403`, `404`, `405`, `409`, `413`, `415`, `429`) is returned
+in a unified JSON format:
+
 ```json
 {
   "ok": false,
   "code": "quest_flags_conflict",
-  "error": "В операции #0: несовместимые взаимоисключающие флаги квеста: Tutorial, Type main.",
+  "error": "In operation #0: incompatible mutually exclusive quest flags: Tutorial, Type main.",
   "field": "Flags",
   "errors": [
     {
       "index": 0,
       "code": "quest_flags_conflict",
       "field": "Flags",
-      "message": "В операции #0: несовместимые взаимоисключающие флаги квеста: Tutorial, Type main."
+      "message": "In operation #0: incompatible mutually exclusive quest flags: Tutorial, Type main."
     }
   ]
 }
 ```
 
-| HTTP | Типовые `code` | Значение |
+The human-readable `error` and `message` texts in the example are translated: the server
+produces them in Russian. The `code` values are stable, and an agent should branch on them.
+
+| HTTP | Typical `code` | Meaning |
 |---|---|---|
-| `400` | `missing_action`, `missing_required_field`, `invalid_json`, `invalid_id`, `invalid_filter`, `unknown_field`, `unknown_filter_field`, `validation_failed`, `quest_flags_conflict`, `too_many_operations`, `invalid_filename` | Ошибка параметров запроса или валидации данных |
-| `401` | `auth_required`, `session_expired` | Сессия не авторизована |
-| `403` | `resource_forbidden`, `guest_forbidden`, `csrf_token`, `missing_origin`, `cross_origin_forbidden` | Доступ к ресурсу/действию запрещён или ошибка безопасности POST |
-| `404` | `unknown_resource`, `record_not_found`, `scenario_not_found`, `request_not_found` | Ресурс, запись, сценарий или запрос на изменение не найдены |
-| `405` | `method_not_allowed` | GET-метод вызван через POST или наоборот |
-| `409` | `version_conflict`, `base_hash_mismatch`, `request_not_pending`, `scenario_exists` | Конфликт версий, устаревший хеш сценария или заявка уже рассмотрена |
-| `413` | `payload_too_large` | Тело запроса превышает 2 МБ (или сценарий > 1 МБ) |
-| `415` | `unsupported_media_type` | `POST` отправлен без `Content-Type: application/json` |
-| `429` | `rate_limited`, `too_many_pending`, `queue_full` | Превышен лимит частоты (`Retry-After` в заголовке) или лимит активных заявок |
+| `400` | `missing_action`, `missing_required_field`, `invalid_json`, `invalid_id`, `invalid_filter`, `unknown_field`, `unknown_filter_field`, `validation_failed`, `quest_flags_conflict`, `too_many_operations`, `invalid_filename` | Error of request parameters or data validation |
+| `401` | `auth_required`, `session_expired` | The session is not authorized |
+| `403` | `resource_forbidden`, `guest_forbidden`, `csrf_token`, `missing_origin`, `cross_origin_forbidden` | Access to the resource/action is forbidden or a POST security error |
+| `404` | `unknown_resource`, `record_not_found`, `scenario_not_found`, `request_not_found` | The resource, record, scenario or change request was not found |
+| `405` | `method_not_allowed` | A GET method was called through POST or vice versa |
+| `409` | `version_conflict`, `base_hash_mismatch`, `request_not_pending`, `scenario_exists` | A version conflict, an outdated scenario hash or a request that was already reviewed |
+| `413` | `payload_too_large` | The request body exceeds 2 MB (or a scenario > 1 MB) |
+| `415` | `unsupported_media_type` | `POST` was sent without `Content-Type: application/json` |
+| `429` | `rate_limited`, `too_many_pending`, `queue_full` | The rate limit was exceeded (`Retry-After` in the header) or the limit of active requests |
 
 ---
 
-## 5. Пагинация, фильтрация и ограничение размера ответа
+## 5. Pagination, filtering and response size limit
 
-Все списочные методы (`list` для таблиц БД, `scenarios`, `maps`, справочников и `references?source=...`) поддерживают единый контракт:
-- `limit` (1..500, по умолчанию `50`; для справочников до `1000`);
-- `offset` (`>= 0`, по умолчанию `0`);
-- `max_bytes` (4096..2097152, по умолчанию `524288` = 512 КБ): мягкий бюджет сериализованного массива `rows`. Если очередная запись выведет ответ за бюджет, выборка останавливается (гарантируется возврат минимум 1 строки на страницу, чтобы `offset` всегда двигался вперёд);
-- Поля ответа: `total`, `limit`, `offset`, `has_more`, `next_offset` (`null`, если конец списка), `truncated` (`true`, если сработало ограничение `max_bytes`), `max_bytes`, `bytes`.
-- **Проекция полей (`fields`):** в `list` и `get` для таблиц БД можно перечислить только нужные колонки через запятую (`?fields=ID,Name,Type`). Первичный ключ добавляется автоматически; неизвестная колонка немедленно отклоняется (`400 unknown_field`).
-- **Компактное чтение сценариев (`summary_only=1`):** в `get&resource=scenarios&id=...&summary_only=1` возвращается мета-информация, `sha256` и структурная сводка `summary` без сырого тела `content`.
-- **Фильтрация и сортировка (`filter`, `sort`):**
-  - `search=...` (поиск подстроки по индексным/поисковым колонкам или метаданным сценария);
-  - `filter={"Col":"Val","Status":["A","B"],"Deleted":null,"Price":{"gte":100,"lt":1000},"Name":{"contains":"Sword"},"ScenarioData":{"not_null":true}}` — поддерживаются точные совпадения, `IS NULL`, `IN (...)` и объектные операторы `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `contains`, `prefix`, `like`, `in`, `is_null`, `not_null` (для `scenarios` поддерживаются `scenario_mode` и `valid_json`); при опечатке в имени колонки или оператора возвращается подсказка `did_you_mean`;
-  - `sort=-ID` / `sort=Name` — сортировка по любой разрешённой колонке (`-` перед именем означает `DESC`, по умолчанию `ASC`);
-  - либо плоские query-параметры `filter_key=...&filter_value=...` / `filter_values=a,b`.
+All list methods (`list` for database tables, `scenarios`, `maps`, reference books and
+`references?source=...`) support a unified contract:
 
-### Пример запроса с фильтрацией, проекцией и бюджетом байт
+- `limit` (1..500, `50` by default; up to `1000` for reference books);
+- `offset` (`>= 0`, `0` by default);
+- `max_bytes` (4096..2097152, `524288` = 512 KB by default): a soft budget of the serialized
+  `rows` array. If the next record would take the response beyond the budget, the selection
+  stops (at least 1 row per page is guaranteed, so that `offset` always moves forward);
+- Response fields: `total`, `limit`, `offset`, `has_more`, `next_offset` (`null` at the end of
+  the list), `truncated` (`true` if the `max_bytes` limit was hit), `max_bytes`, `bytes`.
+- **Field projection (`fields`):** in `list` and `get` for database tables only the needed
+  columns can be listed, comma-separated (`?fields=ID,Name,Type`). The primary key is added
+  automatically; an unknown column is rejected immediately (`400 unknown_field`).
+- **Compact reading of scenarios (`summary_only=1`):** in
+  `get&resource=scenarios&id=...&summary_only=1` meta-information, `sha256` and the structural
+  `summary` are returned without the raw `content` body.
+- **Filtering and sorting (`filter`, `sort`):**
+  - `search=...` (substring search over indexed/search columns or scenario metadata);
+  - `filter={"Col":"Val","Status":["A","B"],"Deleted":null,"Price":{"gte":100,"lt":1000},"Name":{"contains":"Sword"},"ScenarioData":{"not_null":true}}`
+    — exact matches, `IS NULL`, `IN (...)` and the object operators `eq`, `ne`, `gt`, `gte`,
+    `lt`, `lte`, `contains`, `prefix`, `like`, `in`, `is_null`, `not_null` are supported (for
+    `scenarios` also `scenario_mode` and `valid_json`); a typo in a column or operator name
+    returns the `did_you_mean` hint;
+  - `sort=-ID` / `sort=Name` — sorting by any allowed column (`-` before the name means `DESC`,
+    `ASC` by default);
+  - or the flat query parameters `filter_key=...&filter_value=...` / `filter_values=a,b`.
+
+### Example request with filtering, projection and a byte budget
+
 ```http
 GET /editor-studio/api/ai.php?action=list&resource=items&filter={"Type":"Quest"}&fields=ID,Name,Description&limit=20&offset=0&max_bytes=16384
 ```
-Ответ:
+
+Response:
+
 ```json
 {
   "ok": true,
@@ -158,104 +264,237 @@ GET /editor-studio/api/ai.php?action=list&resource=items&filter={"Type":"Quest"}
 
 ---
 
-## 6. Справочник методов `api/ai.php` и `api/change-requests.php`
+## 6. Reference of the methods of `api/ai.php` and `api/change-requests.php`
 
 ### `GET api/ai.php?action=resources[&resource=items]`
-Возвращает детальную схему одного разрешённого ресурса или карты всех разрешённых ресурсов.
 
-### `GET api/ai.php?action=search&q=<запрос>[&resources=items,quests,scenarios][&per_resource_limit=5]`
-Кросс-ресурсный поиск по всем разрешённым гостю таблицам БД, сценариям и картам за один вызов (MCP: `search_editor`). Убирает необходимость угадывать таблицу перед чтением; если передать числовой запрос (например, `q=42`), дополнительно ищет точные совпадения по первичным ключам. Возвращает ранжированный список `top_matches[]`, сгруппированные результаты `groups` по ресурсам и `searched_resources`.
+Returns the detailed schema of one allowed resource or the map of all allowed resources.
+
+### `GET api/ai.php?action=search&q=<query>[&resources=items,quests,scenarios][&per_resource_limit=5]`
+
+Cross-resource search over all database tables, scenarios and maps allowed to the guest in one
+call (MCP: `search_editor`). It removes the need to guess the table before reading; if a numeric
+query is passed (for example, `q=42`), it additionally looks for exact matches on primary keys.
+Returns the ranked list `top_matches[]`, the grouped results `groups` by resource and
+`searched_resources`.
 
 ### `GET api/ai.php?action=context&resource=<res>&id=<id>[&max_relations=25]`
-360°-снимок сущности и её окружения за один запрос (MCP: `get_context`, resource template `mrpg://context/{resource}/{id}`). Возвращает саму запись (`record`), разрешённые исходящие ссылки с именами (`outbound`), входящие связанные строки из разрешённых таблиц (например, для квеста — квестовые шаги `quest_bots` с именами ботов, награды/предметы, ссылки на мир и упоминания в `scenarios`; для мира — дома, гильддома, склады, данжи, квесты, NPC, мобы и ссылка на `map`) и предупреждение о неполных ссылках.
+
+A 360° snapshot of an entity and its surroundings in one request (MCP: `get_context`, resource
+template `mrpg://context/{resource}/{id}`). Returns the record itself (`record`), the allowed
+outgoing references with names (`outbound`), the incoming related rows from allowed tables (for
+example, for a quest — the quest steps `quest_bots` with bot names, rewards/items, references
+to the world and mentions in `scenarios`; for a world — houses, guild houses, warehouses,
+dungeons, quests, NPCs, mobs and the reference to `map`) and a warning about incomplete
+references.
 
 ### `GET api/ai.php?action=get`
-- **БД (одна запись или batch до 50 ID):** `?action=get&resource=quests&id=12&fields=ID,Name,WorldID,ScenarioData&include_references=1` или пакетно `?action=get&resource=items&ids=10,11,12&fields=ID,Name,Type` (возвращает `rows[]`, `found_ids[]`, `missing_ids[]`).
-- **Сценарий:** `?action=get&resource=scenarios&id=dungeon_gate.json&include_references=1` (или `&summary_only=1`)
-- **Карта DDNet v4:** `?action=get&resource=maps&world=1&include_entities=1&include_minimap=1&x=18736&y=1584`
-  Возвращает полные данные карты (а не только коллизии): размеры в тайлах/пикселях (`width_tiles * 32`), все слои (`game_layer`, `front_layer`, `switch_layer`, `tele_layer`, `speedup_layer`, `visual_layers` с категориями `architecture`/`interior`/`terrain`/`nature`/`water`/`props`/`sky_bg`, `quad_layers`, список тайлсетов `images`, `groups` с parallax, `map_info`), профиль рельефа `terrain` (композиция и высоты земли), распознанные постройки `structures` (`castle_or_guild_hall`, `house`, `shop_or_service`, `dungeon_or_ruins`, `cave_or_underground`, `building`) с bbox и числом этажей, именованные `#zone`/`#action_zone`/`#text`, коррелированные объекты БД `world_objects` (дома, гильддома, склады, эфиры, NPC, мобы, порталы, данжи) и расширенный `point_check` (`terrain_context` с крышей/полом/типом окружения и `nearest_standable_point`, перекрывающие визуальные слои `visual_layers_at_point`, `inside_structure`, `nearby_structures`, `nearby_objects`).
+
+- **Database (one record or a batch of up to 50 IDs):**
+  `?action=get&resource=quests&id=12&fields=ID,Name,WorldID,ScenarioData&include_references=1`
+  or in a batch `?action=get&resource=items&ids=10,11,12&fields=ID,Name,Type` (returns
+  `rows[]`, `found_ids[]`, `missing_ids[]`).
+- **Scenario:** `?action=get&resource=scenarios&id=dungeon_gate.json&include_references=1`
+  (or `&summary_only=1`).
+- **DDNet v4 map:** `?action=get&resource=maps&world=1&include_entities=1&include_minimap=1&x=18736&y=1584`
+
+  Returns the full map data (not only collisions): sizes in tiles/pixels
+  (`width_tiles * 32`), all layers (`game_layer`, `front_layer`, `switch_layer`, `tele_layer`,
+  `speedup_layer`, `visual_layers` with the categories
+  `architecture`/`interior`/`terrain`/`nature`/`water`/`props`/`sky_bg`, `quad_layers`, the
+  list of tilesets `images`, `groups` with parallax, `map_info`), the terrain profile
+  `terrain` (composition and ground heights), the recognized `structures`
+  (`castle_or_guild_hall`, `house`, `shop_or_service`, `dungeon_or_ruins`,
+  `cave_or_underground`, `building`) with bbox and the number of floors, the named
+  `#zone`/`#action_zone`/`#text`, the correlated database objects `world_objects` (houses,
+  guild houses, warehouses, aethries, NPCs, mobs, portals, dungeons) and the extended
+  `point_check` (`terrain_context` with the roof/floor/environment type and
+  `nearest_standable_point`, the overlapping visual layers `visual_layers_at_point`,
+  `inside_structure`, `nearby_structures`, `nearby_objects`).
 
 ### `GET api/ai.php?action=references`
-- По конкретной записи или файлу сценария: `?action=references&resource=items&id=10` (исходящие и входящие ссылки только по разрешённым гостю таблицам и сценариям).
-- По справочнику: `?action=references&source=attributes&search=Str&limit=50`.
-- Без параметров: полный граф зависимостей схемы между доступными ресурсами.
+
+- For a specific record or scenario file: `?action=references&resource=items&id=10` (outgoing
+  and incoming references only over the tables and scenarios allowed to the guest).
+- For a reference book: `?action=references&source=attributes&search=Str&limit=50`.
+- Without parameters: the full dependency graph of the schema between the available resources.
 
 ### `GET api/ai.php?action=analyze[&resource=scenarios|maps][&id=file.json | &world=1]`
-Глубокий анализ сценариев или карт (read-only, `scope: read`):
-- **Сценарии (`resource=scenarios`):**
-  - **Один файл** (`&id=dungeon_gate.json`): `summary` (шаги/события), инвентарь компонентов `components` (`type`, `count`, `steps`, `status`: `known` | `legacy` | `unknown`), `unknown_component_types`, типобезопасные исходящие `references` с проверкой существования в БД (`exists`, `label`), агрегированные `dependencies` по таблицам (refs/unique/missing) и флаг `dependency_ok`, входящие ссылки `inbound` (кто ссылается на сценарий, включая `items.Data.use_scenario.name`), а также `reuse` — другие сценарии, использующие те же типы компонентов (для переиспользования логики вместо дублирования). Ответ содержит `baseHash` (SHA-256) для последующего `propose`.
-  - **Весь каталог** (без `&id=`): сводка `mode=corpus` — `scanned` / `truncated` (до 200 файлов), невалидные JSON (`invalid` с `parse_error`), гистограмма `components` (в каких скольки сценариях встречается каждый тип), `reference_total` и отчёт `missing_references` (до 100 строк: `filename`, `path`, `target`, `id`) по всем ссылкам сценариев на ботов/предметы/миры/квесты — готовая карта битых зависимостей. Параметр `search` фильтрует файлы теми же полями, что и `list`.
-- **Карты (`resource=maps`):** `?action=analyze&resource=maps&world=1[&target=guild_house:1|house:1|zone:1|spawn|overview][&structure_kind=castle_or_guild_hall|house|...][&x=...&y=...&radius=...][&compact=1]` (или `&path=main.map`, MCP-инструмент `analyze_map`).
-  Возвращает структурный и семантический разбор карты: классификацию визуальных слоёв и тайлсетов, профиль рельефа (`terrain.elevation_profile`), каталог распознанных построек (`structures.items` с типом `castle_or_guild_hall` / `house` / `shop_or_service` / `dungeon_or_ruins` / `cave_or_underground` / `building`, координатами и привязанными объектами БД), именованные зоны, контекст точки (`point_check` + `nearest_standable_point`) и семантическую ASCII-миникарту выбранной области (`region_analysis.semantic_minimap`).
-Для записей БД (боты, предметы, миры) используйте `references`.
+
+Deep analysis of scenarios or maps (read-only, `scope: read`):
+
+- **Scenarios (`resource=scenarios`):**
+  - **One file** (`&id=dungeon_gate.json`): `summary` (steps/events), the inventory of
+    components `components` (`type`, `count`, `steps`, `status`: `known` | `legacy` |
+    `unknown`), `unknown_component_types`, type-safe outgoing `references` with an existence
+    check in the database (`exists`, `label`), aggregated `dependencies` by table
+    (refs/unique/missing) and the `dependency_ok` flag, the incoming references `inbound` (who
+    references the scenario, including `items.Data.use_scenario.name`), and `reuse` — other
+    scenarios that use the same component types (to reuse logic instead of duplicating it). The
+    response contains `baseHash` (SHA-256) for the following `propose`.
+  - **The whole directory** (without `&id=`): the summary `mode=corpus` — `scanned` /
+    `truncated` (up to 200 files), invalid JSON (`invalid` with `parse_error`), the histogram
+    `components` (in how many scenarios every type occurs), `reference_total` and the report
+    `missing_references` (up to 100 rows: `filename`, `path`, `target`, `id`) for all
+    references of scenarios to bots/items/worlds/quests — a ready map of broken dependencies.
+    The `search` parameter filters the files by the same fields as `list`.
+- **Maps (`resource=maps`):**
+  `?action=analyze&resource=maps&world=1[&target=guild_house:1|house:1|zone:1|spawn|overview][&structure_kind=castle_or_guild_hall|house|...][&x=...&y=...&radius=...][&compact=1]`
+  (or `&path=main.map`, MCP tool `analyze_map`).
+
+  Returns a structural and semantic analysis of the map: the classification of visual layers
+  and tilesets, the terrain profile (`terrain.elevation_profile`), the catalog of recognized
+  structures (`structures.items` with the type `castle_or_guild_hall` / `house` /
+  `shop_or_service` / `dungeon_or_ruins` / `cave_or_underground` / `building`, coordinates and
+  bound database objects), the named zones, the context of the point (`point_check` +
+  `nearest_standable_point`) and the semantic ASCII minimap of the selected area
+  (`region_analysis.semantic_minimap`).
+
+For database records (bots, items, worlds) use `references`.
 
 ### `GET api/ai.php?action=map_screenshot&world=<id>[&target=overview][&mode=hybrid|visual|schematic][&format=json|png]`
-Серверный рендер PNG-скриншота карты или конкретной постройки/области (read-only, `scope: read`; MCP-инструмент `get_map_screenshot`):
-- **Режимы (`mode`):**
-  - `hybrid` (по умолчанию) — реальный визуальный рендер тайлсетов (встроенных RGBA и внешних `data/mapres/*.png`) и квадов карты + полупрозрачные контуры построек/домов/замков, подписи, маркеры спавна/объектов БД и линейка координат;
-  - `visual` — чистый игровой визуальный вид без схематичных оверлеев;
-  - `schematic` — структурно-коллизионная схема (земля, стены построек, интерьеры, пещеры, вода, смерть, дома, сервисы, спавны, объекты БД).
-- **Область кадра (`target` или координаты):** `overview`, `spawn`, `guild_house:<id>`, `house:<id>`, `zone:<num|name>`, `structure:<id>`, `warehouse:<id>`, `aether:<id>`, либо `x`/`y`/`radius` (`radius_tiles`), `x0..y1`, `tx0..ty1`; опционально `highlight_x`/`highlight_y` (красный прицел на точке), `width` (256..1600), `height` (256..1200), `show_grid`, `show_structures`, `show_labels`, `show_objects`, `show_collision`.
-- **Формат (`format`):** `json` (возвращает `image_base64`, `data_uri`, `viewport`, `coordinate_mapping` с точной формулой пересчёта пикселей изображения в мировые координаты MRPG и список видимых построек/зон) или `png` (отдаёт бинарный `Content-Type: image/png` + заголовок `X-Map-Viewport`). Через MCP `get_map_screenshot` изображение возвращается нативным мультимодальным блоком `type: "image"` (`image/png`) без дублирования base64 в тексте.
+
+Server-side rendering of a PNG screenshot of the map or of a specific structure/area
+(read-only, `scope: read`; MCP tool `get_map_screenshot`):
+
+- **Modes (`mode`):**
+  - `hybrid` (default) — a real visual render of the tilesets (built-in RGBA and external
+    `data/mapres/*.png`) and of the map quads + semi-transparent outlines of structures/houses/
+    castles, labels, markers of spawns/database objects and a coordinate ruler;
+  - `visual` — the pure in-game visual look without schematic overlays;
+  - `schematic` — a structural and collision scheme (ground, walls of structures, interiors,
+    caves, water, death, houses, services, spawns, database objects).
+- **Frame area (`target` or coordinates):** `overview`, `spawn`, `guild_house:<id>`,
+  `house:<id>`, `zone:<num|name>`, `structure:<id>`, `warehouse:<id>`, `aether:<id>`, or
+  `x`/`y`/`radius` (`radius_tiles`), `x0..y1`, `tx0..ty1`; optionally `highlight_x`/
+  `highlight_y` (a red crosshair on the point), `width` (256..1600), `height` (256..1200),
+  `show_grid`, `show_structures`, `show_labels`, `show_objects`, `show_collision`.
+- **Format (`format`):** `json` (returns `image_base64`, `data_uri`, `viewport`,
+  `coordinate_mapping` with the exact formula for converting image pixels into MRPG world
+  coordinates and the list of visible structures/zones) or `png` (returns binary
+  `Content-Type: image/png` + the header `X-Map-Viewport`). Through MCP
+  `get_map_screenshot` the image is returned as a native multimodal block `type: "image"`
+  (`image/png`) without duplicating base64 in the text.
 
 ### `GET api/ai.php?action=similar&resource=<res>&name=<Name>[&limit=5]`
-Поиск похожих **существующих** записей до создания новой (анти-дубли, read-only). Работает по любой таблице БД с человекочитаемой колонкой (`items`, `quests`, `bots_npc`, `worlds`, …) и по справочникам (`skills`, `attributes`, …). Скоринг — Dice-коэффициент по биграммам нормализованного текста (lowercase, «ё»→«е», без пунктуации) + бонус за вхождение; регистронезависим. Ответ: `candidates: [{id, label, score, score_percent}]` (по убыванию score), `scanned` (сколько строк просмотрено предфильтром), `threshold`. Ресурсы без колонки-названия (например, `quest_bots`) возвращают пустой список.
-Дополнительно `validate`/`preview`/`propose` при `create` автоматически добавляют в `warnings` запись `similar_records_found` со списком похожих записей (score ≥ 62%) — агент обязан сверить их перед отправкой заявки.
+
+Search for similar **existing** records before creating a new one (anti-duplicates, read-only).
+It works with any database table that has a human-readable column (`items`, `quests`,
+`bots_npc`, `worlds`, …) and with reference books (`skills`, `attributes`, …). Scoring is the
+Dice coefficient over bigrams of the normalized text (lowercase, no punctuation, the Russian
+letter "yo" U+0451 is folded to "ye" U+0435) plus
+a bonus for containment; case-insensitive. Response: `candidates: [{id, label, score,
+score_percent}]` (by descending score), `scanned` (how many rows the prefilter looked at),
+`threshold`. Resources without a name column (for example, `quest_bots`) return an empty list.
+
+In addition, `validate`/`preview`/`propose` on `create` automatically add the entry
+`similar_records_found` with the list of similar records (score ≥ 62%) to `warnings` — the
+agent must compare them before sending the request.
 
 ### `POST api/ai.php?action=apply_patch`
-**Verify-before-propose** (read-only, никаких записей в БД/SQLite/файлы; `scope: read`): прогоняет ровно ту же валидацию, что и `propose`, затем возвращает исходную запись/файл и объединённый результат.
-Тело: `{ "resource": "items", "id": 142, "patch_json": { "Data": { "bonus": { "strength": 8 } } }, "expected_before": { "Name": "Old Sword" } }`
-(для сценария: `{ "resource": "scenarios", "filename": "guard_intro.json", "patch_json": {"scenario_mode": "universal"}, "baseHash": "<sha256>" }`).
-Ответ при успехе: `before`, `after`/`record`, `diff` (попольный для БД, `scenario_json_diff` для сценария), `changed_fields`, `noop`, `sha256_before`/`summary_after` (для сценариев), `normalized_operation`, `warnings`. При невалидном патче — те же `errors[]` / `code`, что вернул бы `propose`, со статусом `400|403|409`.
-Порядок применения операции идентичен `propose`: сначала читается актуальная запись, затем `patch_json` (RFC 7396) накладывается поверх неё. Используйте этот шаг **между `get` и `propose`**: если `noop` или патч невалиден — исправьте до отправки.
+
+**Verify-before-propose** (read-only, no writes to the database/SQLite/files; `scope: read`):
+runs exactly the same validation as `propose`, then returns the original record/file and the
+merged result.
+
+Body: `{ "resource": "items", "id": 142, "patch_json": { "Data": { "bonus": { "strength": 8 } } }, "expected_before": { "Name": "Old Sword" } }`
+(for a scenario: `{ "resource": "scenarios", "filename": "guard_intro.json", "patch_json": {"scenario_mode": "universal"}, "baseHash": "<sha256>" }`).
+
+Response on success: `before`, `after`/`record`, `diff` (field by field for the database,
+`scenario_json_diff` for a scenario), `changed_fields`, `noop`, `sha256_before`/`summary_after`
+(for scenarios), `normalized_operation`, `warnings`. On an invalid patch — the same `errors[]` /
+`code` that `propose` would return, with the status `400|403|409`.
+
+The order of applying the operation is identical to `propose`: first the current record is
+read, then `patch_json` (RFC 7396) is applied on top of it. Use this step **between `get` and
+`propose`**: if `noop` or the patch is invalid — fix it before sending.
 
 ### `POST api/ai.php?action=validate`
-Полная проверка массива `operations` (БД-схемы, JSON-поля, enum, длины, уникальность, конфликт флагов квестов, проверка имён и структуры сценариев `steps` / `on_*`, проверка ссылок и `tempId` `2000000000..2000999999`, проверка `baseHash`). **Ничего не изменяет** и **не тратит cooldown**. При `create`-операциях дополнительно автоматически ищет похожие существующие записи и добавляет предупреждение `similar_records_found` (см. `action=similar`).
+
+Full check of the `operations` array (database schemas, JSON fields, enums, lengths,
+uniqueness, quest flag conflicts, check of scenario names and structure `steps` / `on_*`, check
+of references and `tempId` `2000000000..2000999999`, check of `baseHash`). **Changes nothing**
+and **does not spend the cooldown**. For `create` operations it additionally looks for similar
+existing records automatically and adds the warning `similar_records_found` (see
+`action=similar`).
 
 ### `POST api/ai.php?action=preview`
-Dry-run анализ: прогоняет всю валидацию + вычисляет постраничный и попольный `diff`, проверяет `before`, затрагиваемые связи и предупреждения (например, удаление используемого объекта или смену уже существующего сценария). Не записывает в БД/SQLite.
+
+Dry-run analysis: runs the whole validation + calculates the per-row and per-field `diff`,
+checks `before`, the affected relations and warnings (for example, the deletion of an object
+that is in use or the change of an already existing scenario). Does not write to the
+database/SQLite.
 
 ### `POST api/ai.php?action=propose`
-Создаёт новую заявку в SQLite (`status: "pending"`, `version: 1`) либо **обновляет ожидающую заявку** того же гостя (`request_id` + `version`).
 
-### Сопровождение заявки через `api/ai.php` / MCP `manage_change_request` и `api/change-requests.php`
-Агент может вести весь жизненный цикл своих заявок прямо через единый AI API и MCP-инструмент `manage_change_request` (`list` | `get` | `reply` | `withdraw`):
-- `GET api/ai.php?action=history` — список своих заявок (`requests[]`) и журнал аудита;
-- `GET api/ai.php?action=request&id=cr_...[&include_messages=1]` — детальный статус заявки, её операции и сообщения обсуждения с администратором;
-- `POST api/ai.php?action=request_reply` (`{ "id": "cr_...", "text": "..." }`, scope `create` или `update`) — ответить в тред своей заявки;
-- `POST api/ai.php?action=request_withdraw` (`{ "id": "cr_..." }`, scope `update` или `delete`) — отозвать ещё не рассмотренную (`pending`) заявку.
-Для веб-интерфейса также доступны аналогичные методы `api/change-requests.php` (`mine`, `get`, `messages`, `message`, `mark_read`, `withdraw`).
+Creates a new request in SQLite (`status: "pending"`, `version: 1`) or **updates a pending
+request** of the same guest (`request_id` + `version`).
+
+### Maintaining a request through `api/ai.php` / MCP `manage_change_request` and `api/change-requests.php`
+
+The agent can run the whole lifecycle of its requests directly through the unified AI API and
+the MCP tool `manage_change_request` (`list` | `get` | `reply` | `withdraw`):
+
+- `GET api/ai.php?action=history` — the list of own requests (`requests[]`) and the audit log;
+- `GET api/ai.php?action=request&id=cr_...[&include_messages=1]` — the detailed status of the
+  request, its operations and the discussion messages with the administrator;
+- `POST api/ai.php?action=request_reply` (`{ "id": "cr_...", "text": "..." }`, scope `create`
+  or `update`) — reply in the thread of own request;
+- `POST api/ai.php?action=request_withdraw` (`{ "id": "cr_..." }`, scope `update` or `delete`)
+  — withdraw a request that has not been reviewed yet (`pending`).
+
+For the web interface the analogous methods of `api/change-requests.php` are also available
+(`mine`, `get`, `messages`, `message`, `mark_read`, `withdraw`).
 
 ---
 
-## 7. Сквозной сценарий работы AI-агента (End-to-End)
+## 7. End-to-end workflow of an AI agent
 
-Ниже показана полная последовательность от первого подключения до отправки исправленного многошагового пакета и его доработки после замечания администратора.
+Below is the full sequence from the first connection to sending a corrected multi-step batch
+and revising it after the administrator's remark.
 
-### Шаг 1. Изучить контракт и получить сессию
-1. Прочитать контракт без входа: `GET api/ai.php?action=openapi`.
-2. Получить начальный `csrf`: `GET api/auth.php?action=status`.
-3. Войти как гость: `POST api/auth.php?action=guest_login` (с заголовками `Origin` и `X-Editor-CSRF`), сохранить новый `csrf` из ответа.
-4. Загрузить живые права и схемы: `GET api/ai.php?action=manifest`.
+### Step 1. Study the contract and get a session
 
-### Шаг 2. Изучить сценарии и похожие записи, затем прочитать объекты
-1. **Анализ сценариев** (структура, зависимости, переиспользование компонентов):
-   `GET api/ai.php?action=analyze&resource=scenarios` — сводка по всему каталогу (гистограмма компонентов, `missing_references` по ботам/предметам/мирам/квестам, невалидные JSON);
-   `GET api/ai.php?action=analyze&resource=scenarios&id=guard_intro.json` — глубокий разбор одного файла (инвентарь `components` со статусами `known/legacy/unknown`, разрешённые `references`, `dependencies` с `missing`, входящие `inbound`, `reuse` — сценарии с теми же компонентами). Используйте найденные компоненты вместо создания новых с нуля.
-2. **Поиск похожих** перед созданием предмета (анти-дубли):
-   `GET api/ai.php?action=similar&resource=items&name=Ключ Стражника` — кандидаты с `score_percent`; если похожие существуют, дополните заявку или переиспользуйте их. (Валидация также добавит `similar_records_found` в `warnings` автоматически.)
-3. Найти целевого квестового бота и сценарий с помощью `fields` и `search`:
-   `GET api/ai.php?action=list&resource=quest_bots&search=Стражник&fields=ID,Name,QuestID,ScenarioData`
-4. Получить детальную запись и входящие/исходящие связи:
+1. Read the contract without login: `GET api/ai.php?action=openapi`.
+2. Get the initial `csrf`: `GET api/auth.php?action=status`.
+3. Log in as a guest: `POST api/auth.php?action=guest_login` (with the headers `Origin` and
+   `X-Editor-CSRF`), save the new `csrf` from the response.
+4. Load the live permissions and schemas: `GET api/ai.php?action=manifest`.
+
+### Step 2. Study the scenarios and similar records, then read the objects
+
+1. **Scenario analysis** (structure, dependencies, reuse of components):
+   - `GET api/ai.php?action=analyze&resource=scenarios` — the summary for the whole directory
+     (histogram of components, `missing_references` for bots/items/worlds/quests, invalid JSON);
+   - `GET api/ai.php?action=analyze&resource=scenarios&id=guard_intro.json` — a deep analysis of
+     one file (the inventory `components` with the statuses `known/legacy/unknown`, the allowed
+     `references`, `dependencies` with `missing`, the incoming `inbound`, `reuse` — scenarios
+     with the same components). Use the found components instead of creating new ones from
+     scratch.
+2. **Search for similar records** before creating an item (anti-duplicates):
+   `GET api/ai.php?action=similar&resource=items&name=Guardian Key` — candidates with
+   `score_percent`; if similar records exist, extend the request or reuse them. (The validation
+   will also add `similar_records_found` to `warnings` automatically.)
+3. Find the target quest bot and the scenario with `fields` and `search`:
+   `GET api/ai.php?action=list&resource=quest_bots&search=Guardian&fields=ID,Name,QuestID,ScenarioData`
+4. Get the detailed record and the incoming/outgoing relations:
    `GET api/ai.php?action=get&resource=quest_bots&id=5&include_references=1`
-5. Прочитать связанный файл сценария и запомнить его `sha256` как будущий `baseHash`:
+5. Read the related scenario file and remember its `sha256` as the future `baseHash`:
    `GET api/ai.php?action=get&resource=scenarios&id=guard_intro.json&include_references=1`
-6. Проверить координаты спавна или портала на карте мира:
+6. Check the coordinates of the spawn or the portal on the world map:
    `GET api/ai.php?action=get&resource=maps&world=1&x=1040&y=784`
-   Например, агент обнаруживает: `guard_intro.json` ссылается на несуществующий `item_id: 99999`, а у квеста не хватает нового ключевого предмета.
 
-### Шаг 3. Подготовить многошаговый пакет изменений с символическими ссылками `ref` / `$alias` (или `tempId`) и `baseHash`
-Вместо ручного подбора чисел `2000000001..` можно указать `"ref": "guard_key"` на операции `create`/`copy` и ссылаться на неё как `"$guard_key"` в `data` или `patch_json` любых последующих операций пакета (включая вложенные JSON-объекты и сценарии). Сервер автоматически назначит детерминированный `tempId`, выполнит подстановку и вернёт карту `resolved_refs: { "guard_key": 2000000001 }`. Явные `tempId` по-прежнему полностью поддерживаются:
+   For example, the agent discovers: `guard_intro.json` references a non-existent
+   `item_id: 99999`, and the quest lacks the new key item.
+
+### Step 3. Prepare a multi-step batch of changes with symbolic references `ref` / `$alias` (or `tempId`) and `baseHash`
+
+Instead of picking the numbers `2000000001..` by hand, you can specify `"ref": "guard_key"` on
+a `create`/`copy` operation and reference it as `"$guard_key"` in `data` or `patch_json` of any
+following operations of the batch (including nested JSON objects and scenarios). The server
+automatically assigns a deterministic `tempId`, performs the substitution and returns the map
+`resolved_refs: { "guard_key": 2000000001 }`. Explicit `tempId`s are still fully supported:
+
 ```json
 {
   "operations": [
@@ -264,8 +503,8 @@ Dry-run анализ: прогоняет всю валидацию + вычис�
       "action": "create",
       "ref": "guard_key",
       "data": {
-        "Name": "Ключ Стражника",
-        "Description": "Открывает ворота цитадели.",
+        "Name": "Guardian Key",
+        "Description": "Opens the citadel gate.",
         "Group": "Quest",
         "Type": "Default",
         "Data": { "Icon": 14 }
@@ -283,7 +522,7 @@ Dry-run анализ: прогоняет всю валидацию + вычис�
             {
               "id": "start",
               "components": [
-                { "type": "message", "delay": 0, "chat": "Возьми ключ и открой ворота!" },
+                { "type": "message", "delay": 0, "chat": "Take the key and open the gate!" },
                 { "type": "check_has_item", "item_id": "$guard_key", "required": 1, "remove": false }
               ]
             }
@@ -294,24 +533,38 @@ Dry-run анализ: прогоняет всю валидацию + вычис�
   ]
 }
 ```
-При валидации (`validate`), предпросмотре (`preview`) и отправке (`propose`) ошибки содержат самовосстанавливающие подсказки (`did_you_mean`, `allowed`, `expected_type`, `default`, `hint`), чтобы агент исправлял опечатки и схемы за одну итерацию. При одобрении заявки администратором (`approve`) движок автоматически создаст запись в `tw_items_list`, получит её реальный автоинкрементный `ID` (например, `142`) и подменит временный ID внутри `guard_intro.json` перед записью на диск — в рамках единой защищённой транзакции с откатом файла при сбое.
 
-### Шаг 4. Проверить через `validate`
+During validation (`validate`), preview (`preview`) and sending (`propose`) the errors contain
+self-healing hints (`did_you_mean`, `allowed`, `expected_type`, `default`, `hint`), so that the
+agent fixes typos and schemas in one iteration. When the administrator approves the request
+(`approve`), the engine automatically creates the record in `tw_items_list`, gets its real
+auto-increment `ID` (for example, `142`) and substitutes the temporary ID inside
+`guard_intro.json` before writing to disk — within one protected transaction with a rollback of
+the file on failure.
+
+### Step 4. Check with `validate`
+
 ```http
 POST /editor-studio/api/ai.php?action=validate
 Content-Type: application/json
 Origin: http://127.0.0.1:8080
-X-Editor-CSRF: <новый_csrf>
+X-Editor-CSRF: <new_csrf>
 ```
-Если `"valid": false` — исправить операции по точным кодам `errors[].index`, `errors[].code`, `errors[].field`. Если в `warnings` есть `similar_records_found` — проверьте `similar[]` и убедитесь, что объекты не дублируются.
 
-### Шаг 5. Проверить патч серверно (`apply_patch`) и diff пакета (`preview`)
-Сначала **read-only** проверка каждого точечного `patch_json` против актуальной записи/файла (ничего не записывается, cooldown не тратится):
+If `"valid": false` — fix the operations by the exact codes `errors[].index`, `errors[].code`,
+`errors[].field`. If `warnings` contains `similar_records_found` — check `similar[]` and make
+sure that the objects are not duplicated.
+
+### Step 5. Check the patch on the server (`apply_patch`) and the diff of the batch (`preview`)
+
+First a **read-only** check of every point `patch_json` against the current record/file
+(nothing is written, the cooldown is not spent):
+
 ```http
 POST /editor-studio/api/ai.php?action=apply_patch
 Content-Type: application/json
 Origin: http://127.0.0.1:8080
-X-Editor-CSRF: <новый_csrf>
+X-Editor-CSRF: <new_csrf>
 
 {
   "resource": "scenarios",
@@ -320,50 +573,86 @@ X-Editor-CSRF: <новый_csrf>
   "baseHash": "4e1243bd22c66e76c2ba9eddc1f91394e57f9f83..."
 }
 ```
-Ответ: `before`/`after`, `diff` по путям JSON, `changed_fields`, `noop`, `summary_after` и те же `errors[]`, что вернул бы `propose` (патч применяется сервером к актуальным данным — клиентский merge не нужен). Если `noop: true` или патч невалиден — исправьте до отправки.
-Затем dry-run всего пакета (`analysis.items[].diff`, затронутые связи, `warnings`):
+
+Response: `before`/`after`, `diff` by JSON paths, `changed_fields`, `noop`, `summary_after` and
+the same `errors[]` that `propose` would return (the patch is applied by the server to the
+current data — a client-side merge is not needed). If `noop: true` or the patch is invalid —
+fix it before sending.
+
+Then a dry-run of the whole batch (`analysis.items[].diff`, affected relations, `warnings`):
+
 ```http
 POST /editor-studio/api/ai.php?action=preview
 Content-Type: application/json
 Origin: http://127.0.0.1:8080
-X-Editor-CSRF: <новый_csrf>
+X-Editor-CSRF: <new_csrf>
 ```
-Убедиться по `analysis.items[].diff` и `warnings`, что не задеты лишние поля и ссылки согласованы.
 
-### Шаг 6. Отправить заявку через `propose`
+Make sure by `analysis.items[].diff` and `warnings` that no extra fields are touched and that
+the references are consistent.
+
+### Step 6. Send the request through `propose`
+
 ```http
 POST /editor-studio/api/ai.php?action=propose
 Content-Type: application/json
 Origin: http://127.0.0.1:8080
-X-Editor-CSRF: <новый_csrf>
+X-Editor-CSRF: <new_csrf>
 
 {
-  "message": "Исправлена битая ссылка в guard_intro.json: создан предмет Ключ Стражника.",
+  "message": "Fixed a broken reference in guard_intro.json: created the item Guardian Key.",
   "idempotency_key": "ai-fix-guard-intro-2026-11-27",
   "operations": [ ... ]
 }
 ```
-Ответ содержит `request.id` (например, `cr_7c1d...`) и `request.version: 1`. Повтор того же HTTP-запроса с тем же `idempotency_key` вернёт ту же заявку с `"duplicate": true`.
 
-### Шаг 7. Отследить ответ администратора и доработать черновик
-1. Проверить сообщения: `GET api/change-requests.php?action=messages&id=cr_7c1d...`.
-2. Если администратор попросил поправить текст или параметры (пока `status === "pending"`), отправить обновлённый пакет через тот же `propose`, передав `request_id` и текущий `version`:
+The response contains `request.id` (for example, `cr_7c1d...`) and `request.version: 1`. A
+repeat of the same HTTP request with the same `idempotency_key` returns the same request with
+`"duplicate": true`.
+
+### Step 7. Track the administrator's answer and revise the draft
+
+1. Check the messages: `GET api/change-requests.php?action=messages&id=cr_7c1d...`.
+2. If the administrator asked to correct the text or the parameters (while
+   `status === "pending"`), send the updated batch through the same `propose`, passing
+   `request_id` and the current `version`:
+
 ```json
 {
   "request_id": "cr_7c1d...",
   "version": 1,
-  "message": "Уточнено описание предмета по замечанию администратора.",
+  "message": "Clarified the item description after the administrator's remark.",
   "operations": [ ... ]
 }
 ```
-Если за время подготовки заявку уже изменили, сервер вернёт `409` (`code: "version_conflict"`, `version: 2`); если заявку уже одобрили/отклонили — `409` (`code: "request_not_pending"`). После повторного `propose` (`revised: true`, `version: 2`) заявка готова к финальному одобрению администратором в `change-requests.html`.
+
+If the request was already changed while the batch was being prepared, the server returns `409`
+(`code: "version_conflict"`, `version: 2`); if the request was already approved/rejected —
+`409` (`code: "request_not_pending"`). After a repeated `propose` (`revised: true`,
+`version: 2`) the request is ready for the final approval by the administrator in
+`change-requests.html`.
 
 ---
 
-## 8. Безопасное улучшение данных (`patch_json`, `copy`, `expected_before`, `confirm_dangerous`, `history`)
+## 8. Safe data improvement (`patch_json`, `copy`, `expected_before`, `confirm_dangerous`, `history`)
 
-- **Частичное обновление JSON без потери данных (`patch_json`)**: при `type: "update"` (или `action: "update"`) передайте `patch_json: {"Data": {"bonus": {"strength": 8}}}` для таблиц БД или `patch_json: {"scenario_mode": "universal"}` для `scenarios` — сервер применит RFC 7396 JSON Merge Patch поверх актуальной записи в БД/диске, сохранив все нетронутые поля, шаги и триггеры.
-- **Копирование существующих объектов (`type: "copy"`)**: укажите `source_id` (для БД) или `source_filename` + новый `filename` (для сценариев), а также опциональные `data` / `patch_json` для точечных отличий — сервер клонирует запись в новую операцию `create`.
-- **Оптимистичная проверка записей БД (`expected_before`)**: передайте `expected_before: {"Name": "Old Sword"}` на `update`/`delete` — если запись уже была изменена в БД, операция отклонится с `409 version_conflict`.
-- **Защита от опасных изменений (`confirm_dangerous`)**: удаление (`delete`), очистка непустых JSON-полей, удаление непустых секций сценария, изменение критических ресурсов (`worlds`, `dungeons`, `vouchers`) и пакеты > 10 операций помечаются флагом `requires_confirmation: true` и списком `dangerous_actions`. Чтобы отправить такую заявку в `propose`, необходимо явно передать `"confirm_dangerous": true` (иначе вернётся `400 confirmation_required`).
-- **Журнал действий (`GET api/ai.php?action=history`)**: возвращает историю заявок и аудит-лог текущего актора без раскрытия системных путей и IP-адресов администратора.
+- **Partial JSON update without data loss (`patch_json`)**: with `type: "update"` (or
+  `action: "update"`) pass `patch_json: {"Data": {"bonus": {"strength": 8}}}` for database
+  tables or `patch_json: {"scenario_mode": "universal"}` for `scenarios` — the server applies
+  an RFC 7396 JSON Merge Patch on top of the current record in the database/on disk, keeping all
+  untouched fields, steps and triggers.
+- **Copying existing objects (`type: "copy"`)**: specify `source_id` (for the database) or
+  `source_filename` + the new `filename` (for scenarios), and optionally `data` / `patch_json`
+  for point differences — the server clones the record into a new `create` operation.
+- **Optimistic check of database records (`expected_before`)**: pass
+  `expected_before: {"Name": "Old Sword"}` on `update`/`delete` — if the record was already
+  changed in the database, the operation is rejected with `409 version_conflict`.
+- **Protection from dangerous changes (`confirm_dangerous`)**: deletion (`delete`), clearing
+  non-empty JSON fields, deleting non-empty scenario sections, changing critical resources
+  (`worlds`, `dungeons`, `vouchers`) and batches of > 10 operations are marked with the flag
+  `requires_confirmation: true` and the list `dangerous_actions`. To send such a request in
+  `propose`, `"confirm_dangerous": true` must be passed explicitly (otherwise
+  `400 confirmation_required` is returned).
+- **Action log (`GET api/ai.php?action=history`)**: returns the history of requests and the
+  audit log of the current actor without revealing system paths and the administrator's IP
+  addresses.

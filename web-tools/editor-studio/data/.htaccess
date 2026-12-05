@@ -5,7 +5,7 @@
 # Apache: правила ниже работают при AllowOverride All (в Docker это делает
 #   apache-config.conf, где каталог закрыт ещё и на уровне vhost).
 # Nginx / FrankenPHP / Caddy: .htaccess они не читают — добавьте запрет вручную,
-#   пример есть в STRUCTURE.md, раздел «Безопасность данных».
+#   пример есть в STRUCTURE.md, раздел «Data security».
 <IfModule mod_authz_core.c>
     Require all denied
 </IfModule>

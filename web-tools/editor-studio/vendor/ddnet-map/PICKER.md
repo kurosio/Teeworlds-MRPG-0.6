@@ -1,45 +1,47 @@
-# Выбор точки на карте
+# Picking a point on the map
 
-Изменения координат остаются внутри окна до нажатия **Применить**. Отмена
-не изменяет поля редактора. Координаты в базе — пиксели мира, не индексы тайлов.
+Coordinate changes stay inside the window until **Apply** is pressed. **Cancel** does not change
+the editor fields. The coordinates in the database are world pixels, not tile indices.
 
-## Настройки точки
+> UI labels in this document are given in English. The picker shows Russian labels unless the
+> address contains `lang=en`.
 
-Эти переключатели лежат в секции **«Настройки точки»** внутри панели
-«Инструменты карты» (она свёрнута, чтобы не мешать выбору позиции).
+## Point settings
 
-- **Сетка 32×32** (`G`): линии по границам тайлов. При сильном отдалении
-  автоматически остаются линии с более крупным шагом, кратным 32.
-- **Центры тайлов** (`S`): клик и перетаскивание маркера привязываются к центру
-  выбранного тайла: `floor(coordinate / 32) * 32 + 16`. Работает и с отрицательными
-  координатами. Удерживание **Alt** временно отключает привязку.
-- **В центр тайла**: однократно выравнивает текущую точку, не включая привязку.
-- **Shift + стрелки**: перемещение точки на один тайл (32 px); при включённой
-  привязке выравнивает её по центрам. **Alt + стрелки**: точный шаг 1 px.
-  Обычные стрелки по-прежнему перемещают камеру.
-- **↶ / ↷**, **Ctrl/Cmd+Z**, **Ctrl/Cmd+Shift+Z** или **Ctrl/Cmd+Y**:
-  отмена и повтор. История ограничена 100 состояниями. Перетаскивание маркера
-  и редактирование одного поля до потери фокуса — по одному шагу.
-- **Исходная точка**: возвращает позицию при открытии окна; это действие
-  также можно отменить. Если исходной точки не было, снимает выбор.
-- **Копировать X, Y**: копирует пиксельные координаты; требует доступного
-  браузерного Clipboard API.
-- Под курсором подсвечивается тайл (при включённой сетке), выводятся его
-  индекс и координаты. Без курсора отображается индекс тайла текущей точки.
-- Поля X/Y остаются точным ручным вводом, без автоматической привязки.
-  **Enter** применяет точку, **Escape** закрывает окно (если выбран инструмент
-  «тайл» или «замер», первый `Esc` возвращает обычный выбор позиции).
-- **F** — вся карта, **C** — к точке, **+ / −** — масштаб, **M** — замер.
+These toggles are in the **Point settings** section of the **Map tools** panel (the section is
+collapsed so that it does not get in the way of picking a position).
 
-Пользовательское состояние привязки сохраняется локально отдельно для каждого
-поля позиции (`mapPickerTag` + пути X/Y), поэтому выбор в одном редакторе не
-переключает привязку в другом. Сетка при каждом открытии выключена, если редактор
-явно не передал `grid=1`; прошлое состояние сетки не восстанавливается. На сенсорном экране работают переключатели, короткий тап
-ставит точку; панорамирование остаётся в рендерере карты.
+- **32×32 grid** (`G`): lines on tile borders. When zoomed far out, only lines with a larger
+  step that is a multiple of 32 are kept.
+- **Tile centers** (`S`): a click and a drag of the marker snap to the center of the selected
+  tile: `floor(coordinate / 32) * 32 + 16`. It works with negative coordinates as well. Holding
+  **Alt** disables snapping temporarily.
+- **Center in tile**: aligns the current point once, without enabling snapping.
+- **Shift + arrows**: move the point by one tile (32 px); with snapping enabled the point is
+  aligned to tile centers. **Alt + arrows**: a precise step of 1 px. Plain arrows still move the
+  camera.
+- **↶ / ↷**, **Ctrl/Cmd+Z**, **Ctrl/Cmd+Shift+Z** or **Ctrl/Cmd+Y**: undo and redo. The history
+  is limited to 100 states. Dragging the marker and editing one field until it loses focus are
+  one step each.
+- **Original point**: returns to the position the window was opened with; this action can also be
+  undone. If there was no original point, it clears the selection.
+- **Copy X, Y**: copies the pixel coordinates; requires an available browser Clipboard API.
+- The tile under the cursor is highlighted (when the grid is on), and its index and coordinates
+  are shown. Without a cursor the tile index of the current point is shown.
+- The X/Y fields remain precise manual input without automatic snapping. **Enter** applies the
+  point, **Escape** closes the window (if the "tile" or "measure" tool is selected, the first
+  `Esc` returns to normal position picking).
+- **F** — whole map, **C** — to the point, **+ / −** — zoom, **M** — measure.
 
-## Проверки
+The user's snapping state is saved locally and separately for every position field
+(`mapPickerTag` + the X/Y paths), so picking in one editor does not switch snapping in another.
+The grid is off on every open unless the editor explicitly passes `grid=1`; the previous grid
+state is not restored. On a touch screen the toggles work and a short tap places the point;
+panning stays in the map renderer.
 
-Из корня репозитория:
+## Checks
+
+Run from the repository root:
 
 ```sh
 node --test web-tools/editor-studio/tests/*.test.cjs
@@ -47,234 +49,222 @@ node web-tools/editor-studio/tools/map-picker-check.mjs
 node web-tools/editor-studio/tools/map-save-check.mjs
 ```
 
-`map-save-check.mjs` — круговая проверка записи: клиент патчит `maps/main.map`
-(настоящий 101 МиБ датафайл), результат сверяется по таблицам и блокам, после
-`reload()` вторая правка считается уже от сохранённой карты. Отдельно проверяется,
-что невалидные правки (чужая клетка, выход за границы) отклоняются писателем
-до отправки. Тесты UI используют имитацию DOM/камеры; они не заменяют
-проверку WebGL и внешнего вида с реальной картой в браузере.
+`map-save-check.mjs` is a round-trip check of writing: the client patches `maps/main.map` (a
+real 101 MiB datafile), the result is compared by tables and blocks, and after `reload()` the
+second edit is calculated from the already saved map. Invalid edits (a foreign cell, out of
+bounds) are checked separately: the writer must reject them before sending. The UI tests use a
+mock of the DOM and of the camera; they do not replace a WebGL and visual check with a real map
+in a browser.
 
-## Флаги редактора (параметры адреса)
+## Editor flags (address parameters)
 
-`editor-core/point-map.js` передаёт флаги из объявления UI-элемента позиции
-(`EditorCore.PositionPicker`) в адрес `picker.html`. Они включают ровно те
-динамические слои, которые нужны конкретному редактору:
+`editor-core/point-map.js` passes the flags from the declaration of the position UI element
+(`EditorCore.PositionPicker`) into the address of `picker.html`. They enable exactly the dynamic
+layers a specific editor needs.
 
-- **safe** — список ID игровых тайлов через запятую, на которые нельзя ставить
-  точку. Флаг `safeTiles: true` в схеме превращается в `safe=1,2,3`
-  (1 — COLLIDE/стена, 2 — DEATH/смерть, 3 — UNHOOK/без крюка); можно передать
-  и свой список. При включённом игровом слое запрещённые тайлы рисуются красным;
-  независимо от него тайл под курсором подсвечивается заранее, а точка на
-  запрещённом тайле выделяется крупным красным маркером с крестом и подписью
-  координат. **Координаты при этом не
-  сбрасываются**: X/Y остаются в полях и маркер остаётся на месте — заблокирована
-  только кнопка **Применить**, пока точку не перенесут на свободный тайл.
-  Родителю отправляется `editor-map:validity {valid, tile}`.
-- **tiles=1** — включить игровой слой при открытии (без запрета размещения).
-  Без этого параметра слой выключен; `safe`, `highlightTiles` и `radius` не включают его.
-- **highlightTiles=209** — обвести выбранные ID тайлов зелёными кольцами; видно и при
-  отдалении, когда обычная подпись игрового слоя уже не читается. ID — настоящие
-  индексы `.map` (см. таблицу тайлов ниже), а не порядковые номера.
-- **highlightLayer=game|switch** — к какому слою относятся ID из
-  `highlightTiles`. Необязательный, но важный: 199/200/201 существуют и в
-  игровом слое (метки узлов сбора), и как типы switch-слоя. Без флага панель
-  делит ID по каталогу switch (историческое поведение); с `game` — правит
-  только игровой слой, с `switch` — только switch. Все редакторы, которые
-  подсвечивают тайлы игрового слоя (мобы, аэтры, склады, доски квестов,
-  сценарии), передают `highlightLayer: 'game'` явно.
-- **linkedTiles=1** — включить список координат для ID из `highlightTiles`.
-  Список позволяет выбрать существующую точку и перенести её в X/Y записи.
-  Установка доступна только если в исходной карте уже есть хотя бы один
-  совпадающий тайл (и есть редактируемый game layer); без них позицию
-  по-прежнему можно выбрать обычным кликом. В примере мобов ID 209 —
-  ENTITY_SPAWN_MOBS. Первые 10 000 совпадений ограничивают объём списка.
-- Добавленные клетки пока видны только как черновик в открытом окне. **Применить**
-  атомарно сохраняет изменения карты, затем применяет X/Y записи. **Отмена**
-  отбрасывает черновик. Занятые клетки не перезаписываются; тайл нужно выбрать
-  из `highlightTiles`. Для сохранения требуется роль администратора, локальный
-  файл карты и права записи на папку. Удалённый map-api остаётся только для
-  чтения. Размер сохраняемой карты ограничен 48 МиБ на диске (ниже
-  стандартного PHP `post_max_size`) и 512 МиБ распакованных данных (main.map —
-  101 МиБ). Перед записью создаётся резервная копия в `data/map-backups/`,
-  а контрольная сумма сверяется и до, и непосредственно перед атомарной заменой.
-  Запущенный игровой сервер увидит файл при следующей загрузке этого мира.
-- **radii=[...]** — единственный способ задать радиусы: JSON-массив окружностей
-  вокруг точки. Каждый элемент:
-  `{ value, label, color, dash, lineWidth, fill }` — радиус в пикселях, подпись
-  у окружности, цвет линии, штрихи пунктира (`[]` — сплошная линия), толщина и
-  цвет заливки (`false` — только контур). Массив приходит из `ui.radii`
-  объявления позиции, поэтому одно окно показывает столько радиусов, сколько
-  объявил редактор, и подписывает каждый по-своему (радиус спавна, активности,
-  действия, взаимодействия…). Значения `0` и пустые поля не рисуются.
-- Одиночных параметров `radius` / `radiusActive` больше нет: они удалены из
-  конфига редактора и не читаются окном карты. Всё, что нужно показать, должно
-  быть объявлено в массиве `radii`.
-- **grid=0|1**, **snap=0|1** — начальные состояния сетки и привязки к центрам
-  тайлов. Без `grid=1` сетка выключена. Явный `snap` важнее сохранённой настройки
-  браузера; пользователь может переключить инструменты в открытом окне.
+- **safe** — a comma-separated list of gameplay tile IDs on which the point must not be placed.
+  The flag `safeTiles: true` in the schema becomes `safe=1,2,3` (1 — COLLIDE/solid, 2 —
+  DEATH, 3 — UNHOOK/no-hook); a custom list can be passed as well. With the gameplay layer on,
+  forbidden tiles are drawn in red; regardless of the layer, the tile under the cursor is
+  highlighted in advance, and a point on a forbidden tile is marked with a large red marker
+  with a cross and a label of the coordinates. **The coordinates are not reset**: X/Y stay in
+  the fields and the marker stays in place — only the **Apply** button is blocked until the
+  point is moved to a free tile. `editor-map:validity {valid, tile}` is sent to the parent.
+- **tiles=1** — enable the gameplay layer on open (without forbidding placement). Without this
+  parameter the layer is off; `safe`, `highlightTiles` and `radius` do not enable it.
+- **highlightTiles=209** — outline the selected tile IDs with green rings; visible even when
+  zoomed out, where the normal label of the gameplay layer is no longer readable. The IDs are
+  the real `.map` indices (see the tile table below), not ordinal numbers.
+- **highlightLayer=game|switch** — the layer the IDs from `highlightTiles` belong to. Optional
+  but important: 199/200/201 exist both in the gameplay layer (marks of collecting nodes) and
+  as switch-layer types. Without the flag the panel splits the IDs by the switch catalog
+  (historical behaviour); with `game` it edits only the gameplay layer, with `switch` only the
+  switch layer. All editors that highlight gameplay-layer tiles (mobs, aetries, warehouses,
+  quest boards, scenarios) pass `highlightLayer: 'game'` explicitly.
+- **linkedTiles=1** — enable the list of coordinates for the IDs from `highlightTiles`. The list
+  allows picking an existing point and moving it into the X/Y of the record. The setting is
+  available only when the source map already has at least one matching tile (and there is an
+  editable game layer); without them the position can still be picked with a normal click. In
+  the mobs example the ID 209 is `ENTITY_SPAWN_MOBS`. The first 10 000 matches limit the size of
+  the list.
+- Added cells are visible only as a draft in the open window. **Apply** saves the map changes
+  atomically and then applies the X/Y of the record. **Cancel** discards the draft. Occupied
+  cells are not overwritten; the tile must be chosen from `highlightTiles`. Saving requires the
+  administrator role, a local map file and write permission on the folder. A remote map-api
+  stays read-only. The size of the saved map is limited to 48 MiB on disk (below the standard
+  PHP `post_max_size`) and 512 MiB of uncompressed data (main.map is 101 MiB). Before writing, a
+  backup is created in `data/map-backups/`, and the checksum is verified both before and
+  immediately before the atomic replace. A running game server will see the file the next time
+  this world is loaded.
+- **radii=[...]** — the only way to set radii: a JSON array of circles around the point. Each
+  element is `{ value, label, color, dash, lineWidth, fill }` — the radius in pixels, the label
+  next to the circle, the line color, the dash pattern (`[]` — a solid line), the line width
+  and the fill color (`false` — outline only). The array comes from `ui.radii` of the position
+  declaration, so one window shows as many radii as the editor declared and labels each of them
+  in its own way (spawn radius, activity radius, action radius, interaction radius…). Values
+  of `0` and empty fields are not drawn.
+- The single parameters `radius` / `radiusActive` no longer exist: they were removed from the
+  editor config and are not read by the map window. Everything that has to be shown must be
+  declared in the `radii` array.
+- **grid=0|1**, **snap=0|1** — the initial states of the grid and of snapping to tile centers.
+  Without `grid=1` the grid is off. An explicit `snap` takes precedence over the saved browser
+  setting; the user can switch the tools in the open window.
 
-Если в карте нет игрового слоя, `safe` ничего не блокирует (проверять нечего) —
-окно остаётся рабочим. Новых запросов к БД флаги не требуют: игровой слой уже
-лежит в загруженном файле `.map`.
+If the map has no gameplay layer, `safe` blocks nothing (there is nothing to check) — the
+window stays usable. The flags need no new database requests: the gameplay layer already lies
+in the loaded `.map` file.
 
-## Панель «Инструменты карты»
+## The "Map tools" panel
 
-Окно состоит из трёх уровней, и каждый отвечает за своё:
+The window consists of three levels, each with its own responsibility:
 
-1. **Шапка** — карта и камера: X/Y под курсором, зум, «Вся карта» (`F`),
-   «К точке» (`C`).
-2. **Панель «Инструменты карты»** — один переключатель **Клик по карте**
-   (точка / тайл / замер) и секции с настройками. Панель сворачивается
-   кнопкой `▾` и запоминает своё состояние в браузере.
-3. **Подвал** — X/Y записи, предупреждение о запрещённом тайле и
-   **Применить / Отмена**.
+1. **Header** — the map and the camera: X/Y under the cursor, zoom, "Whole map" (`F`), "To
+   point" (`C`).
+2. **The "Map tools" panel** — one switch **Map click** (point / tile / measure) and the
+   sections with settings. The panel is collapsed with the `▾` button and remembers its state in
+   the browser.
+3. **Footer** — the X/Y of the record, the warning about a forbidden tile and
+   **Apply / Cancel**.
 
-Раньше все переключатели лежали одной строкой внутри `<details>`: включение
-замера спорило с режимом установки тайла, а «Игровой слой», «Радиус» и «Слои»
-перемешивались с настройками точки. Теперь у каждого инструмента своя секция,
-а клик по карте имеет **ровно один смысл** — тот, что выбран переключателем.
-Режимы не перехватывают камеру: зажатая ЛКМ/касание всегда панорамирует карту,
-кроме начала перетаскивания объявленной точки в режиме правки.
+Earlier all toggles lay in one row inside `<details>`: enabling the measurement conflicted with
+the tile placement mode, and "Gameplay layer", "Radius" and "Layers" were mixed with the point
+settings. Now every tool has its own section, and a click on the map has **exactly one
+meaning** — the one selected by the switch. The modes do not hijack the camera: a held left
+mouse button or a touch always pans the map, except for the start of dragging a declared point
+in the edit mode.
 
-### Телефон и узкие экраны
+### Phones and narrow screens
 
-Раскладка не полагается на фиксированные отступы: `picker.js` измеряет
-реальные высоты шапки `.pk-bar` и подвала `.pk-foot` и пишет их в переменные
-`--pk-dock-top` / `--pk-dock-max` (плюс `--pk-hint-top` / `--pk-hint-left` для
-подсказки режима). Пересчёт идёт на `resize`, `orientationchange`, при
-появлении/скрытии экранной клавиатуры (`visualViewport`) и по `ResizeObserver`
-на шапке, подвале и самой панели.
+The layout does not rely on fixed margins: `picker.js` measures the real heights of the header
+`.pk-bar` and of the footer `.pk-foot` and writes them into the variables `--pk-dock-top` /
+`--pk-dock-max` (plus `--pk-hint-top` / `--pk-hint-left` for the mode hint). The recalculation
+runs on `resize`, `orientationchange`, when the on-screen keyboard appears or hides
+(`visualViewport`) and through a `ResizeObserver` on the header, the footer and the panel
+itself.
 
-- **До 640px** панель — лист во всю ширину между шапкой и подвалом: шапка
-  остаётся сверху, тело секций прокручивается внутри, подвал с «Применить»
-  никогда не перекрывается. Координаты X/Y в шапке уходят на свою строку,
-  в подвале X и Y делят строку, предупреждение о запрещённом тайле идёт
-  второй строкой, кнопки — третьей (40px).
-- **До 380px** иконка карты скрывается, кнопки зума и координаты компактнее.
-- **`pointer: coarse`** поднимает поля ввода до 16px и кнопки до 40px: иначе
-  iOS зумит страницу при фокусе, и окно карты «уезжает».
-- Учитываются `env(safe-area-inset-*)` (вырез, скругления, жест-бар) —
-  в `picker.html` включён `viewport-fit=cover`, а высота считается в `dvh`.
+- **Up to 640px** the panel is a full-width sheet between the header and the footer: the header
+  stays on top, the body of the sections scrolls inside, and the footer with **Apply** is never
+  covered. The X/Y coordinates in the header move to their own line, in the footer X and Y
+  share a line, the warning about a forbidden tile takes the second line, the buttons the third
+  (40px).
+- **Up to 380px** the map icon is hidden, the zoom buttons and the coordinates are more compact.
+- **`pointer: coarse`** raises the input fields to 16px and the buttons to 40px: otherwise iOS
+  zooms the page on focus and the map window "slides away".
+- `env(safe-area-inset-*)` is taken into account (notch, rounded corners, gesture bar) —
+  `viewport-fit=cover` is enabled in `picker.html`, and the height is calculated in `dvh`.
 
-Если места между шапкой и подвалом совсем мало (ландшафт телефона), панель
-поднимается выше, но её низ остаётся над подвалом, а высота — не меньше 96px
-со внутренней прокруткой.
+If there is very little room between the header and the footer (phone landscape), the panel
+moves up, but its bottom stays above the footer, and its height is at least 96px with inner
+scrolling.
 
-### Клик по карте
+### Map click
 
-| Режим | Что делает клик | Кто обрабатывает |
+| Mode | What a click does | Who handles it |
 | --- | --- | --- |
-| **Ставит точку** | ставит/двигает точку записи (по умолчанию) | `picker.js` |
-| **Ставит тайл** | редактор точек: ставит/выбирает/двигает/удаляет точки игрового слоя и switch-тайлы. Перетаскивание начинается только с занятой объявленной клетки; нажатие на пустую клетку или чужую сущность ЛКМ/пальцем панорамирует камеру (клик по-прежнему ставит тайл) | `picker-workbench.js` |
-| **Измеряет** | первый клик — A, второй — B; позиция не меняется. Перетаскивание ЛКМ/пальцем панорамирует камеру, точка A/B ставится только по короткому тапу (< 6 px) | `picker-measure.js` |
+| **Places the point** | places/moves the point of the record (default) | `picker.js` |
+| **Places a tile** | point editor: places/selects/moves/deletes gameplay-layer points and switch tiles. Dragging starts only from an occupied declared cell; pressing an empty cell or a foreign entity with the left button or a finger pans the camera (a click still places a tile) | `picker-workbench.js` |
+| **Measures** | the first click is A, the second is B; the position does not change. Dragging with the left button or a finger pans the camera, a point A/B is placed only by a short tap (< 6 px) | `picker-measure.js` |
 
-Во всех трёх режимах камера панорамируется зажатой ЛКМ/пальцем — жест всегда
-достаётся рендереру карты, кроме начала перетаскивания объявленной точки в
-режиме тайла.
+In all three modes the camera is panned with a held left button or a finger — the gesture
+always goes to the map renderer, except for the start of dragging a declared point in the tile
+mode.
 
-Режимы взаимоисключающие: включение одного выключает другой. `Esc` возвращает
-обычный выбор позиции (и только следующий `Esc` закрывает окно), `M` —
-включает и выключает замер. Повторное нажатие активного инструмента тоже
-возвращает режим точки.
+The modes are mutually exclusive: enabling one disables the other. `Esc` returns to normal
+position picking (and only the next `Esc` closes the window), `M` turns the measurement on and
+off. Pressing the active tool again also returns to the point mode.
 
-### Секции панели
+### Panel sections
 
-- **Настройки точки** (свёрнуты) — сетка `G`, привязка к центрам `S`,
-  «В центр тайла», история `↶ / ↷`, «Исходная точка», «Копировать X, Y».
-- **Существующие точки** — появляется только при `linkedTiles: true` и
-  непустом `highlightTiles`. Список координат уже стоящих на карте тайлов
-  (например `ENTITY_SPAWN_MOBS`, ID 209). Выбор точки и **«Использовать
-  точку»** переносят её координаты в запись и подводят камеру.
-- **Правка точек и switch-тайлов** — появляется при непустом `highlightTiles`.
-  Правка строго ограничена объявленными ID: в игровом слое список **«Тайл»**
-  содержит только ID из `highlightTiles` (192–198 пикапы, стены ботов и
-  метки ресурсов; 208/209/211 спавны; 241–243 ритм-поле и казино), в
-  switch-слое — только объявленные типы (199 растения, 200 руда, 201 рыба,
-  зоны 22–25). Подписи берутся из `picker-tile-catalog.js`, поэтому
-  выбирается «Спавн мобов», а не «Кости казино» (это 242). **Номер switch** меняется свободно, 1–255:
-  именно он связывает тайл с узлом сбора. Слой, для которого в `highlightTiles`
-  нет ни одного ID, недоступен; если нет объявлений вообще — остаётся только
-  установка позиции обычным кликом. Клик по пустой клетке ставит выбранное
-  значение, клик по занятой — выделяет её. Выбранную точку можно **тащить**
-  мышью или пальцем на свободную клетку, **удалить** кнопкой или клавишей
-  `Delete` и **вернуть** к исходному состоянию. **«Сбросить правки»** (или `R`)
-  отбрасывает весь черновик.
+- **Point settings** (collapsed) — grid `G`, snapping to centers `S`, "Center in tile", history
+  `↶ / ↷`, "Original point", "Copy X, Y".
+- **Points on the map** — appears only with `linkedTiles: true` and a non-empty
+  `highlightTiles`. The list of coordinates of the tiles already placed on the map (for example
+  `ENTITY_SPAWN_MOBS`, ID 209). Picking a point and pressing **"Use this point"** moves its
+  coordinates into the record and brings the camera there.
+- **Points and switch tiles** — appears with a non-empty `highlightTiles`. Editing is strictly
+  limited to the declared IDs: in the gameplay layer the **"Tile"** list contains only IDs from
+  `highlightTiles` (192–198 pickups, bot walls and resource marks; 208/209/211 spawns; 241–243
+  rhythm field and casino), in the switch layer only the declared types (199 plants, 200 ore,
+  201 fish, zones 22–25). The labels come from `picker-tile-catalog.js`, so "Mob spawn" is
+  selected and not "Casino dice" (that is 242). The **switch number** changes freely, 1–255:
+  it is what links the tile to a collecting node. A layer for which `highlightTiles` has no ID
+  is not available; if there are no declarations at all, only placing the position with a normal
+  click remains. A click on an empty cell places the selected value, a click on an occupied
+  cell selects it. The selected point can be **dragged** with the mouse or a finger to a free
+  cell, **deleted** with the button or the `Delete` key, and **reverted** to its original state.
+  **"Discard edits"** (or `R`) drops the whole draft.
 
-  Править можно только объявленные ID: клик по воде, зоне или стене не выделяет
-  клетку («это часть карты»), а клик по чужой сущности или чужому типу
-  switch-тайла отвечает, что ID не объявлен в `highlightTiles`. Тайлы
-  столкновений 1–3 тоже не редактируются, а флаги и задержка switch-тайлов не
-  меняются: правится только номер и тип. Клавиши `1`/`2` переключают слой правки, `Esc` возвращает выбор
-  позиции, а при несохранённых правках `Esc`/«Отмена» сначала спрашивают
-  подтверждение. Перед отправкой план проверяется ещё раз (границы карты,
-  дубли клеток, допустимые ID); если черновик разошёлся с живой картой,
-  **«Применить»** блокируется до перезагрузки окна.
-- **Таблица тайлов** (`picker-tile-catalog.js`, источник — `src/game/mapitems.h`):
-  индекс игрового слоя = `ENTITY_OFFSET (191) + ENTITY_*`.
+  Only declared IDs can be edited: a click on water, a zone or a wall does not select the cell
+  ("it is part of the map"), and a click on a foreign entity or a foreign switch-tile type
+  answers that the ID is not declared in `highlightTiles`. Collision tiles 1–3 are not edited
+  either, and the flags and the delay of switch tiles are not changed: only the number and the
+  type are edited. The keys `1`/`2` switch the edit layer, `Esc` returns to position picking, and
+  with unsaved edits `Esc`/Cancel first ask for a confirmation. Before sending, the plan is
+  checked once more (map bounds, duplicate cells, allowed IDs); if the draft has drifted from
+  the live map, **Apply** is blocked until the window is reloaded.
+- **Tile table** (`picker-tile-catalog.js`, source — `src/game/mapitems.h`): the gameplay-layer
+  index = `ENTITY_OFFSET (191) + ENTITY_*`.
 
-  | ID | Значение | ID | Значение |
-  |----|----------|----|----------|
-  | 192 | броня | 208 | спавн игрока |
-  | 193 | здоровье | 209 | спавн мобов |
-  | 194 | дробовик | 211 | спавн тюрьмы |
-  | 195 | граната | 241 | ритм-поле |
-  | 196 | лазер | 242 | кости казино |
-  | 197 | стена NPC | 243 | рулетка казино |
-  | 198 | стена мобов | 199–201 | растения, руда, рыба |
-  | 1–3 | стена, смерть, без крюка | 210 | не существует |
+  | ID | Meaning | ID | Meaning |
+  |----|---------|----|---------|
+  | 192 | armor | 208 | player spawn |
+  | 193 | health | 209 | mob spawn |
+  | 194 | shotgun | 211 | prison spawn |
+  | 195 | grenade | 241 | rhythm field |
+  | 196 | laser | 242 | casino dice |
+  | 197 | NPC wall | 243 | casino roulette |
+  | 198 | mob wall | 199–201 | plants, ore, fish |
+  | 1–3 | solid, death, no-hook | 210 | does not exist |
 
-  ID 199–201 встречаются и в игровом слое (метки узлов сбора), и как типы
-  switch-слоя. 209 — это спавн мобов: именно он объявляется в `highlightTiles`
-  редактора мобов, и именно его показывает подпись «Кости казино» быть не должно.
-- **Видимость карты** — игровой слой `.map` (1 стена, 2 смерть, 3 без крюка,
-  209 спавн мобов; прочие ID синие) и **«К спавну»** (двигает только камеру).
-  На сильном отдалении наложение просит приблизить карту.
-- **Замер расстояния** — **«Измерить»** (`M`), **«От выбранной точки»**,
-  **«B → позиция»** (явное действие, попадает в историю отмены) и
-  **«Очистить замер»**. Вывод: длина в px и тайлах, ΔX и ΔY.
-- **Предпросмотр радиуса** — дополнительная окружность вокруг точки (0–100000).
-  Если число совпадает с объявленным радиусом, дубль не рисуется. Поле записи
-  не меняется.
-- **Слои оформления** — чекбоксы групп/слоёв и **«Показать все слои»**.
-  Действует только в открытом окне.
+  IDs 199–201 occur both in the gameplay layer (marks of collecting nodes) and as switch-layer
+  types. 209 is the mob spawn: it is the ID declared in `highlightTiles` by the mobs editor, and
+  it must not be labelled "Casino dice".
+- **Map visibility** — the gameplay layer of the `.map` (1 solid, 2 death, 3 no-hook, 209 mob
+  spawn; other IDs are blue) and **"To spawn"** (moves only the camera). When zoomed far out,
+  the overlay asks to zoom in.
+- **Measure distance** — **"Measure"** (`M`), **"From selected point"**, **"B → position"** (an
+  explicit action, it goes into the undo history) and **"Clear measurement"**. Output: the
+  length in px and in tiles, ΔX and ΔY.
+- **Radius preview** — an additional circle around the point (0–100000). If the number matches
+  a declared radius, the duplicate is not drawn. The record field is not changed.
+- **Decoration layers** — checkboxes of groups/layers and **"Show all layers"**. It applies
+  only in the open window.
 
-### Что объявляет редактор
+### What the editor declares
 
-Радиусы по-прежнему приходят только массивом `radii` (см. ниже), а видимость
-игрового слоя включается лишь явным `showTiles: true` — `safe`, `highlightTiles`
-и `radii` сами по себе панель не раскрывают. Границы вида «Вся карта» берутся
-из игрового слоя, когда он есть, чтобы параллаксный фон не уменьшал полезную
-область.
+Radii still come only as the `radii` array (see above), and the visibility of the gameplay
+layer is enabled only by an explicit `showTiles: true` — `safe`, `highlightTiles` and `radii`
+do not open the panel by themselves. The bounds of the "Whole map" view are taken from the
+gameplay layer when it exists, so that the parallax background does not shrink the usable area.
 
-### Сохранение тайлов
+### Saving tiles
 
-До нажатия «Применить» файл на сервере не меняется. **Применить** атомарно
-сохраняет оба слоя (игровой и switch) и применяет X/Y записи, **Отмена**
-отбрасывает черновик. Сервер разрешает добавление, перенос и удаление
-сущностей в игровом слое и любые правки номера/типа в switch-слое, но только
-для ID из `X-Map-Allowed-Tiles`; флаги клеток, таблицы карты и прочие
-ресурсы обязаны остаться байт в байт. После успешной записи окно перечитывает
-датафайл, поэтому следующая правка считается уже от сохранённой карты.
-Требуется роль администратора, локальный файл карты и право записи на папку;
-удалённый map-api остаётся только для чтения. Размер карты ограничен
-48 МиБ на диске и 512 МиБ распакованных данных, перед записью создаётся резервная копия в `data/map-backups/`, а контрольная
-сумма сверяется и до, и непосредственно перед атомарной заменой. Запущенный
-игровой сервер увидит файл при следующей загрузке этого мира.
+Until "Apply" is pressed the file on the server does not change. **Apply** saves both layers
+(gameplay and switch) atomically and applies the X/Y of the record, **Cancel** discards the
+draft. The server allows adding, moving and deleting entities in the gameplay layer and any
+edits of the number/type in the switch layer, but only for the IDs from
+`X-Map-Allowed-Tiles`; cell flags, map tables and other resources must stay byte for byte.
+After a successful write the window re-reads the datafile, so the next edit is calculated from
+the already saved map. The administrator role, a local map file and write permission on the
+folder are required; a remote map-api stays read-only. The map size is limited to 48 MiB on
+disk and 512 MiB of uncompressed data, a backup is created in `data/map-backups/` before
+writing, and the checksum is verified both before and immediately before the atomic replace. A
+running game server will see the file the next time this world is loaded.
 
-## Модули
+## Modules
 
-| Файл | Ответственность |
+| File | Responsibility |
 | --- | --- |
-| `picker.js` | окно карты, камера, точка записи, история, режим точки, переключатель инструментов, радиусы |
-| `picker-measure.js` | замер расстояния (свои обработчики мыши/тача, не трогает позицию) |
-| `picker-workbench.js` | редактор точек: слои, выделение, мышь/тач, черновик, списки |
-| `picker-tiles.js` | чистая модель черновика (add/move/delete/restore, без DOM) |
-| `picker-tile-catalog.js` | каталог ID игрового и switch-слоя с подписями |
-| `picker-map.js` | геометрия камеры, зум «вся карта», границы карты |
-| `picker-text.js` | словарь панели RU/EN (один источник подписей) |
-| `picker-overlays.js` | функции отрисовки и геометрии |
-| `picker-map-edit.js` | байтовый писатель карты: игровой и switch-слой в DDNet datafile |
-| `picker-model.js` | чистая геометрия точки и ограниченная история (без DOM) |
+| `picker.js` | the map window, the camera, the point of the record, the history, the point mode, the tool switch, the radii |
+| `picker-measure.js` | distance measurement (own mouse/touch handlers, does not touch the position) |
+| `picker-workbench.js` | point editor: layers, selection, mouse/touch, draft, lists |
+| `picker-tiles.js` | pure model of the draft (add/move/delete/restore, no DOM) |
+| `picker-tile-catalog.js` | catalog of gameplay-layer and switch-layer IDs with labels |
+| `picker-map.js` | camera geometry, "whole map" zoom, map bounds |
+| `picker-text.js` | RU/EN dictionary of the panel (one source of labels) |
+| `picker-overlays.js` | drawing and geometry functions |
+| `picker-map-edit.js` | byte writer of the map: gameplay and switch layer in a DDNet datafile |
+| `picker-model.js` | pure geometry of the point and a limited history (no DOM) |
 
 ### Resource node switch previews
 
