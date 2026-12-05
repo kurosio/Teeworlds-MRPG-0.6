@@ -105,6 +105,8 @@ void CGameControllerDungeon::ChangeState(int NewState)
 		StopActiveScenario();
 
 		// update finish time and save best records
+		std::vector<int> vFinishers;
+		int LongestTicks = 0;
 		for(int i = 0; i < MAX_PLAYERS; i++)
 		{
 			auto* pPlayer = GS()->GetPlayer(i);
@@ -113,7 +115,14 @@ void CGameControllerDungeon::ChangeState(int NewState)
 
 			SaveDungeonRecord(pPlayer);
 			GS()->Chat(-1, "'{~}' finished '{}'.", Server()->ClientName(i), m_pDungeon->GetName());
+
+			vFinishers.push_back(i);
+			if(const int StartTick = pPlayer->GetSharedData().m_TempStartDungeonTick; StartTick > 0)
+				LongestTicks = std::max(LongestTicks, Server()->Tick() - StartTick);
 		}
+
+		g_EventListenerManager.Notify<IEventListener::DungeonFinish>(m_pDungeon, vFinishers,
+			LongestTicks / Server()->TickSpeed());
 	}
 }
 

@@ -1,164 +1,95 @@
-# discord_bot/webhook_manager.py
-import discord
-import logging
-import aiohttp
-from typing import Optional
 import asyncio
+import logging
+from typing import Dict, Optional
+
+import discord
 
 logger = logging.getLogger("TeeworldsBridge.WebhookManager")
 
-class WebhookManager:
-    """Handles finding, creating, and sending messages via a Discord webhook."""
 
-    def __init__(self, bot: discord.Client, http_session: aiohttp.ClientSession, webhook_name: str):
+class WebhookManager:
+    """Posts the game chat to Discord through one webhook per chat channel."""
+
+    def __init__(self, bot: discord.Client, webhook_name: str):
         self.bot = bot
-        self.http_session = http_session
         self.webhook_name = webhook_name
-        self.webhook: Optional[discord.Webhook] = None
-        self._target_channel_id: Optional[int] = None
-        self._target_channel: Optional[discord.TextChannel] = None
-        self._init_lock = asyncio.Lock()
-        self._send_lock = asyncio.Lock()
+        self._channels: Dict[int, discord.TextChannel] = {}
+        self._webhooks: Dict[int, discord.Webhook] = {}
+        self._lock = asyncio.Lock()
 
     async def initialize(self, channel: discord.TextChannel) -> bool:
-        """Sets the target channel and attempts to find or create the webhook."""
-        async with self._init_lock:
-            if self.webhook and self._target_channel_id == channel.id:
-                logger.debug(f"WebhookManager already initialized for channel {channel.id}.")
+        """Finds or creates the webhook of a channel; a channel with a webhook is not looked at twice."""
+        async with self._lock:
+            if channel.id in self._webhooks:
                 return True
+            self._channels[channel.id] = channel
+            webhook = await self._find_or_create(channel)
+            if webhook is not None:
+                self._webhooks[channel.id] = webhook
+                logger.info(f"Webhook '{webhook.name}' ({webhook.id}) ready for #{channel.name} ({channel.id}).")
+            return webhook is not None
 
-            self._target_channel_id = channel.id
-            self._target_channel = channel
-            logger.info(f"Webhook Manager targeting channel: #{channel.name} ({channel.id})")
-            return await self._find_or_create_webhook()
-
-
-    async def _find_or_create_webhook(self) -> bool:
-        """Finds an existing webhook or creates a new one. Returns True on success."""
-        if not self._target_channel:
-            logger.error("WebhookManager: Cannot find/create webhook: Target channel not set.")
-            return False
-
-        logger.debug("WebhookManager: Checking permissions...")
+    async def _find_or_create(self, channel: discord.TextChannel) -> Optional[discord.Webhook]:
         try:
-            my_perms = self._target_channel.permissions_for(self._target_channel.guild.me)
-            if not my_perms.manage_webhooks:
-                 logger.error(f"WebhookManager: Missing 'Manage Webhooks' permission in #{self._target_channel.name}.")
-                 self.webhook = None
-                 return False
-            logger.debug("WebhookManager: Permissions OK. Fetching webhooks...")
-
-            # search exist webhook by name and owner
-            webhooks = await self._target_channel.webhooks()
-            logger.debug(f"WebhookManager: Fetched {len(webhooks)} webhooks.")
-            for wh in webhooks:
-                if wh.name == self.webhook_name and wh.user == self.bot.user:
-                    self.webhook = wh
-                    logger.info(f"WebhookManager: Found existing webhook '{wh.name}' ({wh.id}).")
-                    return True
-
-            # creating new webhook
-            logger.info(f"WebhookManager: Creating new webhook '{self.webhook_name}'...")
-            self.webhook = await self._target_channel.create_webhook(
-                name=self.webhook_name,
-                reason="Teeworlds Bridge Webhook"
-            )
-            logger.info(f"WebhookManager: Created webhook '{self.webhook.name}' ({self.webhook.id}).")
-            return True
-
+            if not channel.permissions_for(channel.guild.me).manage_webhooks:
+                logger.error(f"Missing 'Manage Webhooks' permission in #{channel.name} ({channel.id}).")
+                return None
+            for webhook in await channel.webhooks():
+                if webhook.name == self.webhook_name and webhook.user == self.bot.user:
+                    return webhook
+            return await channel.create_webhook(name=self.webhook_name, reason="Teeworlds Bridge Webhook")
         except discord.Forbidden as e:
-            logger.error(f"WebhookManager: Permission error (Forbidden) during webhook find/create: {e.text}")
+            logger.error(f"Permission error while finding/creating the webhook of #{channel.name}: {e.text}")
         except discord.HTTPException as e:
-            logger.error(f"WebhookManager: HTTP error during webhook find/create (Status: {e.status}): {e.text}")
+            logger.error(f"HTTP error while finding/creating the webhook of #{channel.name} ({e.status}): {e.text}")
         except Exception as e:
-            logger.exception(f"WebhookManager: Unexpected error during webhook find/create: {e}")
+            logger.exception(f"Unexpected error while finding/creating the webhook of #{channel.name}: {e}")
+        return None
 
-        self.webhook = None
-        return False
-
-
-    async def send(self, username: str, content: str, avatar_url: Optional[str] = None):
-        """Sends a message using the managed webhook."""
-        async with self._init_lock:
-            webhook_to_use = self.webhook
-            channel = self._target_channel
-
-        if not webhook_to_use:
-            if channel is not None:
-                logger.warning(f"WebhookManager: Webhook unavailable. Trying reinitialize for channel {channel.id}.")
-                try:
-                    await self.initialize(channel)
-                except Exception as e:
-                    logger.error(f"WebhookManager: Reinitialize failed: {e}")
-                async with self._init_lock:
-                    webhook_to_use = self.webhook
-
-            if not webhook_to_use:
-                logger.warning("WebhookManager: Webhook is still unavailable. Attempting fallback.")
-                await self._send_fallback(username, content)
+    async def send(self, channel_id: int, username: str, content: str, avatar_url: Optional[str] = None):
+        """Sends one chat message to a channel; without a usable webhook the bot account posts it."""
+        webhook = self._webhooks.get(channel_id)
+        if webhook is None:
+            channel = self._channels.get(channel_id)
+            if channel is None or not await self.initialize(channel):
+                await self._send_fallback(channel_id, username, content)
                 return
+            webhook = self._webhooks[channel_id]
 
-        webhook_username = username[:80]
-        content = content[:2000]
+        for attempt in range(2):
+            try:
+                await webhook.send(
+                    content=content[:2000],
+                    username=username[:80],
+                    avatar_url=avatar_url or discord.utils.MISSING,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+                return
+            except discord.NotFound:
+                logger.error(f"Webhook {webhook.id} of channel {channel_id} was deleted; it is recreated "
+                             f"with the next message.")
+                self._webhooks.pop(channel_id, None)
+                break
+            except discord.HTTPException as e:
+                if attempt == 0 and e.status in (500, 502, 503, 504):
+                    await asyncio.sleep(1.0)   # a hiccup of Discord: one more try (429 is retried by discord.py)
+                    continue
+                logger.error(f"Webhook send to channel {channel_id} failed (HTTP {e.status}): {e.text}")
+                break
+        await self._send_fallback(channel_id, username, content)
 
-        async with self._send_lock:
-            for attempt in range(2):
-                try:
-                    logger.debug(f"WebhookManager: Sending via webhook '{webhook_to_use.name}': User='{webhook_username}', Avatar='{avatar_url}', Content='{content[:50]}...', Attempt={attempt+1}")
-                    await webhook_to_use.send(
-                        content=content,
-                        username=webhook_username,
-                        avatar_url=avatar_url if avatar_url else discord.utils.MISSING,
-                        allowed_mentions=discord.AllowedMentions.none()
-                    )
-                    return
-                except discord.NotFound:
-                     logger.error(f"WebhookManager: Webhook {webhook_to_use.id} not found during send (deleted?). Resetting.")
-                     async with self._init_lock:
-                         self.webhook = None
-                     await self._send_fallback(username, content)
-                     return
-                except discord.Forbidden as e:
-                     logger.error(f"WebhookManager: Permission error sending webhook message: {e.text}")
-                     await self._send_fallback(username, content)
-                     return
-                except discord.HTTPException as e:
-                    logger.error(f"WebhookManager: Webhook send failed (HTTP {e.status}): {e.text}")
-                    if e.status == 404:
-                         logger.error("WebhookManager: Got 404 on send, resetting.")
-                         async with self._init_lock:
-                             self.webhook = None
-                         await self._send_fallback(username, content)
-                         return
-                    if attempt == 0 and e.status in (429, 500, 502, 503, 504):
-                        await asyncio.sleep(1.0)
-                        continue
-                    await self._send_fallback(username, content)
-                    return
-                except Exception as e:
-                    logger.exception(f"WebhookManager: Unexpected error sending webhook message: {e}")
-                    await self._send_fallback(username, content)
-                    return
-
-
-    async def _send_fallback(self, username: str, content: str):
-        """Sends a fallback message using the bot account if webhook fails."""
-        if not self._target_channel:
-            logger.error("WebhookManager Fallback: Cannot send, target channel unknown.")
+    async def _send_fallback(self, channel_id: int, username: str, content: str):
+        """Sends the message with the bot account when the webhook cannot be used."""
+        channel = self._channels.get(channel_id)
+        if channel is None:
+            logger.error(f"Cannot send to channel {channel_id}: it is unknown to the webhook manager.")
             return
-
-        logger.warning(f"WebhookManager: Sending fallback message for '{username}'...")
         try:
-            if not self._target_channel.permissions_for(self._target_channel.guild.me).send_messages:
-                 logger.error("WebhookManager Fallback: Missing 'Send Messages' permission.")
-                 return
-
-            fallback_msg = f"**[TW Fallback]** `{discord.utils.escape_markdown(username)}`: {discord.utils.escape_markdown(content)}"
-            await self._target_channel.send(fallback_msg[:2000])
-        except Exception as fb_e:
-            logger.error(f"WebhookManager Fallback: Send failed: {fb_e}")
-
-
-    def is_ready(self) -> bool:
-        """Checks if the webhook is configured and likely ready."""
-        return self.webhook is not None and self._target_channel is not None
+            if not channel.permissions_for(channel.guild.me).send_messages:
+                logger.error(f"Missing 'Send Messages' permission in #{channel.name} ({channel_id}).")
+                return
+            message = (f"**[TW Fallback]** `{discord.utils.escape_markdown(username)}`: "
+                       f"{discord.utils.escape_markdown(content)}")
+            await channel.send(message[:2000])
+        except discord.HTTPException as e:
+            logger.error(f"Fallback send to channel {channel_id} failed: {e}")

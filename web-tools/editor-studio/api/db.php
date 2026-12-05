@@ -223,7 +223,9 @@ function handle_test_skins(): never
         respond(['ok' => false, 'error' => 'Skins API URL is empty'], 400);
     }
 
-    $res = test_http_endpoint($url);
+    // Адрес от корня сайта (например, /skins-api/render? — встроенный прокси Docker-образа)
+    // проверяется через этот же сервер; остальные — как раньше, с запретом внутренних адресов.
+    $res = str_starts_with($url, '/') ? test_local_endpoint($url) : test_http_endpoint($url);
     if (!$res['ok']) {
         respond([
             'ok'     => false,

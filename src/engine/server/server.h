@@ -13,6 +13,7 @@
 #include <engine/shared/snapshot.h>
 #include <engine/shared/uuid_manager.h>
 
+#include <deque>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -36,7 +37,7 @@ class CServer : public IServer
 	class IRegister* m_pRegister{};
 	char m_aServerRegionCountry[128] {};
 	std::unordered_map<std::string, int64_t> m_JoinAnnouncementTimes;
-	int64_t m_LastJoinAnnouncementTime = 0;
+	std::deque<int64_t> m_RecentJoinAnnouncementTimes;
 	int64_t m_LastNewPlayerAnnouncementTime = 0;
 	int64_t m_LastJoinAnnouncementCleanup = 0;
 
@@ -118,8 +119,9 @@ public:
 
 		int m_ClientVersion;
 		bool m_IsClientMRPG;
-		bool m_JoinFloodChecked;
 		bool m_SuppressJoinAnnouncements;
+		bool m_NetworkRejoin;
+		bool m_ReloadRejoin;
 
 		int m_LastVitalSeq;
 		int m_MapChangeSeq;

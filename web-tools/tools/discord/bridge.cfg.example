@@ -2,18 +2,23 @@
 #   python3 main.py                  (reads bridge.cfg next to main.py)
 #   python3 main.py /path/to/bridge.cfg
 #   python3 main.py --check-config   (validate and list the servers)
-# One bridge process serves every game server listed below: their chat goes to
-# one Discord channel, each message under the tag of its server, and a message
-# written in that channel is said on all servers at once.
+#   python3 main.py --check-connections   (is the Econ endpoint of every server reachable?)
+# One bridge process serves every game server listed below. Every [server:TAG]
+# section has its own chat channel and announcement channel: the game chat of
+# a server is posted in its chat channel, and a message written there is said
+# on that server.
 # Comments are whole lines starting with # or ; (a # inside a value is kept).
 # Environment overrides: DISCORD_BOT_TOKEN, ECON_PASSWORD (default econ
-# password), DISCORD_BRIDGE_CONFIG (config path).
+# password), DISCORD_SKIN_API_URL ([bridge] skin_api_url), DISCORD_BRIDGE_CONFIG
+# (config path). The Docker stack sets them from web-tools/.env.
 
 [discord]
 # Bot token (Developer Portal -> Bot). Enable "Message Content Intent" there.
 token = YOUR_DISCORD_BOT_TOKEN
-# Channel the servers are bridged to. The bot needs Send Messages and Manage
-# Webhooks in it (without the webhook it falls back to plain bot messages).
+# Chat channel shared by the servers without channel_id of their own; not
+# needed when every server has one. The bot needs Send Messages and Manage
+# Webhooks in every chat channel (without the webhook it falls back to plain
+# bot messages).
 channel_id = 552211416841584656
 # Messages starting with this prefix are not relayed to the servers.
 #command_prefix = !
@@ -87,20 +92,47 @@ password = CHANGE_ME
 #   econ_password  default: password from [econ]
 #   game_address   public ip:port as registered on the master server; used for
 #                  the status message and for the flags/skins of the players
-#   name           name in the status message and /bridge_servers (default: TAG)
+#   name           name in the status message, /bridge_servers and the footer of
+#                  the announcement cards (default: TAG)
+#   region         text aimed at the region of this server in the announcement
+#                  cards, e.g. China (default: name)
+#   channel_id     chat channel of this server: its game chat is posted there
+#                  and a message written there is said on this server
+#                  (default: channel_id from [discord])
 #   enabled        false = keep the section, do not connect
+#
+#   Game announcements of this server (boss, event, dungeon, level cards):
+#   announce_channel_id        channel of the cards; not set = no announcements
+#   announce_role_id           role pinged on the loud cards; it must be
+#                              mentionable (or the bot needs "Mention All Roles")
+#   announce_self_assign_role  /events in the announcement channel lets members
+#                              add and remove the role themselves (the bot needs
+#                              Manage Roles and a role above announce_role_id)
+#   announce_events            types to publish; an empty value publishes nothing
+#   announce_ping_events       loud types: pinged with the role, with a Join button
+#   announce_silent_events     silent types: no push and no Join button
+#   announce_show_join_button  true/false
+#   announce_queue_size        announcements waiting for Discord; when it
+#                              overflows the oldest one is dropped
+#   announce_max_age_seconds   an older announcement is not published anymore
 
 [server:EU]
 name = Europe
+region = Europe
 econ_port = 7310
 game_address = 103.27.156.253:8310
+#channel_id = 123456789012345678
+#announce_channel_id = 123456789012345678
+#announce_role_id = 123456789012345678
 
 #[server:RU]
 #name = Russia
+#region = Russia
 #econ_host = 10.0.0.2
 #econ_port = 7310
 #econ_password = another-password
 #game_address = 203.0.113.10:8310
+#channel_id = 123456789012345678
 
 #[server:CN]
 #econ_port = 7311

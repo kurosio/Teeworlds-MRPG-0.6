@@ -7,6 +7,7 @@
 #include "components/guilds/guild_manager.h"
 #include "components/bots/bot_manager.h"
 #include "components/mails/mail_wrapper.h"
+#include "components/announce/announce_listener.h"
 
 void RconProcessor::Init(IConsole* pConsole, IServer* pServer)
 {
@@ -40,6 +41,7 @@ void RconProcessor::Init(IConsole* pConsole, IServer* pServer)
 	pConsole->Register("position", "?i[cid]", CFGFLAG_SERVER, ConPosition, pServer, "Get position by client (default self position)");
 	pConsole->Register("quest", "s[action] i[quest_id] ?i[step]", CFGFLAG_SERVER, ConQuest, pServer,
 		"Force accept or deny a quest for tests: quest <accept|deny> <cid> <quest_id> [step]");
+	pConsole->Register("announce_test", "?r[text]", CFGFLAG_SERVER, ConAnnounceTest, pServer, "Print a test announcement for the Discord bridge");
 
 	// chain's
 	pConsole->Chain("sv_motd", ConchainSpecialMotdupdate, pServer);
@@ -599,6 +601,15 @@ void RconProcessor::ConQuest(IConsole::IResult* pResult, void* pUser)
 }
 
 
+
+void RconProcessor::ConAnnounceTest(IConsole::IResult* pResult, void* pUserData)
+{
+	const auto pServer = (IServer*)pUserData;
+	const auto pSelf = (CGS*)pServer->GameServer();
+	const bool Printed = g_AnnounceListener.Test(pResult->GetStringOr(0, "Announcement test"));
+	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "announcer",
+		Printed ? "test announcement printed, the bridge posts it as a silent card" : "not printed: sv_announce is 0");
+}
 
 void RconProcessor::ConchainSpecialMotdupdate(IConsole::IResult* pResult, void* pUserData, IConsole::FCommandCallback pfnCallback, void* pCallbackUserData)
 {

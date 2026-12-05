@@ -1,357 +1,349 @@
-# Achievements: анализ и план упрощения архитектуры
+# Achievements: analysis and plan for simplifying the architecture
 
-Документ описывает текущее состояние системы достижений (по состоянию на ветку
-`arena/851cbd43-teeworlds-mrpg-0-6`, коммит `472a6d5`) и предлагает план
-рефакторинга **без изменения набора функций**: новые сервисы, интерфейсы и
-слои абстракций не вводятся.
+The document describes the current state of the achievements system (as of the branch
+`arena/851cbd43-teeworlds-mrpg-0-6`, commit `472a6d5`) and proposes a refactoring plan
+**without changing the feature set**: no new services, interfaces or abstraction layers are
+introduced.
 
-Охват: `achievement_manager.{h,cpp}`, `achievement_data.{h,cpp}`,
-`achievement_listener.{h,cpp}`, `achievement_db.{h,cpp}`, интеграция с
-`account_data.{h,cpp}` / `account_db.{h,cpp}`, схемы `mrpg_shared.sql`.
+Scope: `achievement_manager.{h,cpp}`, `achievement_data.{h,cpp}`,
+`achievement_listener.{h,cpp}`, `achievement_db.{h,cpp}`, integration with
+`account_data.{h,cpp}` / `account_db.{h,cpp}`, `mrpg_shared.sql` schemas.
 
 ---
 
-## 1. Как система устроена сейчас
+## 1. How the system works now
 
-### Данные
+### Data
 
-- `tw_achievements` — 152 статических описания, 11 типов (`AchievementType`),
-  58 цепочек по паре `(Type, Criteria)`. Уровни цепочки — строки с одним и тем же
-  `(Type, Criteria)` и возрастающим `Required`.
-- `tw_accounts_achievements` — по одной строке на цепочку на аккаунт:
-  `(AccountID, AchievementType, Criteria, Progress, CompletedLevel)`.
-  `CompletedLevel` хранит **ID achievement-а**, а не номер уровня.
+- `tw_achievements` — 152 static descriptions, 11 types (`AchievementType`), 58 chains by the
+  pair `(Type, Criteria)`. The levels of a chain are rows with the same `(Type, Criteria)` and
+  a growing `Required`.
+- `tw_accounts_achievements` — one row per chain per account:
+  `(AccountID, AchievementType, Criteria, Progress, CompletedLevel)`. `CompletedLevel` stores
+  the **ID of the achievement**, not the level number.
 
-### Потоки
+### Flows
 
-1. **Старт сервера.** `CAchievementManager::OnPreInit()` (`achievement_manager.cpp:140`)
-   делает `SELECT * FROM tw_achievements`, создаёт `CAchievementInfo` в
-   `MultiworldIdentifiableData<std::deque<...>>`, затем сортирует все описания
-   **по имени**. `OnPreInit()` вызывается только в initializer-мире, поэтому
-   дублирования описаний при многомировом запуске нет.
-2. **Логин.** `CAccountData::Init()` → `InitAchievements()`
-   (`account_data.cpp:254`) создаёт по `CAchievement` на описание и запоминает
-   их **дважды**: в `CAchievement::Data()[ClientID]` (deque) и в
-   `CAccountData::m_apAchievements` (map по ID). Далее асинхронный этап
-   `LoadAchievementsProgress()` (`account_data.cpp:267`) читает строки прогресса,
-   группирует их по `(Type, Criteria)` и инициализирует каждый `CAchievement`.
-3. **События.** `CAchievementListener` подписан на 7 событий. Общий
-   `UpdateAchievement()` (`achievement_listener.cpp:73`) проходит по **всем**
-   achievement-ам игрока, отбирает совпавшие по типу и criteria и вызывает
-   `CAchievement::UpdateProgress()`. Тот меняет прогресс, проверяет завершение,
-   выдает награду и троттлит запись в БД раз в 5 секунд.
-4. **Меню.** `ShowMenu()` (`achievement_manager.cpp:201`) считает 4 счётчика
-   отдельными проходами. `ShowTypeList()` (`achievement_manager.cpp:236`) на
-   каждое открытие заново строит `map` цепочек, `unordered_map` уровней и
-   `unordered_set` видимых элементов, после чего `AddAchievementDetails()`
-   вторым switch-ом по типу форматирует текст цели и награды.
-5. **Сброс клиента.** `OnClientReset()` (`achievement_manager.cpp:166`) освобождает
+1. **Server start.** `CAchievementManager::OnPreInit()` (`achievement_manager.cpp:140`) runs
+   `SELECT * FROM tw_achievements`, creates `CAchievementInfo` in
+   `MultiworldIdentifiableData<std::deque<...>>`, then sorts all descriptions **by name**.
+   `OnPreInit()` is called only in the initializer world, so there is no duplication of
+   descriptions in a multiworld run.
+2. **Login.** `CAccountData::Init()` → `InitAchievements()` (`account_data.cpp:254`) creates one
+   `CAchievement` per description and remembers them **twice**: in
+   `CAchievement::Data()[ClientID]` (deque) and in `CAccountData::m_apAchievements` (map by ID).
+   Then the asynchronous stage `LoadAchievementsProgress()` (`account_data.cpp:267`) reads the
+   progress rows, groups them by `(Type, Criteria)` and initializes every `CAchievement`.
+3. **Events.** `CAchievementListener` is subscribed to 7 events. The common
+   `UpdateAchievement()` (`achievement_listener.cpp:73`) walks **all** achievements of the
+   player, selects the ones matching by type and criteria and calls
+   `CAchievement::UpdateProgress()`. That one changes the progress, checks the completion,
+   grants the reward and throttles the database write to once per 5 seconds.
+4. **Menu.** `ShowMenu()` (`achievement_manager.cpp:201`) calculates 4 counters with separate
+   passes. `ShowTypeList()` (`achievement_manager.cpp:236`) rebuilds on every open the `map` of
+   chains, the `unordered_map` of levels and the `unordered_set` of visible elements, after
+   which `AddAchievementDetails()` formats the text of the goal and of the reward with a second
+   switch by type.
+5. **Client reset.** `OnClientReset()` (`achievement_manager.cpp:166`) frees
    `CAchievement::Data()[ClientID]`.
 
-Итого в каталоге `achievements/` — 845 строк, из них ~392 строки — менеджер.
+In total the `achievements/` directory has 845 lines, of which ~392 lines are the manager.
 
 ---
 
-## 2. Найденные проблемы
+## 2. Problems found
 
-Обозначения: **P0** — ошибка поведения/данных, **P1** — дублирование и
-неэффективность, **P2** — мёртвый код и косметика.
+Legend: **P0** — an error of behaviour/data, **P1** — duplication and inefficiency, **P2** —
+dead code and cosmetics.
 
-### P0. Ошибки, которые стоит вынести в отдельное согласие на изменение поведения
+### P0. Errors that should be moved into a separate agreement on a behaviour change
 
-| # | Где | Проблема |
-|---|-----|----------|
-| 1 | `achievement_data.cpp:78` + `mrpg_shared.sql` (тип 10, ID 142/143/144) | У всех трёх достижений `CompleteQuest` в БД `Required = 0`. `UpdateProgress()` делает `clamp(progress, 0, 0)` → прогресс всегда 0, а `CAchievementInfo::IsCompleted()` (`achievement_data.cpp:30-32`) требует `progress > 0`. **Квест-достижения не завершаются в рантайме.** Это не стилистика: для `Equip` тот же switch работает только потому, что `Required = 1`. |
-| 2 | `account_data.cpp:303` | При загрузке `Completed = CompletedLevel >= ID || ClampedProgress >= Required`. Для `Required = 0` второе условие истинно при любом наличии строки → achievement помечается выполненным после релогина даже с `Progress = 0, CompletedLevel = 0`. Прямое противоречие с правилом завершения в п. 1. |
-| 3 | `account_db.cpp:451-458` + `achievement_listener.cpp:73-91` | Все уровни цепочки пишут **одну и ту же строку** БД, но каждый клампит прогресс к своему `Required`. Итоговое значение зависит от порядка обхода. Пример из реальных данных: цепочка `(9, 2)` — ID 109 `Required=1` («Hard-earned iron») и ID 114 `Required=500` («Blacksmith»). `CAchievementInfo::Data()` отсортирован по имени, поэтому «Blacksmith» пишется раньше и значение 500 перезаписывается единицей. Дополнительно `db_async.h` явно говорит, что порядок отправки запросов не гарантирует порядок коммита, а SQL использует обычное `Progress = ?`. Для accumulate-цепочек возможна потеря прогресса и при гонке запросов. |
+| # | Where | Problem |
+|---|-------|---------|
+| 1 | `achievement_data.cpp:78` + `mrpg_shared.sql` (type 10, ID 142/143/144) | All three `CompleteQuest` achievements have `Required = 0` in the database. `UpdateProgress()` does `clamp(progress, 0, 0)` → the progress is always 0, and `CAchievementInfo::IsCompleted()` (`achievement_data.cpp:30-32`) requires `progress > 0`. **Quest achievements are never completed at runtime.** This is not a matter of style: for `Equip` the same switch works only because `Required = 1`. |
+| 2 | `account_data.cpp:303` | On load `Completed = CompletedLevel >= ID \|\| ClampedProgress >= Required`. For `Required = 0` the second condition is true whenever the row exists → the achievement is marked completed after a relogin even with `Progress = 0, CompletedLevel = 0`. A direct contradiction with the completion rule in item 1. |
+| 3 | `account_db.cpp:451-458` + `achievement_listener.cpp:73-91` | All levels of a chain write **the same database row**, but each clamps the progress to its own `Required`. The final value depends on the order of the walk. An example from real data: chain `(9, 2)` — ID 109 `Required=1` ("Hard-earned iron") and ID 114 `Required=500` ("Blacksmith"). `CAchievementInfo::Data()` is sorted by name, so "Blacksmith" is written first and the value 500 is overwritten by 1. In addition, `db_async.h` explicitly says that the order of sending queries does not guarantee the order of commits, and the SQL uses a plain `Progress = ?`. For accumulate chains a loss of progress is possible in a race of queries as well. |
 
-### P1. Дублирование и неэффективность
+### P1. Duplication and inefficiency
 
-| # | Где | Проблема |
-|---|-----|----------|
-| 4 | `account_data.h:40`, `account_data.cpp:254-265,304-305` | Один и тот же набор `CAchievement*` хранится в двух контейнерах: `CAchievement::Data()[ClientID]` и `m_apAchievements`. `m_apAchievements` используется **только** в двух местах внутри загрузки; остальной код ходил через статический deque. Два источника истины для одного набора объектов. |
-| 5 | `achievement_listener.cpp:73-91` | На каждое попадание/смерть/изменение предмета выполняется цикл по 152 achievement-ам; внутри каждого сравнение типа и criteria. Для боевых событий это самый горячий путь системы. Проверка `IsCompleted()` внутри `UpdateProgress()` дублирует фильтрацию, уже сделанную в слушателе (`pAchievement->IsCompleted()`). |
-| 6 | `achievement_manager.cpp:30-100,241-243` | При каждом открытии меню создаются `std::map`, `std::vector`, `unordered_map`, `unordered_set` и делается 4–5 дополнительных проходов только для того, чтобы получить номер уровня, общее число уровней и видимость. Вся информация уже есть в цепочке по индексу. |
-| 7 | `achievement_manager.cpp:363-392` | Четыре публичных метода счётчиков пересчитывают коллекции: 10 групп × 2 прохода по 152 элементам; при этом `GetCount()`/`GetCompletedCount()` дублируют работу, которую можно сделать одним проходом. Вне менеджера эти методы не используются. |
-| 8 | `achievement_manager.cpp:102-137` и `achievement_data.cpp:119-137` | Один и тот же JSON награды разбирается/форматируется дважды: в меню для текста и в `RewardPlayer()` для выдачи. Форматирование «Exp …, item xN, Points …p» фактически дублировано. |
-| 9 | `account_data.cpp:649-659` | `CAccountData::UpdateAchievementProgress()` — чистый pass-through в `AccountDb::SaveAchievement()`, вызываемый из одного места. Лишний уровень. |
-| 10 | `achievement_db.cpp` / `account_db.cpp:445-458` | SQL достижений разнесён по двум модулям: описания загружает `AchievementDb`, прогресс — `AccountDb`. Запросы одной системы находятся в разных файлах. |
-| 11 | `achievement_manager.cpp:295-358` | Второй switch по `AchievementType` для текста цели. Обращения к `GS()->GetItemInfo()` (в debug — assert, в release — вставка nullptr в map), `GetQuestInfo()` (может вернуть nullptr) и `DataBotInfo::ms_aDataBot[botID]` без проверки. Для `CraftItem` при отсутствии рецепта строка прогресса просто исчезает. Правила завершения (`IsCompleted`) и правила подписи к цели заданы двумя независимыми switch-ами и легко расходятся. |
+| # | Where | Problem |
+|---|-------|---------|
+| 4 | `account_data.h:40`, `account_data.cpp:254-265,304-305` | The same set of `CAchievement*` is stored in two containers: `CAchievement::Data()[ClientID]` and `m_apAchievements`. `m_apAchievements` is used **only** in two places inside the loading; the rest of the code went through the static deque. Two sources of truth for one set of objects. |
+| 5 | `achievement_listener.cpp:73-91` | On every hit/death/item change a loop over 152 achievements runs; inside each iteration the type and the criteria are compared. For combat events this is the hottest path of the system. The `IsCompleted()` check inside `UpdateProgress()` duplicates the filtering already done in the listener (`pAchievement->IsCompleted()`). |
+| 6 | `achievement_manager.cpp:30-100,241-243` | On every menu open `std::map`, `std::vector`, `unordered_map`, `unordered_set` are created and 4–5 additional passes are made only to get the level number, the total number of levels and the visibility. All the information is already in the chain by index. |
+| 7 | `achievement_manager.cpp:363-392` | Four public counter methods recalculate the collections: 10 groups × 2 passes over 152 elements; at the same time `GetCount()`/`GetCompletedCount()` duplicate work that can be done in one pass. Outside the manager these methods are not used. |
+| 8 | `achievement_manager.cpp:102-137` and `achievement_data.cpp:119-137` | The same reward JSON is parsed/formatted twice: in the menu for the text and in `RewardPlayer()` for granting. The formatting "Exp …, item xN, Points …p" is effectively duplicated. |
+| 9 | `account_data.cpp:649-659` | `CAccountData::UpdateAchievementProgress()` is a pure pass-through to `AccountDb::SaveAchievement()`, called from one place. A redundant level. |
+| 10 | `achievement_db.cpp` / `account_db.cpp:445-458` | The achievements SQL is spread over two modules: `AchievementDb` loads the descriptions, `AccountDb` the progress. The queries of one system are in different files. |
+| 11 | `achievement_manager.cpp:295-358` | A second switch by `AchievementType` for the goal text. Calls to `GS()->GetItemInfo()` (assert in debug, insertion of nullptr into the map in release), `GetQuestInfo()` (may return nullptr) and `DataBotInfo::ms_aDataBot[botID]` without a check. For `CraftItem` the progress row simply disappears when the recipe is missing. The completion rules (`IsCompleted`) and the rules of the goal label are defined by two independent switches and easily diverge. |
 
-### P2. Мёртвый и избыточный код
+### P2. Dead and redundant code
 
-| # | Где | Проблема |
-|---|-----|----------|
-| 12 | `achievement_data.cpp:59-60,95-113` | `WasCompleted` всегда `false` из-за раннего `return` на строке 56; `CompletionChanged` тождественно равен `m_Completed`. Поля `m_LastSavedProgress` и `m_LastSavedCompleted` только записываются и нигде не читаются — оптимизации «не писать то, что уже записано» нет. |
-| 13 | `achievement_data.h:41-47` | `CreateElement(ID)` повторно присваивает `m_ID`, уже заданный конструктором. `RewardExists()` не используется. Неконстантная перегрузка `GetRewardData()` не используется. `friend class CAchievementManager` не нужен (менеджер работает только с публичными методами); реально нужен `friend class CAchievementInfo` — он есть. |
-| 14 | `achievement_data.h:6`, `achievement_db.cpp:7` | Макрос `TW_ACHIEVEMENTS` определён, но не используется: в запросе подставлен литерал. `SELECT *` вместо явного списка колонок. |
-| 15 | `achievement_manager.h:17-20` | `ShowMenu()`, `ShowTypeList()`, `AddAchievementDetails()` объявлены публичными, но вызываются только внутри `OnSendMenuVotes()`. Нарушение минимального публичного контракта класса. |
-| 16 | `achievement_data.h:15-16`, `achievement_listener.cpp:14-70` | Глобальный unscoped `AchievementProgressType` и `NOPE = -1` в роли «criteria не задан». Работает, но тип и смысл sentinel нигде не зафиксированы. |
-| 17 | `achievement_data.cpp:147-154` | `m_NotifiedSoonComplete` не сохраняется: после релогина сообщение «will be soon completed» может прийти повторно. Установленный троттль 5 секунд также означает потерю до 5 секунд прогресса при выходе (pending write нет). Это осознанный компромисс текущей реализации, а не ошибка компиляции. |
+| # | Where | Problem |
+|---|-------|---------|
+| 12 | `achievement_data.cpp:59-60,95-113` | `WasCompleted` is always `false` because of the early `return` on line 56; `CompletionChanged` is identically equal to `m_Completed`. The fields `m_LastSavedProgress` and `m_LastSavedCompleted` are only written and never read — there is no "do not write what is already written" optimization. |
+| 13 | `achievement_data.h:41-47` | `CreateElement(ID)` assigns `m_ID` again, although it is already set by the constructor. `RewardExists()` is not used. The non-const overload of `GetRewardData()` is not used. `friend class CAchievementManager` is not needed (the manager works only with public methods); what is really needed is `friend class CAchievementInfo` — it is there. |
+| 14 | `achievement_data.h:6`, `achievement_db.cpp:7` | The macro `TW_ACHIEVEMENTS` is defined but not used: the query has a literal. `SELECT *` instead of an explicit list of columns. |
+| 15 | `achievement_manager.h:17-20` | `ShowMenu()`, `ShowTypeList()`, `AddAchievementDetails()` are declared public but are called only inside `OnSendMenuVotes()`. A violation of the minimal public contract of the class. |
+| 16 | `achievement_data.h:15-16`, `achievement_listener.cpp:14-70` | A global unscoped `AchievementProgressType` and `NOPE = -1` in the role of "criteria is not set". It works, but the type and the meaning of the sentinel are not documented anywhere. |
+| 17 | `achievement_data.cpp:147-154` | `m_NotifiedSoonComplete` is not saved: after a relogin the message "will be soon completed" may come again. The set throttle of 5 seconds also means a loss of up to 5 seconds of progress on exit (there is no pending write). This is a conscious compromise of the current implementation, not a compilation error. |
 
-### Отдельно про скорость
+### About speed separately
 
-Проблема 5 (152 итерации на событие) в абсолютных числах небольшая: это
-десятки тысяч простых сравнений в секунду даже в бою. Индекс по `(Type, Criteria)`
-уменьшит её до 1–14 итераций, но это **оптимизация по профилировку**, а не
-необходимое условие упрощения. Проблема 6 проявляется только при открытии меню
-и тоже не критична; там важнее убрать три вспомогательных контейнера, а не
-само выделение памяти.
+Problem 5 (152 iterations per event) is small in absolute numbers: it is tens of thousands of
+simple comparisons per second even in combat. An index by `(Type, Criteria)` will reduce it to
+1–14 iterations, but this is an **optimization by profiling**, not a prerequisite for the
+simplification. Problem 6 shows only when the menu is opened and is not critical either; there
+it is more important to remove the three auxiliary containers than the memory allocation itself.
 
 ---
 
-## 3. Минимальная целевая архитектура
+## 3. Minimal target architecture
 
-Сохраняем четыре существующие роли и не добавляем пятой:
+We keep the four existing roles and do not add a fifth:
 
 ```
-tw_achievements ──(OnPreInit, 1 раз)──> CAchievementInfo::Data()   // только описания
+tw_achievements ──(OnPreInit, once)──> CAchievementInfo::Data()   // descriptions only
                                              │
         ┌────────────────────────────────────┼─────────────────────────────┐
         │                                    │                             │
 CAchievementListener                 CAccountData (load stage)      CAchievementManager
-  (7 адаптеров событий,                 (только загрузка            (только меню и инициализация)
-   один общий Update)                   прогресса из БД)                   │
+  (7 event adapters,                     (only loading the             (only the menu and
+   one common Update)                    progress from the DB)          initialization)
         │                                    │                             │
         └──────────> CAchievement::Data()[ClientID] <───────────────────────┘
-                     (единственный владелец рантайм-состояния)
+                     (the only owner of the runtime state)
                                     │
                           AchievementDb::SaveProgress()
 ```
 
-Правила целевой архитектуры:
+Rules of the target architecture:
 
-1. **Один владелец рантайм-состояния.** `CAchievement::Data()[ClientID]`;
-   `CAccountData::m_apAchievements` удаляется. Порядок deque остаётся порядком
-   `CAchievementInfo::Data()` — от него неявно зависят индексный поиск и порядок
-   выдачи наград.
-2. **Один источник правил завершения.** `CAchievementInfo::IsProgressEnough()`
-   (маленький метод того же класса) используется и в рантайме, и при загрузке
-   из БД. Сейчас правило продублировано switch-ом в `IsCompleted()` и выражением
-   `ClampedProgress >= Required` в `account_data.cpp`.
-3. **Один владелец SQL достижений.** `AchievementDb`: `ListAchievements()`,
+1. **One owner of the runtime state.** `CAchievement::Data()[ClientID]`;
+   `CAccountData::m_apAchievements` is removed. The order of the deque stays the order of
+   `CAchievementInfo::Data()` — the index search and the order of granting rewards implicitly
+   depend on it.
+2. **One source of the completion rules.** `CAchievementInfo::IsProgressEnough()` (a small
+   method of the same class) is used both at runtime and when loading from the database. Now
+   the rule is duplicated by the switch in `IsCompleted()` and by the expression
+   `ClampedProgress >= Required` in `account_data.cpp`.
+3. **One owner of the achievements SQL.** `AchievementDb`: `ListAchievements()`,
    `LoadProgress()`, `SaveProgress()`.
-4. **Одна точка записи на цепочку.** Записывает только последний уровень
-   цепочки (`m_bIsChainTail`), он же хранит «сырой» прогресс. Остальные уровни
-   в БД не пишут.
-5. **Никаких новых интерфейсов/сервисов/DTO/репозиториев.** `CAchievement`,
-   `CAchievementInfo`, `CAchievementListener`, `CAchievementManager`,
-   `AchievementDb` остаются теми же пятью сущностями.
+4. **One write point per chain.** Only the last level of the chain (`m_bIsChainTail`) writes,
+   and it also stores the "raw" progress. The other levels are not written to the database.
+5. **No new interfaces/services/DTOs/repositories.** `CAchievement`, `CAchievementInfo`,
+   `CAchievementListener`, `CAchievementManager`, `AchievementDb` remain the same five
+   entities.
 
-Сокращение кода ожидается примерно на 80–120 строк в основном за счёт удаления
-трёх помощников меню, четырёх счётчиков и pass-through метода.
+The reduction of the code is expected to be about 80–120 lines, mainly by removing the three
+menu helpers, the four counters and the pass-through method.
 
 ---
 
-## 4. План рефакторинга
+## 4. Refactoring plan
 
-Шаги идут по возрастанию риска. Шаги 1–3 сохраняют текущее наблюдаемое
-поведение (включая баги). Шаг 4 убирает дублирование правила завершения и
-попутно исправляет баг №2 — без этого объединить правила завершения нельзя. Шаг 5 —
-остальные исправления, требующие отдельного решения.
+The steps go by increasing risk. Steps 1–3 keep the current observable behaviour (including
+the bugs). Step 4 removes the duplication of the completion rule and fixes bug #2 along the
+way — without this the completion rules cannot be merged. Step 5 — the other fixes that
+require a separate decision.
 
-### Шаг 0. Зафиксировать поведение (до правок)
+### Step 0. Record the behaviour (before the changes)
 
-- Снять скриншоты/текстовый дамп всех 11 групп меню и list-меню для тестового
-  аккаунта с частично выполненными цепочками (в том числе `(9, 2)` и `(11, 0..6)`).
-- Снять строки `tw_accounts_achievements` этого аккаунта до и после набора
-  прогресса, релогина и выхода.
-- Добавить тесты в существующий harness `src/test/db_account.cpp` (scripted
-  driver) на `SaveProgress`: проверка bound-параметров и монотонного `Progress`.
-  Отдельно — тест правила загрузки для `Required = 0` и `CompletedLevel >= ID`.
+- Take screenshots / a text dump of all 11 menu groups and of the list menu for a test account
+  with partially completed chains (including `(9, 2)` and `(11, 0..6)`).
+- Capture the `tw_accounts_achievements` rows of this account before and after gaining
+  progress, a relogin and a logout.
+- Add tests to the existing harness `src/test/db_account.cpp` (scripted driver) for
+  `SaveProgress`: a check of the bound parameters and of the monotonic `Progress`. Separately
+  — a test of the loading rule for `Required = 0` and `CompletedLevel >= ID`.
 
-### Шаг 1. Убрать вторую коллекцию и мёртвый код (чисто механически)
+### Step 1. Remove the second collection and the dead code (purely mechanical)
 
-1. Удалить `CAccountData::m_apAchievements` (`account_data.h:40`).
-2. `InitAchievements()` (`account_data.cpp:254`) создаёт элементы напрямую в
-   `CAchievement::Data()[ClientID]`, в том же порядке, что и описания.
-3. `LoadAchievementsProgress()` (`account_data.cpp:292-306`) идёт по
-   `CAchievement::Data()[ClientID]`, получает ID через `pRuntime->Info()->GetID()`
-   и вызываёт `Init()` на самом объекте. Map по ID больше не нужен.
-4. Удалить `WasCompleted`, `CompletionChanged`, `m_LastSavedProgress`,
-   `m_LastSavedCompleted` (`achievement_data.*`); оставить `m_LastSaveTick` как
-   единственный таймер троттлинга.
-5. Убрать повторное присваивание ID в `CreateElement()`, `RewardExists()`,
-   неконстантную `GetRewardData()`, `friend class CAchievementManager`.
-6. Сделать `ShowMenu()`, `ShowTypeList()`, `AddAchievementDetails()` приватными.
+1. Delete `CAccountData::m_apAchievements` (`account_data.h:40`).
+2. `InitAchievements()` (`account_data.cpp:254`) creates the elements directly in
+   `CAchievement::Data()[ClientID]`, in the same order as the descriptions.
+3. `LoadAchievementsProgress()` (`account_data.cpp:292-306`) walks
+   `CAchievement::Data()[ClientID]`, gets the ID through `pRuntime->Info()->GetID()` and calls
+   `Init()` on the object itself. The map by ID is no longer needed.
+4. Delete `WasCompleted`, `CompletionChanged`, `m_LastSavedProgress`, `m_LastSavedCompleted`
+   (`achievement_data.*`); keep `m_LastSaveTick` as the only throttle timer.
+5. Remove the repeated assignment of the ID in `CreateElement()`, `RewardExists()`, the
+   non-const `GetRewardData()`, `friend class CAchievementManager`.
+6. Make `ShowMenu()`, `ShowTypeList()`, `AddAchievementDetails()` private.
 
-Проверка: меню, награды и строки БД совпадают с baseline.
+Check: the menu, the rewards and the database rows match the baseline.
 
-### Шаг 2. Собрать SQL достижений в одном месте
+### Step 2. Collect the achievements SQL in one place
 
-1. Перенести `LoadAchievements()` и `SaveAchievement()` из `account_db.{h,cpp}`
-   в `achievement_db.{h,cpp}`, сохранив текст SQL и bound-параметры.
-2. Удалить `CAccountData::UpdateAchievementProgress()` (`account_data.cpp:649`).
-   `CAchievement::UpdateProgress()` сам вызывает
+1. Move `LoadAchievements()` and `SaveAchievement()` from `account_db.{h,cpp}` to
+   `achievement_db.{h,cpp}`, keeping the SQL text and the bound parameters.
+2. Delete `CAccountData::UpdateAchievementProgress()` (`account_data.cpp:649`).
+   `CAchievement::UpdateProgress()` itself calls
    `AchievementDb::SaveProgress(pPlayer->Account()->GetID(), *m_pInfo, ...)`.
-3. Заменить `SELECT *` на явный список колонок; использовать существующий
-   `TW_ACHIEVEMENTS` или удалить макрос (выбрать одно).
-4. Обновить тесты SQL на новый namespace.
+3. Replace `SELECT *` with an explicit list of columns; use the existing `TW_ACHIEVEMENTS` or
+   delete the macro (choose one).
+4. Update the SQL tests for the new namespace.
 
-Проверка: `LoadAchievements` и `SaveAchievement` вызываются ровно по одному разу
-на логин/сохранение; `#include` в `account_data.cpp` сокращаются.
+Check: `LoadAchievements` and `SaveAchievement` are called exactly once per login/save; the
+`#include` list in `account_data.cpp` gets shorter.
 
-### Шаг 3. Упростить меню без потери порядка вывода
+### Step 3. Simplify the menu without losing the output order
 
-1. Удалить `BuildLevelInfoByAchievement()` и `BuildVisibleAchievements()`
-   (`achievement_manager.cpp:65-100`). В `ShowTypeList()` для каждой цепочки:
-   - первым проходом найти `lastCompletedIndex`;
-   - вторым проходом по `i` выводить элементы `i <= min(lastCompletedIndex + 1, size - 1)`,
-     подставляя `Level = i + 1` и `TotalLevels = size`.
-   Порядок цепочек (`std::map` по criteria) и внутри цепочки (sort по
-   `Required`, затем ID) остаётся прежним — это важно: порядок group `Leveling`
-   идёт по criteria-профессий, а не по имени.
-2. Удалить четыре метода счётчиков. В `ShowMenu()` одним проходом по
-   `CAchievement::Data()[ClientID]` заполнить массивы `total[11]` /
-   `completed[11]` и суммы; отрендерить группы из этих массивов.
-3. Вынести форматирование награды в `CAchievementInfo`: при `Init()` один раз
-   посчитать `m_RewardText` из того же JSON и использовать его в меню.
-   `CAchievement::RewardPlayer()` продолжает читать JSON для выдачи.
-4. Заменить опасные обращения в `AddAchievementDetails()` на безопасный helper
-   `GetGoalText(pInfo)` с fallback-строкой, если описание предмета/квеста/бота
-   отсутствует. Убрать «тихую» пустую ветку `CraftItem`.
-5. При желании: оставить `BuildAchievementChains()` как есть (он один раз в
-   открытие меню) — это дешевле, чем вводить кэшированный индекс цепочек с
-   неочевидным временем жизни указателей на `CAchievement`.
+1. Delete `BuildLevelInfoByAchievement()` and `BuildVisibleAchievements()`
+   (`achievement_manager.cpp:65-100`). In `ShowTypeList()` for every chain:
+   - with the first pass find `lastCompletedIndex`;
+   - with the second pass over `i` output the elements `i <= min(lastCompletedIndex + 1, size - 1)`,
+     substituting `Level = i + 1` and `TotalLevels = size`.
 
-Проверка: полное совпадение дампов меню с baseline (кроме п. 4 в случае
-отсутствующих описаний).
+   The order of the chains (`std::map` by criteria) and inside a chain (sort by `Required`,
+   then ID) stays the same — this is important: the order of the `Leveling` group goes by the
+   criteria of professions, not by name.
+2. Delete the four counter methods. In `ShowMenu()` fill the arrays `total[11]` /
+   `completed[11]` and the sums in one pass over `CAchievement::Data()[ClientID]`; render the
+   groups from these arrays.
+3. Move the formatting of the reward into `CAchievementInfo`: on `Init()` calculate
+   `m_RewardText` once from the same JSON and use it in the menu. `CAchievement::RewardPlayer()`
+   keeps reading the JSON for granting.
+4. Replace the dangerous accesses in `AddAchievementDetails()` with a safe helper
+   `GetGoalText(pInfo)` with a fallback string when the description of the item/quest/bot is
+   missing. Remove the "silent" empty `CraftItem` branch.
+5. Optionally: leave `BuildAchievementChains()` as is (it runs once per menu open) — this is
+   cheaper than introducing a cached index of chains with a non-obvious lifetime of pointers
+   to `CAchievement`.
 
-### Шаг 4. Одна точка записи и введение `IsProgressEnough()`
+Check: a full match of the menu dumps with the baseline (except item 4 in the case of missing
+descriptions).
 
-1. Добавить в `CAchievementInfo` метод `IsProgressEnough(int Progress) const` —
-   тот же switch, что сейчас в `IsCompleted()`, но без проверки criteria.
-   `IsCompleted()` вызывает его после проверки criteria.
-2. Пометить последний уровень каждой цепочки (`m_bIsChainTail`) при загрузке
-   описаний в `OnPreInit()`; это одно bool-поле на описание.
-3. В `CAchievement::UpdateProgress()` запись в БД делать только для
-   `Info()->IsChainTail()`. Логика завершения уровней сохраняется: при
-   повторной загрузке более низкие уровни выводятся как выполненные из
-   сохранённого прогресса старшего уровня.
-4. `account_data.cpp:303` использует
+### Step 4. One write point and the introduction of `IsProgressEnough()`
+
+1. Add the method `IsProgressEnough(int Progress) const` to `CAchievementInfo` — the same
+   switch that is now in `IsCompleted()`, but without the criteria check. `IsCompleted()` calls
+   it after the criteria check.
+2. Mark the last level of every chain (`m_bIsChainTail`) when loading the descriptions in
+   `OnPreInit()`; this is one bool field per description.
+3. In `CAchievement::UpdateProgress()` write to the database only for `Info()->IsChainTail()`.
+   The logic of completing the levels is kept: on a reload the lower levels are derived as
+   completed from the saved progress of the highest level.
+4. `account_data.cpp:303` uses
    `Completed = CompletedLevel >= AchievementID || pInfo->IsProgressEnough(ClampedProgress)`.
-   Это убирает второе определение правила завершения.
-5. Оставить в `SaveProgress` обычное `Progress = ?` — одна точка записи уже
-   убирает основную причину регресса из бага №3.
+   This removes the second definition of the completion rule.
+5. Keep the plain `Progress = ?` in `SaveProgress` — one write point already removes the main
+   cause of the regression from bug #3.
 
-Проверка: тест из шага 0 для цепочки `(9, 2)` показывает 500, а не 1; число
-INSERT/UPDATE на серию из 14 событий равно числу затронутых цепочек.
+Check: the test from step 0 for the chain `(9, 2)` shows 500, not 1; the number of
+INSERT/UPDATE for a series of 14 events equals the number of affected chains.
 
-### Шаг 5. Исправления ошибок (изменяют наблюдаемое поведение — нужно отдельное согласие)
+### Step 5. Bug fixes (they change the observable behaviour — a separate approval is needed)
 
-1. `CompleteQuest`: считать эффективный `Required = max(Required, 1)` в clamp,
-   процентах и правиле завершения. Альтернатива — поправить `Required` на 1 в
-   `mrpg_shared.sql` и написать миграцию для живых БД; в рамках рефакторинга
-   предпочтительнее код.
-2. Исправить условие загрузки для `Required = 0` через тот же
-   `IsProgressEnough()`: строка с нулевым прогрессом больше не означает
-   «выполнено».
-3. Обновить текст цели для квестов: сейчас он показывает `0/0`; после фикса —
-   `0/1` (или оставить отображение `0/0`, если так принято в UI).
-4. По желанию: индекс `(Type, Criteria)` → список индексов в deque для
-   `CAchievementListener::UpdateAchievement()`, если профилирование покажет,
-   что 152 сравнения на удар ощутимы. Индекс строится один раз в `OnPreInit()`
-   и содержит только `int`, не указатели на рантайм-объекты.
-5. Монотонность `GREATEST(Progress, ?)` в `SaveProgress` как страховка от
-   переупорядочивания асинхронных запросов. Оговорка: для абсолютных типов
-   (`HaveItem`, `Leveling`, `Equip`) БД будет хранить пик прогресса, а не текущее
-   значение; это изменение семантики, а не просто рефакторинг.
-6. По желанию: сброс отложенного прогресса на выходе. Требует нового хука и
-   выходит за рамки «упрощения без новых абстракций».
-
----
-
-## 5. Контрольный список приёмки
-
-- [ ] Все 11 групп меню показывают те же счётчики и тот же порядок цепочек.
-- [ ] Видимость уровней («выполненные + следующий») не изменилась.
-- [ ] Награда за каждый уровень цепочки выдаётся один раз, в том числе когда
-      несколько уровней закрываются одним событием.
-- [ ] После релогина выполненные achievement-ы остаются выполненными, а
-      незавершённые — нет (особенно `CompleteQuest`).
-- [ ] Строка прогресса цепочки `(9, 2)` достигает 500, а не обнуляется до 1.
-- [ ] Прогресс не откатывается при быстрых последовательных событиях и
-      загруженной БД.
-- [ ] Нет утечек/висячих указателей после `OnClientReset()` и повторного логина
-      на том же ClientID.
-- [ ] Сборка и существующий test runner (`run_tests` / `ctest`) проходят.
-
-## 6. Что сознательно НЕ делается
-
-- Не вводятся `IAchievementService`, repository, facade, DTO, шина событий.
-- Не меняется схема БД и формат `CompletedLevel` (ID как номер уровня) — это
-  отдельная задача с миграцией.
-- Не переписывается `GetAchievementTypeName()` и перечисление `AchievementType`:
-  они уже просты и используются повсеместно.
-- Не трогается система меню `VoteWrapper` за пределами achievement-кода.
-- Не добавляется кэш цепочек с указателями на `CAchievement`: время жизни этих
-  указателей привязано к ClientID и сейчас корректно управляется только
-  `OnClientReset()`.
+1. `CompleteQuest`: calculate the effective `Required = max(Required, 1)` in the clamp, the
+   percentages and the completion rule. The alternative is to fix `Required` to 1 in
+   `mrpg_shared.sql` and write a migration for live databases; within the refactoring the code
+   is preferable.
+2. Fix the loading condition for `Required = 0` through the same `IsProgressEnough()`: a row
+   with zero progress no longer means "completed".
+3. Update the goal text for quests: now it shows `0/0`; after the fix — `0/1` (or keep the
+   display `0/0` if this is the accepted UI).
+4. Optionally: an index `(Type, Criteria)` → a list of indices in the deque for
+   `CAchievementListener::UpdateAchievement()`, if profiling shows that 152 comparisons per
+   hit are noticeable. The index is built once in `OnPreInit()` and contains only `int`s, not
+   pointers to runtime objects.
+5. Monotonicity of `GREATEST(Progress, ?)` in `SaveProgress` as a safeguard against a
+   reordering of asynchronous queries. Caveat: for absolute types (`HaveItem`, `Leveling`,
+   `Equip`) the database will store the peak of the progress, not the current value; this is a
+   change of semantics, not just a refactoring.
+6. Optionally: a flush of the pending progress on exit. It requires a new hook and goes beyond
+   "simplification without new abstractions".
 
 ---
 
-## 7. Фактически реализованный вариант
+## 5. Acceptance checklist
 
-Код приведён к описанной архитектуре с несколькими уточнениями:
+- [ ] All 11 menu groups show the same counters and the same order of chains.
+- [ ] The visibility of the levels ("completed + next") has not changed.
+- [ ] The reward for every level of a chain is granted once, including when several levels are
+      closed by one event.
+- [ ] After a relogin the completed achievements stay completed and the unfinished ones do not
+      (especially `CompleteQuest`).
+- [ ] The progress row of the chain `(9, 2)` reaches 500 and is not reset to 1.
+- [ ] The progress does not roll back on fast consecutive events and under a loaded database.
+- [ ] There are no leaks / dangling pointers after `OnClientReset()` and a repeated login on
+      the same ClientID.
+- [ ] The build and the existing test runner (`run_tests` / `ctest`) pass.
 
-- Рантайм-контейнер — `std::map<int, std::map<int, CAchievement*>>`
-  (`ClientID → AchievementID → состояние`) вместо deque. Это позволяет слушателю
-  переходить сразу к нужному уровню цепочки без перебора всех 152 achievement-ов.
-- Индекс `(Type, Criteria) → ID` строится в `CAchievementListener` лениво при
-  первом событии: слушатели регистрируются в `CGS::OnInit()` **до** `OnPreInit()`,
-  где загружаются описания.
-- Описания с `Required == 0` нормализуются к `1` в `CAchievementInfo::Init()`.
-  Вместо switch-а по типу осталось одно правило `Progress >= Required`, а
-  квест-достижения перестали быть невыполнимыми.
-- Цепочки (`BuildChains()`) строятся один раз в `OnPreInit()` и хранятся в
-  менеджере. Меню больше не создаёт `map`/`unordered_map`/`unordered_set` на
-  каждое открытие; порядок групп и уровней сохранён.
-- Текст награды кэшируется в описании; при выдаче награды по-прежнему читается JSON.
-- Все SQL-запросы достижений перенесены в `AchievementDb`; запись идёт
-  fire-and-forget через асинхронный `Db::Query`, как и раньше.
-- Прогресс цепочки пишет только последний уровень — это убирает перезапись
-  прогресса младшими уровнями. Завершение младшего уровня сохраняется отдельным
-  `SaveCompletedLevel()` без изменения `Progress`: абсолютный прогресс может
-  уменьшаться, но выданная награда не должна выдаться повторно после релогина.
-  `CompletedLevel` по-прежнему монотонен (`GREATEST`).
-- Добавлены тесты SQL достижений в `src/test/db_account.cpp`; `achievement_db.cpp`
-  подключён к тестовому таргету в `CMakeLists.txt`.
+## 6. What is deliberately NOT done
+
+- No `IAchievementService`, repository, facade, DTO or event bus is introduced.
+- The database schema and the format of `CompletedLevel` (ID as the level number) are not
+  changed — this is a separate task with a migration.
+- `GetAchievementTypeName()` and the `AchievementType` enumeration are not rewritten: they are
+  already simple and used everywhere.
+- The `VoteWrapper` menu system is not touched outside the achievement code.
+- No cache of chains with pointers to `CAchievement` is added: the lifetime of these pointers
+  is tied to the ClientID and is currently managed correctly only by `OnClientReset()`.
 
 ---
 
-## 8. Проверка интеграции и исправления
+## 7. Actually implemented variant
 
-Полный проход по интеграции выявил и устранил ещё четыре проблемы:
+The code was brought to the described architecture with several clarifications:
 
-1. **Порядок загрузки описаний предметов.** Текст наград сначала строился в
-   `CAchievementInfo::Init()` во время `OnPreInit()`, но менеджер достижений
-   инициализируется раньше инвентаря — item-награды в меню пропали бы. Теперь
-   `BuildRewardText()` вызывается из `CAchievementManager::OnPostInit()`, когда
-   все описания уже загружены.
-2. **Многомировость.** `m_vChains` был обычным полем менеджера, хотя
-   `OnPreInit()` выполняется только в initializer-мире. В остальных мирах меню
-   было бы пустым. Контейнер цепочек сделан `static inline`, общим для всех
-   менеджеров.
-3. **Асинхронный порядок записи.** `SaveProgress()` теперь использует
-   `Progress = GREATEST(Progress, ?)` наряду с `CompletedLevel`: все игровые
-   события монотонно увеличивают прогресс, поэтому переупорядочивание запросов
-   больше не может его откатить.
-4. **События до авторизации.** `CAchievementListener::UpdateAchievement()`
-   дополнительно проверяет `IsAuthed()`, чтобы не писать строки с AccountID = 0.
+- The runtime container is `std::map<int, std::map<int, CAchievement*>>`
+  (`ClientID → AchievementID → state`) instead of a deque. This lets the listener go directly
+  to the needed level of a chain without iterating over all 152 achievements.
+- The index `(Type, Criteria) → ID` is built in `CAchievementListener` lazily on the first
+  event: the listeners are registered in `CGS::OnInit()` **before** `OnPreInit()`, where the
+  descriptions are loaded.
+- Descriptions with `Required == 0` are normalized to `1` in `CAchievementInfo::Init()`.
+  Instead of the switch by type only one rule `Progress >= Required` remains, and quest
+  achievements are no longer impossible to complete.
+- The chains (`BuildChains()`) are built once in `OnPreInit()` and stored in the manager. The
+  menu no longer creates `map`/`unordered_map`/`unordered_set` on every open; the order of
+  groups and levels is preserved.
+- The reward text is cached in the description; when the reward is granted, the JSON is still
+  read.
+- All achievements SQL queries were moved to `AchievementDb`; the write is fire-and-forget
+  through the asynchronous `Db::Query`, as before.
+- Only the last level of a chain writes the progress — this removes the overwriting of the
+  progress by lower levels. The completion of a lower level is saved by a separate
+  `SaveCompletedLevel()` without changing `Progress`: the absolute progress may decrease, but
+  a granted reward must not be granted again after a relogin. `CompletedLevel` is still
+  monotonic (`GREATEST`).
+- Tests of the achievements SQL were added to `src/test/db_account.cpp`; `achievement_db.cpp`
+  is connected to the test target in `CMakeLists.txt`.
 
-Также индекс слушателя защищён флагом `m_IndexBuilt`: при пустой БД он не
-перестраивается на каждом событии.
+---
 
-**Что проверено**
+## 8. Integration check and fixes
 
-- Все изменённые `.cpp` компилируются в режиме `g++ -fsyntax-only` с теми же
-  include-путями и precompiled headers, что использует проект.
-- Отдельный исполняемый тест чистой логики: нормализация `Required == 0`,
-  `MatchesCriteria()` для конкретного и обобщённого criteria, `IsProgressEnough()`,
-  форматирование текста награды (в том числе с отсутствующим описанием предмета).
-- Тесты SQL в `src/test/db_account.cpp` проверяют явный список колонок,
-  привязку параметров и монотонные `Progress`/`CompletedLevel`.
-- Пошагово проверены события, загрузка/сохранение, меню и сброс клиента.
+A full pass over the integration found and fixed four more problems:
 
-**Ограничение проверки:** полный `ctest` и запуск сервера невозможны в песочнице
-из-за отсутствующих системных зависимостей (MariaDB, Curl, OpenSSL, GTest).
+1. **Order of loading the item descriptions.** The reward text was first built in
+   `CAchievementInfo::Init()` during `OnPreInit()`, but the achievements manager is initialized
+   before the inventory — the item rewards would disappear from the menu. Now
+   `BuildRewardText()` is called from `CAchievementManager::OnPostInit()`, when all
+   descriptions are already loaded.
+2. **Multiworld.** `m_vChains` was a plain field of the manager, although `OnPreInit()` runs
+   only in the initializer world. In the other worlds the menu would be empty. The container
+   of chains was made `static inline`, shared by all managers.
+3. **Asynchronous write order.** `SaveProgress()` now uses `Progress = GREATEST(Progress, ?)`
+   along with `CompletedLevel`: all game events monotonically increase the progress, so a
+   reordering of queries can no longer roll it back.
+4. **Events before authorization.** `CAchievementListener::UpdateAchievement()` additionally
+   checks `IsAuthed()` so as not to write rows with AccountID = 0.
+
+The listener index is also protected by the flag `m_IndexBuilt`: with an empty database it is
+not rebuilt on every event.
+
+**What was checked**
+
+- All changed `.cpp` files compile in `g++ -fsyntax-only` mode with the same include paths and
+  precompiled headers that the project uses.
+- A separate executable test of the pure logic: normalization of `Required == 0`,
+  `MatchesCriteria()` for a specific and a generalized criteria, `IsProgressEnough()`,
+  formatting of the reward text (including with a missing item description).
+- The SQL tests in `src/test/db_account.cpp` check the explicit list of columns, the binding
+  of parameters and the monotonic `Progress`/`CompletedLevel`.
+- Events, load/save, the menu and the client reset were checked step by step.
+
+**Limitation of the check:** a full `ctest` and a server run are impossible in the sandbox
+because of missing system dependencies (MariaDB, Curl, OpenSSL, GTest).

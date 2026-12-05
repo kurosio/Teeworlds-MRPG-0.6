@@ -1030,10 +1030,10 @@ EOF
                 info "+ $MARIADB -u root -N -e \"SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$LOCAL_DB_NAME'\""
             else
                 _n=$(table_count "$LOCAL_DB_NAME") || die "could not count the tables of $LOCAL_DB_NAME — is MariaDB up?"
-                if [ "$_n" = 10 ]; then
-                    ok "Local database has the expected 10 tables"
+                if [ "$_n" = 6 ]; then
+                    ok "Local database has the expected 6 tables"
                 else
-                    warn "local database has $_n tables (expected 10) — check the import of $LOCAL_IMPORT"
+                    warn "local database has $_n tables (expected 6) — check the import of $LOCAL_IMPORT"
                 fi
             fi
         fi

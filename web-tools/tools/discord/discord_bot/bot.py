@@ -44,6 +44,7 @@ class DiscordBridgeBot(commands.Bot):
         self.initial_extensions = [
             'discord_bot.cogs.bridge',
             'discord_bot.cogs.status',
+            'discord_bot.cogs.announce',
         ]
 
     async def setup_hook(self):
@@ -58,9 +59,7 @@ class DiscordBridgeBot(commands.Bot):
 
         # initialize services that depend on the session or bot instance
         self.status_service = ServerStatusService(session=self.http_session, config=self.config)
-        self.webhook_manager = WebhookManager(
-            bot=self, http_session=self.http_session, webhook_name=self.config.discord.webhook_name
-        )
+        self.webhook_manager = WebhookManager(bot=self, webhook_name=self.config.discord.webhook_name)
         logger.info("Dependent services (StatusService, WebhookManager) initialized.")
 
         # load extensions (Cogs)
@@ -98,12 +97,13 @@ class DiscordBridgeBot(commands.Bot):
         guild_str = ", ".join([f"'{g.name}' ({g.id})" for g in self.guilds])
         logger.info(f"Connected to {len(self.guilds)} guild(s): {guild_str}")
 
-        # log configured channel IDs and servers for verification
-        logger.info(f"Bridge Channel ID configured: {self.config.discord.channel_id}")
+        # log configured channels and servers for verification
         logger.info(f"Status Channel ID configured: {self.config.status.channel_id}")
         for server in self.config.servers:
-            logger.info(f"Server {server.label} '{server.name}': econ {server.econ_host}:{server.econ_port}, "
-                        f"game address {server.game_address or 'not set'}")
+            logger.info(f"Server {server.label} '{server.name}' ({server.region}): "
+                        f"econ {server.econ_host}:{server.econ_port}, "
+                        f"game address {server.game_address or 'not set'}, chat channel {server.channel_id}, "
+                        f"announce channel {server.announce.channel_id or 'off'}")
 
         # set bot presence
         try:
@@ -114,29 +114,21 @@ class DiscordBridgeBot(commands.Bot):
             logger.warning(f"Could not set presence: {e}")
 
     async def on_command_error(self, ctx: commands.Context, error: commands.CommandError):
-        """Handles errors for commands invoked via the command prefix."""
-        if isinstance(error, commands.CommandNotFound):
-            return
+        """The bridge has no text commands: a message with the prefix must not spam the log."""
 
-        # handle specific common errors
-        if isinstance(error, commands.MissingRequiredArgument):
-            await ctx.send(f"Missing argument: `{error.param.name}`.", delete_after=10)
-        elif isinstance(error, commands.CommandOnCooldown):
-            await ctx.send(f"Slow down! Try again in {error.retry_after:.1f}s.", delete_after=5)
-        elif isinstance(error, commands.CheckFailure):
-            await ctx.send("You don't have the necessary permissions to use this command.", delete_after=10)
-        elif isinstance(error, commands.BadArgument):
-            await ctx.send(f"Invalid argument provided. {error}", delete_after=10)
-        elif isinstance(error, commands.CommandInvokeError):
-            original = error.original
-            logger.error(f"Error executing command '{ctx.command.qualified_name}': {original}", exc_info=original)
-            await ctx.send(f"An internal error occurred: `{type(original).__name__}`", delete_after=10)
-        else:
-            logger.error(f"Unhandled command error for '{ctx.command.qualified_name if ctx.command else 'unknown'}': {error}", exc_info=True)
+    async def resolve_text_channel(self, channel_id: int, purpose: str) -> Optional[discord.TextChannel]:
+        """
+        The text channel with this id: the cache first, then the API.
+        None when it does not exist, cannot be read or is not a text channel.
+        """
+        channel = self.get_channel(channel_id)
+        if channel is None:
             try:
-                await ctx.send("An unexpected error occurred.", delete_after=10)
-            except discord.HTTPException:
-                pass
+                channel = await self.fetch_channel(channel_id)
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException) as e:
+                logger.error(f"Cannot fetch {purpose} channel {channel_id}: {e}")
+                return None
+        return channel if isinstance(channel, discord.TextChannel) else None
 
     async def close(self):
         """Gracefully shuts down the bot and associated resources."""

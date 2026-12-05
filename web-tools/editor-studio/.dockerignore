@@ -33,6 +33,14 @@ temp/
 ssh-keys/
 data/ssh-known-hosts
 
+# Runtime data of the studio: the SQLite database, the legacy JSON config with
+# the password of the game database, guest requests and dumps. It is mounted at
+# run time (web-tools/docker-compose.yml) and must never be baked into the image.
+data/*
+!data/.htaccess
+!data/.gitkeep
+!data/db-config.example.json
+
 # Node modules
 node_modules/
 

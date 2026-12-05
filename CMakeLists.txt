@@ -964,6 +964,7 @@ if(GTEST_FOUND OR DOWNLOAD_GTEST)
     src/engine/server/async.cpp
     src/engine/server/async_file.cpp
     src/game/server/core/components/accounts/account_load_plan.cpp
+    src/game/server/core/components/announce/announce_protocol.cpp
   )
   set(TARGET_TESTRUNNER testrunner)
   add_executable(${TARGET_TESTRUNNER} EXCLUDE_FROM_ALL

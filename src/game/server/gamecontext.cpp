@@ -29,6 +29,7 @@
 #include "core/components/accounts/account_listener.h"
 #include "core/components/achievements/achievement_listener.h"
 #include "core/components/inventory/inventory_listener.h"
+#include "core/components/announce/announce_listener.h"
 #include "core/components/eidolons/eidolon_info_data.h"
 #include "core/components/worlds/world_data.h"
 #include "core/tools/vote_optional.h"
@@ -667,6 +668,7 @@ void CGS::OnInit(int WorldID)
 	g_AccountListener.Initialize();
 	g_AchievementListener.Initialize();
 	g_InventoryListener.Initialize();
+	g_AnnounceListener.Initialize(m_pConsole);
 
 	// initialize controller
 	m_Collision.Init(Kernel(), WorldID);

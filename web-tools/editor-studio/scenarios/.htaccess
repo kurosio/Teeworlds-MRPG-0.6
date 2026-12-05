@@ -3,7 +3,7 @@
 #
 # Apache читает правила ниже при AllowOverride All; в Docker это же делает
 # apache-config.conf на уровне vhost, а для встроенного сервера PHP —
-# router.php в корне editor-studio. Для nginx см. STRUCTURE.md, «Безопасность данных».
+# router.php в корне editor-studio. Для nginx см. STRUCTURE.md, «Data security».
 <IfModule mod_authz_core.c>
     Require all denied
 </IfModule>

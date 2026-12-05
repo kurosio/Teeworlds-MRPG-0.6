@@ -888,11 +888,6 @@ function cr_decode_json_value(mixed $v): mixed
     return editor_decode_json_value($v);
 }
 
-function cr_canonical(mixed $v, bool $isJson): ?string
-{
-    return editor_value_canonical($v, $isJson);
-}
-
 function cr_values_equal(mixed $a, mixed $b, bool $isJson): bool
 {
     return editor_values_equal($a, $b, $isJson);
