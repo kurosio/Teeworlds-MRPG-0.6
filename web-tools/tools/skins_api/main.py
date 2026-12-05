@@ -6,12 +6,12 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Optional
 
 import httpx
 import numpy as np
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from urllib.parse import quote
 from PIL import Image
 
@@ -26,7 +26,9 @@ _OUT_SIZE = 96
 _ROOT = Path(__file__).resolve().parent
 _CACHE_DIR = _ROOT / "skins"
 _CACHE_DIR.mkdir(parents=True, exist_ok=True)
-_DEFAULT_SHEET = _ROOT / "default.png"
+# The fallback sheet: next to main.py (older layouts) or in the cache directory,
+# which is where the repository and the Docker image keep it.
+_DEFAULT_SHEETS: tuple[Path, ...] = (_ROOT / "default.png", _CACHE_DIR / "default.png")
 
 _REMOTE_CANDIDATES: tuple[str, ...] = (
     "https://ddnet.org/skins/skin/community/{name}.png",
@@ -208,14 +210,19 @@ def _compose(sheet: Image.Image) -> Image.Image:
 # ------------------------------
 
 def _load_default_sheet() -> Image.Image:
-    try:
-        img = Image.open(_DEFAULT_SHEET).convert("RGBA")
-    except Exception as e:
-        raise _server_error("default.png отсутствует или повреждён.") from e
+    last_error: Optional[Exception] = None
+    for path in _DEFAULT_SHEETS:
+        try:
+            img = Image.open(path).convert("RGBA")
+        except Exception as e:
+            last_error = e
+            continue
+        if img.size != (_SHEET_W, _SHEET_H):
+            last_error = ValueError(f"{path.name} должен быть {_SHEET_W}x{_SHEET_H}.")
+            continue
+        return img
 
-    if img.size != (_SHEET_W, _SHEET_H):
-        raise _server_error(f"default.png должен быть {_SHEET_W}x{_SHEET_H}.")
-    return img
+    raise _server_error("default.png отсутствует или повреждён.") from last_error
 
 
 def _open_cached_sheet(path: Path) -> Optional[Image.Image]:
@@ -311,6 +318,16 @@ async def _lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=_lifespan)
+
+
+@app.get("/health")
+async def health() -> Response:
+    """Probe of the container: the fallback sheet must be present and valid."""
+    try:
+        _load_default_sheet()
+    except HTTPException as e:
+        return JSONResponse({"status": "error", "detail": e.detail}, status_code=503)
+    return JSONResponse({"status": "ok"})
 
 
 @app.get("/render")

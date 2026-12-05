@@ -1,0 +1,188 @@
+# Every utility of the repository in Docker: Editor Studio, skins_api, the
+# Discord bridge and the web translation editor.
+#
+#   Ubuntu:   ../deploy.sh service tools install   Windows:  run_docker_stack.bat
+#
+# The same stack without the wrappers:
+#   cp .env.example .env                                         (once; the wrappers do it)
+#   cp tools/discord/bridge.cfg.example tools/discord/bridge.cfg (once; the wrappers do it)
+#   docker compose up -d --build     (Editor Studio prepares its database on start)
+#
+# Settings: .env next to this file. Description: DOCKER.md.
+name: teeworlds-tools
+
+# One rotated log file set for every container.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: '10m'
+    max-file: '3'
+
+services:
+  # ── skins_api ───────────────────────────────────────────────────────────────
+  # Renders the skins used as avatars. The studio reaches it through its own
+  # /skins-api/ proxy; the published port is for the browser and for debugging.
+  skins-api:
+    build:
+      context: ./tools/skins_api
+      dockerfile: Dockerfile
+    image: teeworlds-tools/skins-api:latest
+    init: true
+    restart: unless-stopped
+    ports:
+      - '${BIND_ADDRESS:-127.0.0.1}:${SKINS_API_PORT:-8000}:8000'
+    volumes:
+      # Cache of the downloaded skin sheets; default.png comes from the image.
+      - skins-cache:/app/skins
+    networks:
+      - tools-net
+    healthcheck:
+      test: ['CMD', 'python', '-c', "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).status == 200 else 1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    logging: *logging
+
+  # ── Editor Studio ───────────────────────────────────────────────────────────
+  # PHP + Apache. data/ (SQLite database, guests, requests), scenarios/ and the
+  # maps are directories of the host: the studio writes into them. The entry
+  # point of the image prepares data/editor-studio.sqlite on every start.
+  editor-studio:
+    build:
+      context: ./editor-studio
+      dockerfile: Dockerfile
+    image: teeworlds-tools/editor-studio:latest
+    # The entry point prepares the database and stops with an error when it
+    # cannot (for example data/ is not writable). Three attempts, then the
+    # container stays stopped and "docker compose up --wait" fails at once
+    # instead of restarting it forever. A crash of Apache is restarted too.
+    restart: 'on-failure:3'
+    # The studio proxies /skins-api/ to this service: it starts when skins_api
+    # answers, so the avatars of the pages never hit a backend that is not up.
+    depends_on:
+      skins-api:
+        condition: service_healthy
+    ports:
+      - '${BIND_ADDRESS:-127.0.0.1}:${STUDIO_PORT:-8080}:80'
+    volumes:
+      - ./editor-studio/data:/var/www/html/data
+      - ./editor-studio/scenarios:/var/www/html/scenarios
+      - '${MAPS_DIR:-../maps}:/var/www/html/maps'
+      - '${MAPRES_DIR:-../data/mapres}:/var/www/html/mapres:ro'
+      # SSH-ключи для вкладки «SSH servers» (создаются вручную: ssh-keygen -t ed25519 -N "" -f ...):
+      # - ./editor-studio/ssh-keys:/run/editor-ssh-keys:ro
+    environment:
+      # uid/gid of the host user (set by deploy.sh on Linux) so that the
+      # Apache worker can write into the mounted directories.
+      EDITOR_STUDIO_UID: '${EDITOR_STUDIO_UID:-}'
+      EDITOR_STUDIO_GID: '${EDITOR_STUDIO_GID:-}'
+      EDITOR_MAPS_DIR: /var/www/html/maps
+      EDITOR_MAPRES_DIR: /var/www/html/mapres
+      # Only when a trusted reverse proxy stands in front of the studio:
+      EDITOR_STUDIO_TRUSTED_PROXIES: '${EDITOR_STUDIO_TRUSTED_PROXIES:-}'
+      # PHP limits (empty = the values of apache-config.conf).
+      PHP_MEMORY_LIMIT: '${PHP_MEMORY_LIMIT:-}'
+      PHP_UPLOAD_MAX_FILESIZE: '${PHP_UPLOAD_MAX_FILESIZE:-}'
+      PHP_POST_MAX_SIZE: '${PHP_POST_MAX_SIZE:-}'
+      PHP_MAX_EXECUTION_TIME: '${PHP_MAX_EXECUTION_TIME:-}'
+      # The database of the studio: prepared on every start from these values
+      # (docker/editor-studio-init). EDITOR_STUDIO_INIT=0 skips that step.
+      EDITOR_STUDIO_INIT: '${EDITOR_STUDIO_INIT:-1}'
+      EDITOR_DB_HOST: '${EDITOR_DB_HOST:-host.docker.internal}'
+      EDITOR_DB_PORT: '${EDITOR_DB_PORT:-3306}'
+      EDITOR_DB_NAME: '${EDITOR_DB_NAME:-mrpg_shared}'
+      EDITOR_DB_USER: '${EDITOR_DB_USER:-mrpg_user}'
+      EDITOR_DB_PASSWORD: '${EDITOR_DB_PASSWORD:-}'
+      EDITOR_ADMIN_USER: '${EDITOR_ADMIN_USER:-admin}'
+      EDITOR_SKINS_API: '${EDITOR_SKINS_API:-/skins-api/render?}'
+      EDITOR_ALLOW_REMOTE: '${EDITOR_ALLOW_REMOTE:-1}'
+      EDITOR_ALLOWED_IPS: '${EDITOR_ALLOWED_IPS:-127.0.0.1,::1,172.16.0.0/12,10.0.0.0/8,192.168.0.0/16}'
+    extra_hosts:
+      # The game database on the host: host.docker.internal (see DOCKER.md).
+      - 'host.docker.internal:host-gateway'
+    networks:
+      - tools-net
+    healthcheck:
+      test: ['CMD', 'curl', '-fsS', '-o', '/dev/null', 'http://localhost/api/ai.php?action=openapi']
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    logging: *logging
+
+  # ── Web translation editor ──────────────────────────────────────────────────
+  # Node.js: the built Vite frontend and the API for server_lang.
+  web-translate-editor:
+    build:
+      context: ./tools/web-translate-editor
+      dockerfile: Dockerfile
+      args:
+        VITE_ADMIN_USERNAME: '${VITE_ADMIN_USERNAME:-admin}'
+        VITE_ADMIN_PASSWORD_HASH: '${VITE_ADMIN_PASSWORD_HASH:-8c6976e5b5410415bde908bd4dee15dfb167a9c873fc4bb8a81f6f2ab448a918}'
+    image: teeworlds-tools/web-translate-editor:latest
+    init: true
+    restart: unless-stopped
+    # uid/gid of the host user (set by deploy.sh on Linux): the editor saves
+    # the translations into the mounted directory.
+    user: '${HOST_UID:-1000}:${HOST_GID:-1000}'
+    ports:
+      - '${BIND_ADDRESS:-127.0.0.1}:${WEB_EDITOR_PORT:-3001}:3001'
+    volumes:
+      - '${TRANSLATION_ROOT:-../server_lang}:/data/server_lang'
+    environment:
+      HOST: 0.0.0.0
+      PORT: '3001'
+      TRANSLATION_ROOT: /data/server_lang
+    networks:
+      - tools-net
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3001/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    logging: *logging
+
+  # ── Discord bridge ──────────────────────────────────────────────────────────
+  # Part of the stack like the others. Without a bot token the container stays
+  # idle (the image starts main.py with --idle-if-unconfigured) until a token
+  # is set in tools/discord/bridge.cfg or DISCORD_BOT_TOKEN and it is restarted.
+  # The config is mounted read-only. Inside a container 127.0.0.1 is the
+  # container itself: use host = host.docker.internal in [econ] (the game server
+  # must not bind its console to localhost only) and SKINS_PUBLIC_URL in .env.
+  discord-bridge:
+    build:
+      context: ./tools/discord
+      dockerfile: Dockerfile
+    image: teeworlds-tools/discord-bridge:latest
+    init: true
+    # An invalid bridge.cfg or a rejected bot token stops the process: three
+    # attempts, then the container stays stopped (the reason is in its log and
+    # in "deploy.sh service tools doctor") instead of restarting forever.
+    restart: 'on-failure:3'
+    volumes:
+      - ./tools/discord/bridge.cfg:/app/bridge.cfg:ro
+      # muted_players.json and bridge_disabled.json
+      - discord-state:/app/state
+    environment:
+      DISCORD_BRIDGE_CONFIG: /app/bridge.cfg
+      DISCORD_BRIDGE_STATE_DIR: /app/state
+      DISCORD_BOT_TOKEN: '${DISCORD_BOT_TOKEN:-}'
+      ECON_PASSWORD: '${ECON_PASSWORD:-}'
+      # The avatars are downloaded by Discord itself: this address must be
+      # reachable from the internet (http://<public ip>:8000/render).
+      DISCORD_SKIN_API_URL: '${SKINS_PUBLIC_URL:-}'
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    networks:
+      - tools-net
+    logging: *logging
+
+networks:
+  tools-net:
+    driver: bridge
+
+volumes:
+  skins-cache:
+  discord-state:

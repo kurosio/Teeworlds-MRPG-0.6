@@ -1,7 +1,9 @@
 services:
   web:
     build:
-      context: ../
+      # Контекст сборки — каталог editor-studio (dockerfile указывается относительно
+      # контекста, поэтому при context: ../ сборка искала бы Dockerfile в корне репозитория).
+      context: .
       dockerfile: Dockerfile
     container_name: editor-studio-web
     ports:

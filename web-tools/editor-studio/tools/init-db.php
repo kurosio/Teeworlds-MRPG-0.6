@@ -55,6 +55,9 @@ function init_usage(): void
   --database=ИМЯ           общая база игры (по умолчанию mrpg_shared — как в autoexec_server.cfg)
   --db-user=ПОЛЬЗОВАТЕЛЬ   пользователь MySQL (по умолчанию root)
   --db-password=ПАРОЛЬ     пароль MySQL (по умолчанию пустой)
+  --skins-api=АДРЕС        адрес skins_api для браузера (например /skins-api/render?)
+  --allow-remote-editor    разрешить API редактора не только с localhost
+  --allowed-editor-ips=CSV сети и адреса, которым разрешён API редактора (через запятую)
   --demo-guest             создать гостевой аккаунт artist / artist123
   --guest=ЛОГИН:ПАРОЛЬ[:ИМЯ]  создать гостевой аккаунт с указанными данными
   --describe               только показать, что уже есть в базе
@@ -190,6 +193,26 @@ $next += [
     'guest_max_operations'    => 100,
 ];
 $next['editor_password'] ??= '';
+
+// ── 3a. skins_api и сетевые правила (только если переданы аргументом) ────────
+//
+// В Docker запрос к студии приходит с шлюза Docker-сети, а не с 127.0.0.1,
+// поэтому правило «только localhost» заменяется списком сетей (--allow-remote-editor
+// + --allowed-editor-ips). skins_api можно отдавать браузеру через прокси студии
+// (/skins-api/render?): адрес от корня сайта работает при любом порте.
+
+if (isset($options['skins-api']) && is_string($options['skins-api'])) {
+    $next['skins_api'] = trim($options['skins-api']);
+}
+if (isset($options['allow-remote-editor'])) {
+    $next['allow_remote_editor'] = true;
+}
+if (isset($options['allowed-editor-ips']) && is_string($options['allowed-editor-ips'])) {
+    $next['allowed_editor_ips'] = array_values(array_filter(
+        array_map('trim', explode(',', $options['allowed-editor-ips'])),
+        static fn(string $value): bool => $value !== ''
+    ));
+}
 
 if (!save_cfg($next)) {
     fwrite(STDERR, "Не удалось сохранить настройки в {$storeFile}.\n");
