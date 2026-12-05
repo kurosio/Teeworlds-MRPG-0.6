@@ -33,15 +33,12 @@ class ServerHub:
     """Manages the Econ connections of every configured game server."""
 
     def __init__(self, config: BridgeConfig):
-        self.config = config
+        self.servers: List[ServerConfig] = list(config.servers)
         self.clients: Dict[str, EconClient] = {
             server.key: EconClient(server, config.econ, config.bridge.discord_tag)
-            for server in config.servers
+            for server in self.servers
         }
-
-    @property
-    def servers(self) -> List[ServerConfig]:
-        return [client.server for client in self.clients.values()]
+        self._handlers: List[ServerEventHandler] = []
 
     @property
     def is_running(self) -> bool:
@@ -64,15 +61,37 @@ class ServerHub:
             for client in self.clients.values()
         ]
 
-    def start(self, handler: ServerEventHandler):
-        """Starts (or restarts dead) connection loops; `handler` receives the events of all servers."""
+    def subscribe(self, handler: ServerEventHandler):
+        """Adds a receiver of the events of all servers; subscribing twice has no effect."""
+        if handler not in self._handlers:
+            self._handlers.append(handler)
+
+    def unsubscribe(self, handler: ServerEventHandler):
+        if handler in self._handlers:
+            self._handlers.remove(handler)
+
+    async def _dispatch(self, server: ServerConfig, event: EconEvent):
+        # one failing subscriber must neither starve the others nor kill the Econ link
+        for handler in list(self._handlers):
+            try:
+                await handler(server, event)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception(f"Event handler {getattr(handler, '__qualname__', handler)} failed "
+                                 f"on an event of {server.label}")
+
+    def start(self, handler: Optional[ServerEventHandler] = None):
+        """Starts (or restarts dead) connection loops; `handler` (optional) receives the events of all servers."""
+        if handler is not None:
+            self.subscribe(handler)
         started = []
         for client in self.clients.values():
             if client.is_running:
                 continue
 
             async def on_event(event: EconEvent, _server: ServerConfig = client.server):
-                await handler(_server, event)
+                await self._dispatch(_server, event)
 
             client.start(on_event)
             started.append(client.server.label)

@@ -120,11 +120,20 @@ class FakeEconServer:
         for writer in list(self._clients):
             self._write(writer, line)
 
+    def write_raw(self, data: bytes):
+        """Writes bytes to every authenticated client without the line framing."""
+        for writer in list(self._clients):
+            writer.write(data)
+
     def player_chat(self, nickname: str, text: str, client_id: int = 0):
         self.emit("chat", f"{client_id}:0:{nickname}: {text}")
 
     def system_chat(self, text: str):
         self.emit("chat", f"*** {text}")
+
+    def announce(self, payload: str):
+        """Prints a game announcement line (system 'announce', payload = one JSON object)."""
+        self.emit("announce", payload)
 
     async def wait_for(self, predicate, timeout: float = 3.0):
         """Waits until predicate() is true; fails the test on timeout."""
