@@ -47,8 +47,6 @@ public:
 
 		int GetExperience() const { return m_Experience; }
 		int GetGold() const { return m_Gold; }
-		CReward CalculateFor(CPlayer* pPlayer) const;
-		void ApplyReward(CPlayer* pPlayer) const;
 	};
 
 private:
@@ -59,6 +57,8 @@ private:
 	int m_Flags {};
 	std::optional<int> m_NextQuestID {};
 	std::optional<int> m_PreviousQuestID {};
+
+	int GetRewardLevel(int PlayerLevel) const;
 
 public:
 	CQuestDescription() = default;
@@ -118,7 +118,8 @@ public:
 	int GetCurrentChainPos() const;
 	CQuestDescription* GetNextQuest() const;
 	CQuestDescription* GetPreviousQuest() const;
-	CReward& Reward() { return m_Reward; }
+	CReward CalculateReward(CPlayer* pPlayer) const;
+	void ApplyReward(CPlayer* pPlayer) const;
 
 	bool HasObjectives(int Step);
 

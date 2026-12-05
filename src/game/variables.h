@@ -110,6 +110,7 @@ MACRO_CONFIG_INT(SvUpdateEntityTextNames, sv_update_ent_text_names, 50, 25, 1000
 // Quest reward scaling: independent rates, shared level-based formula.
 MACRO_CONFIG_INT(SvQuestExperiencePercentPerLevel, sv_quest_experience_percent_per_level, 40, 0, 1000, CFGFLAG_SERVER, "Extra quest experience percent per level after level 1 (0 disables scaling)")
 MACRO_CONFIG_INT(SvQuestGoldPercentPerLevel, sv_quest_gold_percent_per_level, 40, 0, 1000, CFGFLAG_SERVER, "Extra quest gold percent per level after level 1 (0 disables scaling)")
+MACRO_CONFIG_INT(SvQuestRepeatableRewardMaxLevel, sv_quest_repeatable_reward_max_level, 30, 1, 1000, CFGFLAG_SERVER, "Player level cap for repeatable quest reward scaling")
 
 MACRO_CONFIG_INT(SvActivityCoinMainQuestReward, sv_activity_coin_main_quest, 10, 1, 100000, CFGFLAG_SERVER, "Activity Coin reward for completing a main quest")
 MACRO_CONFIG_INT(SvActivityCoinSideQuestReward, sv_activity_coin_side_quest, 10, 1, 100000, CFGFLAG_SERVER, "Activity Coin reward for completing a side quest")

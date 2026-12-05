@@ -10,9 +10,18 @@
 #include <algorithm>
 #include <limits>
 
-CQuestDescription::CReward CQuestDescription::CReward::CalculateFor(CPlayer* pPlayer) const
+int CQuestDescription::GetRewardLevel(int PlayerLevel) const
 {
-	const int ExtraLevels = pPlayer->Account()->GetLevel() - 1;
+	// reward growth of repeatable quests is capped, they stay low-level content.
+	if(HasFlag(QUEST_FLAG_TYPE_REPEATABLE))
+		return minimum(PlayerLevel, g_Config.m_SvQuestRepeatableRewardMaxLevel);
+
+	return PlayerLevel;
+}
+
+CQuestDescription::CReward CQuestDescription::CalculateReward(CPlayer* pPlayer) const
+{
+	const int ExtraLevels = GetRewardLevel(pPlayer->Account()->GetLevel()) - 1;
 	const auto Scale = [ExtraLevels](int Amount, int PercentPerLevel)
 	{
 		const double Scaled = Amount * (100.0 + double(ExtraLevels) * PercentPerLevel) / 100.0;
@@ -20,15 +29,15 @@ CQuestDescription::CReward CQuestDescription::CReward::CalculateFor(CPlayer* pPl
 	};
 
 	CReward Reward;
-	Reward.Init(Scale(m_Experience, g_Config.m_SvQuestExperiencePercentPerLevel),
-		Scale(m_Gold, g_Config.m_SvQuestGoldPercentPerLevel));
+	Reward.Init(Scale(m_Reward.GetExperience(), g_Config.m_SvQuestExperiencePercentPerLevel),
+		Scale(m_Reward.GetGold(), g_Config.m_SvQuestGoldPercentPerLevel));
 	return Reward;
 }
 
-void CQuestDescription::CReward::ApplyReward(CPlayer* pPlayer) const
+void CQuestDescription::ApplyReward(CPlayer* pPlayer) const
 {
-	// Snapshot both amounts before experience can trigger a level-up.
-	const auto Reward = CalculateFor(pPlayer);
+	// snapshot both amounts before experience can trigger a level-up.
+	const auto Reward = CalculateReward(pPlayer);
 	auto* pAccount = pPlayer->Account();
 	pAccount->AddExperience(Reward.GetExperience());
 	pAccount->AddGold(Reward.GetGold(), true);
@@ -243,7 +252,7 @@ void CPlayerQuest::UpdateStepProgress()
 	}
 
 	// apply reward for player
-	Info()->Reward().ApplyReward(pPlayer);
+	Info()->ApplyReward(pPlayer);
 
 	// completion effects
 	GS()->Broadcast(m_ClientID, BroadcastPriority::TitleInformation, 100, "Quest Complete");

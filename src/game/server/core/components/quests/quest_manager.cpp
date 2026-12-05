@@ -375,7 +375,7 @@ void CQuestManager::ShowQuestInfo(CPlayer* pPlayer, CQuestDescription* pQuest, b
 	auto* pPlayerQuest = pPlayer->GetQuest(pQuest->GetID());
 
 	// Use the same reward calculation as quest completion.
-	const auto Reward = pQuest->Reward().CalculateFor(pPlayer);
+	const auto Reward = pQuest->CalculateReward(pPlayer);
 	VoteWrapper VInfo(ClientID, VWF_STYLE_STRICT_BOLD, "\u2690 Quest Details");
 	VInfo.Add("Name: {}", pQuest->GetName());
 	VInfo.Add("Experience: {}", Reward.GetExperience());
