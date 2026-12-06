@@ -1,3 +1,0 @@
-# Local settings of the Docker stack (web-tools/docker-compose.yml):
-# ports, paths, the password of the game database and the Discord token.
-.env

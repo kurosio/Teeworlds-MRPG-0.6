@@ -4,26 +4,31 @@
 #   game server, relay, replication guard   native binaries, systemd units
 #                                            mmoteeworlds-server / -relay / -replication-guard
 #   every utility (Editor Studio, skins_api, Discord bridge, translation
-#   editor)                                 Docker Compose (web-tools/docker-compose.yml),
-#                                            systemd unit mmoteeworlds-tools, autostart
+#   editor)                                 Docker Compose, managed by
+#                                            web-tools/tools.sh (systemd unit
+#                                            mmoteeworlds-tools, autostart) —
+#                                            this script only delegates to it
 #
-# Utilities on Ubuntu:
-#   sudo ./deploy.sh service tools install   create the unit, enable it, build the images, start
-#   sudo ./deploy.sh service tools doctor    check the whole stack and explain what to fix
-#   sudo ./deploy.sh service tools logs      journal of the service and of the containers
-#   sudo ./deploy.sh service tools <start|stop|restart|status|build>
+# Utilities on Ubuntu (their own script, also usable standalone on a
+# dedicated utilities server — see web-tools/DOCKER.md):
+#   sudo ./web-tools/tools.sh install        create the unit, enable it, build the images, start
+#   sudo ./web-tools/tools.sh update         git pull + rebuild + restart
+#   sudo ./web-tools/tools.sh doctor         check the whole stack and explain what to fix
+#   sudo ./web-tools/tools.sh logs           journal of the service and of the containers
+#   ./web-tools/tools.sh <start|stop|restart|status|build|test>
+# The old "deploy.sh service tools <action>" still works as a deprecated
+# alias that delegates to web-tools/tools.sh.
 #
 # Contents
 #    1. Configuration              every variable can be overridden from the environment
 #    2. Common helpers             log/warn/die, run_sudo, validation, config summary
 #    3. Dependency checks          what the chosen command needs
 #    4. Bootstrap                  native launcher scripts, logrotate, runtime files
-#    5. Tools stack (Docker)       .env, bridge.cfg, permissions, images, unit, doctor
-#    6. Systemd units              server, relay, replication guard
-#    7. Service lifecycle          relay and tools: create with autostart, or rebuild and restart
-#    8. Build cleanup              9. Git              10. Build helpers
-#   11. Debug / test helpers       12. Service management   13. Debug process management
-#   14. CLI                        15. Menu             16. Main entry point
+#    5. Systemd units              server, relay, replication guard
+#    6. Service lifecycle          relay; tools are delegated to web-tools/tools.sh
+#    7. Build cleanup              8. Git              9. Build helpers
+#   10. Debug / test helpers       11. Service management   12. Debug process management
+#   13. CLI                        14. Menu             15. Main entry point
 set -Eeuo pipefail
 
 export LANG=C
@@ -40,7 +45,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the production server. PROJECT_DIR from the environment always wins.
 PROJECT_DIR="${PROJECT_DIR:-}"
 if [[ -z "$PROJECT_DIR" ]]; then
-    if [[ -d "$SCRIPT_DIR/.git" || -f "$SCRIPT_DIR/web-tools/docker-compose.yml" ]]; then
+    if [[ -d "$SCRIPT_DIR/.git" || -f "$SCRIPT_DIR/web-tools/tools.sh" || -f "$SCRIPT_DIR/web-tools/docker-compose.yml" ]]; then
         PROJECT_DIR="$SCRIPT_DIR"
     else
         PROJECT_DIR="/root/Teeworlds-MRPG-0.6"
@@ -61,13 +66,11 @@ DEPLOY_TESTRUNNER="${DEPLOY_TESTRUNNER:-$SCRIPT_DIR/$TESTRUNNER_NAME}"
 DEPLOY_RELAY_EXECUTABLE="${DEPLOY_RELAY_EXECUTABLE:-$SCRIPT_DIR/$RELAY_EXECUTABLE_NAME}"
 
 SERVER_SERVICE_NAME="${SERVER_SERVICE_NAME:-mmoteeworlds-server.service}"
-TOOLS_SERVICE_NAME="${TOOLS_SERVICE_NAME:-mmoteeworlds-tools.service}"
 GUARD_SERVICE_NAME="${GUARD_SERVICE_NAME:-mmoteeworlds-replication-guard.service}"
 GUARD_UNIT_PATH="${GUARD_UNIT_PATH:-/etc/systemd/system/$GUARD_SERVICE_NAME}"
 GUARD_SCRIPT="$PROJECT_DIR/other/sql_bridge/replication_guard.sh"
 RELAY_SERVICE_NAME="${RELAY_SERVICE_NAME:-mmoteeworlds-relay.service}"
 SERVER_SERVICE_UNIT_PATH="${SERVER_SERVICE_UNIT_PATH:-/etc/systemd/system/$SERVER_SERVICE_NAME}"
-TOOLS_SERVICE_UNIT_PATH="${TOOLS_SERVICE_UNIT_PATH:-/etc/systemd/system/$TOOLS_SERVICE_NAME}"
 RELAY_SERVICE_UNIT_PATH="${RELAY_SERVICE_UNIT_PATH:-/etc/systemd/system/$RELAY_SERVICE_NAME}"
 
 SERVICE_USER="${SERVICE_USER:-root}"
@@ -77,33 +80,22 @@ SERVICE_WORKDIR="${SERVICE_WORKDIR:-$SCRIPT_DIR}"
 LOG_DIR="${LOG_DIR:-/root/mmorpg/mmoteeworlds}"
 SERVER_LOG_FILE="${SERVER_LOG_FILE:-$LOG_DIR/server.log}"
 SERVER_SUPERVISOR_LOG_FILE="${SERVER_SUPERVISOR_LOG_FILE:-$LOG_DIR/server_supervisor.log}"
-TOOLS_LOG_FILE="${TOOLS_LOG_FILE:-$LOG_DIR/tools.log}"
 RELAY_LOG_FILE="${RELAY_LOG_FILE:-$LOG_DIR/relay.log}"
 RELAY_SUPERVISOR_LOG_FILE="${RELAY_SUPERVISOR_LOG_FILE:-$LOG_DIR/relay_supervisor.log}"
 LOGROTATE_FILE="${LOGROTATE_FILE:-/etc/logrotate.d/mmoteeworlds}"
 SERVER_LAUNCHER_SCRIPT="${SERVER_LAUNCHER_SCRIPT:-$SCRIPT_DIR/run_${EXECUTABLE_NAME}_server.sh}"
 RELAY_LAUNCHER_SCRIPT="${RELAY_LAUNCHER_SCRIPT:-$SCRIPT_DIR/run_${RELAY_EXECUTABLE_NAME}_relay.sh}"
 
-# Tools stack: every utility (Editor Studio, skins_api, the Discord bridge and
-# the web translation editor) runs in Docker: web-tools/docker-compose.yml.
-WEB_TOOLS_DIR="${WEB_TOOLS_DIR:-$PROJECT_DIR/web-tools}"
-TOOLS_COMPOSE_FILE="${TOOLS_COMPOSE_FILE:-$WEB_TOOLS_DIR/docker-compose.yml}"
-TOOLS_ENV_FILE="${TOOLS_ENV_FILE:-$WEB_TOOLS_DIR/.env}"
-TOOLS_ENV_EXAMPLE="${TOOLS_ENV_EXAMPLE:-$WEB_TOOLS_DIR/.env.example}"
-BRIDGE_CFG="${BRIDGE_CFG:-$WEB_TOOLS_DIR/tools/discord/bridge.cfg}"
-BRIDGE_CFG_EXAMPLE="${BRIDGE_CFG_EXAMPLE:-$WEB_TOOLS_DIR/tools/discord/bridge.cfg.example}"
-DOCKER_BIN="${DOCKER_BIN:-}"
-DOCKER_SERVICE="${DOCKER_SERVICE:-}"
-# uid/gid of the containers that write into directories of the host
-# (default: the owner of web-tools).
-TOOLS_UID="${TOOLS_UID:-}"
-TOOLS_GID="${TOOLS_GID:-}"
-TOOLS_FIX_PERMISSIONS="${TOOLS_FIX_PERMISSIONS:-1}"
-# 1 = install Docker (official repository) when it is missing; interactive runs
-# ask instead (see install_docker).
-INSTALL_DOCKER="${INSTALL_DOCKER:-0}"
-# Launcher of the native tools stack (before Docker): removed on the first deploy.
-LEGACY_TOOLS_LAUNCHER="${TOOLS_LAUNCHER_SCRIPT:-$SCRIPT_DIR/run_mmoteeworlds_tools.sh}"
+# Tools stack (Docker utilities in web-tools/): managed by web-tools/tools.sh,
+# not by this script — so the same script works standalone on a dedicated
+# utilities server. deploy.sh only delegates to it ("build", "service
+# install", "service all" and the deprecated "service tools" alias) when the
+# script is present and UPDATE_TOOLS=1.
+TOOLS_SCRIPT="${TOOLS_SCRIPT:-$PROJECT_DIR/web-tools/tools.sh}"
+UPDATE_TOOLS="${UPDATE_TOOLS:-1}"
+# 1 = a failing/missing tools step fails the whole command (default: the game
+# server update never depends on Docker).
+TOOLS_REQUIRED="${TOOLS_REQUIRED:-0}"
 
 GDB_LOG_DIR="${GDB_LOG_DIR:-/root/mmorpg/mmoteeworlds/gdb}"
 ASAN_DEBUG_LOG_FILENAME="${ASAN_DEBUG_LOG_FILENAME:-asan_debug_output.log}"
@@ -161,26 +153,16 @@ EXECUTABLE_NAME=$EXECUTABLE_NAME
 TESTRUNNER_NAME=$TESTRUNNER_NAME
 RELAY_EXECUTABLE_NAME=$RELAY_EXECUTABLE_NAME
 SERVER_SERVICE_NAME=$SERVER_SERVICE_NAME
-TOOLS_SERVICE_NAME=$TOOLS_SERVICE_NAME
 RELAY_SERVICE_NAME=$RELAY_SERVICE_NAME
 SERVER_SERVICE_UNIT_PATH=$SERVER_SERVICE_UNIT_PATH
-TOOLS_SERVICE_UNIT_PATH=$TOOLS_SERVICE_UNIT_PATH
 RELAY_SERVICE_UNIT_PATH=$RELAY_SERVICE_UNIT_PATH
 SERVER_LAUNCHER_SCRIPT=$SERVER_LAUNCHER_SCRIPT
 RELAY_LAUNCHER_SCRIPT=$RELAY_LAUNCHER_SCRIPT
-WEB_TOOLS_DIR=$WEB_TOOLS_DIR
-TOOLS_COMPOSE_FILE=$TOOLS_COMPOSE_FILE
-TOOLS_ENV_FILE=$TOOLS_ENV_FILE
-BRIDGE_CFG=$BRIDGE_CFG
-DOCKER_BIN=${DOCKER_BIN:-docker}
-DOCKER_SERVICE=${DOCKER_SERVICE:-auto}
-TOOLS_UID=${TOOLS_UID:-owner of web-tools}
-TOOLS_GID=${TOOLS_GID:-owner of web-tools}
-TOOLS_FIX_PERMISSIONS=$TOOLS_FIX_PERMISSIONS
-INSTALL_DOCKER=$INSTALL_DOCKER
+TOOLS_SCRIPT=$TOOLS_SCRIPT
+UPDATE_TOOLS=$UPDATE_TOOLS
+TOOLS_REQUIRED=$TOOLS_REQUIRED
 SERVER_LOG_FILE=$SERVER_LOG_FILE
 SERVER_SUPERVISOR_LOG_FILE=$SERVER_SUPERVISOR_LOG_FILE
-TOOLS_LOG_FILE=$TOOLS_LOG_FILE
 RELAY_LOG_FILE=$RELAY_LOG_FILE
 RELAY_SUPERVISOR_LOG_FILE=$RELAY_SUPERVISOR_LOG_FILE
 GDB_LOG_DIR="${GDB_LOG_DIR:-/root/mmorpg/mmoteeworlds/gdb}"
@@ -199,10 +181,8 @@ validate_config() {
     [[ -n "$EXECUTABLE_NAME" ]] || die "EXECUTABLE_NAME is empty"
     [[ -n "$RELAY_EXECUTABLE_NAME" ]] || die "RELAY_EXECUTABLE_NAME is empty"
     [[ -n "$SERVER_SERVICE_NAME" ]] || die "SERVER_SERVICE_NAME is empty"
-    [[ -n "$TOOLS_SERVICE_NAME" ]] || die "TOOLS_SERVICE_NAME is empty"
     [[ -n "$RELAY_SERVICE_NAME" ]] || die "RELAY_SERVICE_NAME is empty"
     [[ -n "$SERVER_SERVICE_UNIT_PATH" ]] || die "SERVER_SERVICE_UNIT_PATH is empty"
-    [[ -n "$TOOLS_SERVICE_UNIT_PATH" ]] || die "TOOLS_SERVICE_UNIT_PATH is empty"
     [[ -n "$RELAY_SERVICE_UNIT_PATH" ]] || die "RELAY_SERVICE_UNIT_PATH is empty"
     [[ -n "$SERVER_LAUNCHER_SCRIPT" ]] || die "SERVER_LAUNCHER_SCRIPT is empty"
     [[ -n "$RELAY_LAUNCHER_SCRIPT" ]] || die "RELAY_LAUNCHER_SCRIPT is empty"
@@ -212,13 +192,13 @@ validate_config() {
     if [[ -d "$PROJECT_DIR/.git" ]]; then
         log "Git repository: $PROJECT_DIR"
     elif [[ "$command" == "build" || "$command" == "build-only" || "$command" == "build-relay" || "$command" == "menu" ]]; then
-        die "Not a git repository: $PROJECT_DIR (updates and builds pull from git; set PROJECT_DIR). The services can still be installed: sudo $0 service tools install"
+        die "Not a git repository: $PROJECT_DIR (updates and builds pull from git; set PROJECT_DIR). The services can still be installed: sudo $0 service install"
     else
         warn "Not a git repository: $PROJECT_DIR — updates and builds are not available, the services are."
     fi
 
-    if [[ ! -f "$TOOLS_COMPOSE_FILE" ]]; then
-        warn "Tools compose file not found: $TOOLS_COMPOSE_FILE (set WEB_TOOLS_DIR) — the tools service will be skipped."
+    if [[ ! -f "$TOOLS_SCRIPT" ]]; then
+        warn "Tools script not found: $TOOLS_SCRIPT — the Docker utilities are skipped (init the submodule: git submodule update --init web-tools, or set TOOLS_SCRIPT)."
     fi
 
     log "Configuration validation passed."
@@ -228,7 +208,7 @@ validate_config() {
 # 3. Dependency checks
 # ============================================================
 # $1 = the command that is run. git and cmake are only needed to pull and
-# build: "service tools install" works on a machine without a toolchain.
+# build: "service install" works on a machine without a toolchain.
 check_dependencies() {
     local command="${1:-menu}"
     local deps=(
@@ -261,7 +241,6 @@ check_optional_dependencies() {
         valgrind
         logrotate
         chmod
-        docker
         stat
         readlink
         pgrep
@@ -406,633 +385,6 @@ EOF2
     log "Server launcher created: $SERVER_LAUNCHER_SCRIPT"
 }
 
-# ============================================================
-# 5. Tools stack (Docker Compose)
-# ============================================================
-# Every utility (Editor Studio, skins_api, the Discord bridge and the web
-# translation editor) runs in web-tools/docker-compose.yml. The systemd unit
-# mmoteeworlds-tools starts and stops the whole stack and is enabled for
-# autostart; this section prepares the stack and creates that unit.
-#
-#   prepare_tools_stack        .env, bridge.cfg, uid/gid, directories, legacy processes, ports
-#   build_tools_images         docker compose build
-#   recreate_tools_service_unit  write the unit, enable it, build, start
-#   tools_doctor               check everything and explain what to fix
-docker_available() {
-    local bin="${DOCKER_BIN:-$(command -v docker 2>/dev/null || true)}"
-    [[ -n "$bin" ]] || return 1
-    "$bin" info >/dev/null 2>&1
-}
-
-require_docker() {
-    local bin="${DOCKER_BIN:-$(command -v docker 2>/dev/null || true)}"
-    [[ -n "$bin" ]] || die "Docker not found. The tools stack runs in Docker ($TOOLS_COMPOSE_FILE): install it with 'sudo env INSTALL_DOCKER=1 $0 service tools install' or see https://docs.docker.com/engine/install/"
-    if ! "$bin" info >/dev/null 2>&1; then
-        if [[ $EUID -eq 0 ]]; then
-            die "Docker is installed ($bin) but the daemon does not answer: check 'systemctl status ${DOCKER_SERVICE:-docker.service}' and 'journalctl -u ${DOCKER_SERVICE:-docker.service}'."
-        fi
-        die "Docker is installed ($bin) but not usable by $(id -un). Run 'sudo usermod -aG docker $(id -un)' and log in again, or run this script through sudo."
-    fi
-    DOCKER_BIN="$bin"
-
-    local version
-    version="$("$bin" compose version --short 2>/dev/null | head -n 1 || true)"
-    version="${version#v}"
-    [[ "$version" =~ ^([0-9]+)\.([0-9]+) ]] || die "'docker compose version' failed: Docker Compose v2 is required (https://docs.docker.com/compose/install/)."
-    if (( BASH_REMATCH[1] < 2 || (BASH_REMATCH[1] == 2 && BASH_REMATCH[2] < 17) )); then
-        die "Docker Compose $version is too old: 'docker compose up --wait' needs 2.17 or newer."
-    fi
-    log "Docker Compose $version ($bin)"
-}
-
-compose_tools() {
-    ( cd "$WEB_TOOLS_DIR" && "${DOCKER_BIN:-docker}" compose "$@" )
-}
-
-# The compose file and .env must be valid before anything is built or started.
-validate_tools_compose() {
-    if ! compose_tools config -q; then
-        warn "'docker compose config' failed in $WEB_TOOLS_DIR: check $TOOLS_COMPOSE_FILE and $TOOLS_ENV_FILE (see the messages above)."
-        return 1
-    fi
-}
-
-# Docker is missing: install Docker Engine + Compose v2 from the official
-# repository of Docker (apt: Debian/Ubuntu, dnf/yum: Fedora/RHEL/CentOS).
-# An interactive run asks; a non-interactive one needs INSTALL_DOCKER=1.
-install_docker() {
-    local answer="" pm="" distro="" codename="" arch=""
-
-    if [[ "$INSTALL_DOCKER" != "1" ]]; then
-        if [[ ! -t 0 ]]; then
-            warn "Docker is not installed and this run is not interactive."
-            warn "Install it (https://docs.docker.com/engine/install/) or run again with INSTALL_DOCKER=1."
-            return 1
-        fi
-        read -r -p "Docker is not installed. Install Docker Engine + Compose v2 from the official Docker repository now? [Y/n] " answer || answer="n"
-    fi
-    case "${answer:-y}" in
-        ""|[yY]|[yY][eE][sS]) ;;
-        *)
-            log "Docker installation skipped."
-            return 1
-            ;;
-    esac
-
-    for pm in apt-get dnf yum; do
-        command -v "$pm" >/dev/null 2>&1 || pm=""
-        [[ -n "$pm" ]] && break
-    done
-    if [[ -z "$pm" ]]; then
-        warn "No supported package manager (apt-get, dnf, yum): install Docker manually, https://docs.docker.com/engine/install/"
-        return 1
-    fi
-
-    print_header "INSTALL DOCKER"
-    if [[ "$pm" == "apt-get" ]]; then
-        # shellcheck disable=SC1091
-        distro="$(. /etc/os-release && printf '%s' "${ID:-}")"
-        # shellcheck disable=SC1091
-        codename="$(. /etc/os-release && printf '%s' "${VERSION_CODENAME:-}")"
-        if [[ "$distro" != "ubuntu" && "$distro" != "debian" ]] || [[ -z "$codename" ]]; then
-            warn "Unsupported distribution for the automatic install ($distro $codename): https://docs.docker.com/engine/install/"
-            return 1
-        fi
-        arch="$(dpkg --print-architecture)"
-        if ! {
-            run_sudo env DEBIAN_FRONTEND=noninteractive apt-get update &&
-            run_sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl &&
-            run_sudo install -m 0755 -d /etc/apt/keyrings &&
-            run_sudo curl -fsSL "https://download.docker.com/linux/$distro/gpg" -o /etc/apt/keyrings/docker.asc &&
-            run_sudo chmod a+r /etc/apt/keyrings/docker.asc &&
-            printf 'deb [arch=%s signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/%s %s stable\n' \
-                "$arch" "$distro" "$codename" | run_sudo tee /etc/apt/sources.list.d/docker.list >/dev/null &&
-            run_sudo apt-get update &&
-            run_sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y \
-                docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
-        }; then
-            warn "Docker installation failed (see the messages above)."
-            return 1
-        fi
-    else
-        if ! {
-            run_sudo "$pm" install -y dnf-plugins-core &&
-            run_sudo "$pm" config-manager --add-repo https://download.docker.com/linux/centos/docker-ce.repo &&
-            run_sudo "$pm" install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
-        }; then
-            warn "Docker installation failed (see the messages above)."
-            return 1
-        fi
-    fi
-
-    detect_docker_service
-    run_sudo systemctl enable --now "$DOCKER_SERVICE" || true
-    local i
-    for i in {1..30}; do
-        if docker_available; then
-            log "Docker installed and running."
-            return 0
-        fi
-        sleep 1
-    done
-    warn "Docker was installed but does not answer: check 'systemctl status $DOCKER_SERVICE'."
-    return 1
-}
-
-# Docker for the tools stack: use it when it runs, start a stopped daemon,
-# install it when that is allowed. Returns 1 (with an explanation) when the
-# stack cannot be managed; never aborts the script.
-ensure_docker() {
-    if docker_available; then
-        return 0
-    fi
-
-    if [[ -z "$(command -v docker 2>/dev/null || true)" ]]; then
-        install_docker
-        return $?
-    fi
-
-    # installed, but the daemon does not answer: it may simply be stopped
-    detect_docker_service
-    warn "Docker is installed but does not answer: starting $DOCKER_SERVICE."
-    if run_sudo systemctl start "$DOCKER_SERVICE" 2>/dev/null; then
-        local i
-        for i in {1..15}; do
-            docker_available && return 0
-            sleep 1
-        done
-    fi
-    warn "Docker ($DOCKER_SERVICE) is not usable: check 'systemctl status $DOCKER_SERVICE' and 'journalctl -u $DOCKER_SERVICE'."
-    if [[ $EUID -ne 0 ]]; then
-        warn "A user needs the docker group for Docker: 'sudo usermod -aG docker $(id -un)' and log in again, or run this script through sudo."
-    fi
-    return 1
-}
-
-# True when the Discord bridge has a bot token (.env or [discord] of bridge.cfg).
-bridge_token_is_set() {
-    local token=""
-    token="$(env_file_value DISCORD_BOT_TOKEN '')"
-    [[ -n "$token" ]] && return 0
-    [[ -f "$BRIDGE_CFG" ]] || return 1
-    token="$(sed -n '/^[[:space:]]*\[discord\]/,/^[[:space:]]*\[/p' "$BRIDGE_CFG" \
-             | sed -n 's/^[[:space:]]*token[[:space:]]*=[[:space:]]*//p' | tail -n 1)"
-    token="$(printf '%s' "$token" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
-    case "$token" in
-        ""|"...."|YOUR_DISCORD_BOT_TOKEN) return 1 ;;
-    esac
-    return 0
-}
-
-# Ports of the stack that another process already listens on. Checked only when
-# the stack is down: its own containers hold the ports while it runs.
-check_tools_ports() {
-    command -v ss >/dev/null 2>&1 || return 0
-    if [[ -n "$(compose_tools ps -q 2>/dev/null)" ]]; then
-        return 0
-    fi
-
-    local key port holders
-    for key in STUDIO_PORT SKINS_API_PORT WEB_EDITOR_PORT; do
-        port="$(env_file_value "$key" '')"
-        [[ "$port" =~ ^[0-9]+$ ]] || continue
-        holders="$(ss -ltnpH "sport = :$port" 2>/dev/null || true)"
-        [[ -n "$holders" ]] || continue
-        warn "Port $port ($key) is already in use: $(printf '%s' "$holders" | head -n 1)"
-        warn "  Stop that process or change $key in $TOOLS_ENV_FILE."
-    done
-}
-
-# Value of KEY in the .env of the stack (KEY=value lines; a comment, quotes and
-# spaces around the value are dropped), or the default when it is absent/empty.
-env_file_value() {
-    local key="$1" default="${2:-}" value
-    value="$(sed -n "s/^[[:space:]]*${key}[[:space:]]*=[[:space:]]*//p" "$TOOLS_ENV_FILE" 2>/dev/null | tail -n 1 || true)"
-    value="$(printf '%s' "$value" | sed 's/[[:space:]]#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//')"
-    value="${value%\"}"; value="${value#\"}"
-    value="${value%\'}"; value="${value#\'}"
-    printf '%s' "${value:-$default}"
-}
-
-# Sets KEY=value in the .env of the stack unless the key already has a value.
-ensure_env_value() {
-    local key="$1" value="$2"
-    if [[ -n "$(env_file_value "$key" '')" ]]; then
-        return 0
-    fi
-    if grep -Eq "^[[:space:]]*${key}[[:space:]]*=" "$TOOLS_ENV_FILE"; then
-        sed -i -E "s|^[[:space:]]*${key}[[:space:]]*=.*$|${key}=${value}|" "$TOOLS_ENV_FILE"
-    else
-        printf '%s=%s\n' "$key" "$value" >> "$TOOLS_ENV_FILE"
-    fi
-    log "Set $key=$value in $TOOLS_ENV_FILE"
-}
-
-# A directory of the host from .env: relative paths are relative to web-tools.
-tools_host_path() {
-    case "$1" in
-        /*) printf '%s' "$1" ;;
-        *)  printf '%s/%s' "$WEB_TOOLS_DIR" "$1" ;;
-    esac
-}
-
-# The native stack of an earlier deploy (uvicorn, the venv bridge, the Node
-# editor) must not keep the ports the containers publish.
-legacy_tools_patterns() {
-    printf '%s\n' \
-        'uvicorn main:app' \
-        '\.venv/bin/python .*discord/main\.py' \
-        'run_bridge_stack' \
-        'web-editor-control.mjs' \
-        'web-translate-editor/server/index.mjs'
-}
-
-# Prints the PIDs of the native tools stack that run on the host (one per line).
-#
-# The same command lines run inside the containers ("python -m uvicorn
-# main:app", "node server/index.mjs"): those live in another PID namespace and
-# must never be signalled. Only the interpreters of the stack are listed, so a
-# file with such a name open in an editor or shown by grep stays untouched.
-legacy_tools_pids() {
-    local pattern pid comm self_ns
-    self_ns="$(readlink /proc/self/ns/pid 2>/dev/null || true)"
-    [[ -n "$self_ns" ]] || return 0
-    while read -r pattern; do
-        [[ -n "$pattern" ]] || continue
-        while read -r pid; do
-            [[ -n "$pid" ]] || continue
-            comm="$(cat "/proc/$pid/comm" 2>/dev/null || true)"
-            [[ "$comm" =~ ^(python[0-9.]*|uvicorn|node)$ ]] || continue
-            [[ "$(run_sudo readlink "/proc/$pid/ns/pid" 2>/dev/null || true)" == "$self_ns" ]] || continue
-            printf '%s\n' "$pid"
-        done < <(run_sudo pgrep -f "$pattern" 2>/dev/null || true)
-    done < <(legacy_tools_patterns)
-}
-
-stop_legacy_tools_processes() {
-    local signal pid
-    for signal in TERM KILL; do
-        while read -r pid; do
-            [[ -n "$pid" ]] || continue
-            run_sudo kill "-$signal" "$pid" 2>/dev/null || true
-        done < <(legacy_tools_pids | sort -u)
-        if [[ "$signal" == TERM ]]; then
-            sleep 1
-        fi
-    done
-}
-
-# Settings, config and permissions of the stack; idempotent.
-prepare_tools_stack() {
-    print_header "PREPARE TOOLS STACK (DOCKER)"
-
-    if [[ ! -f "$TOOLS_COMPOSE_FILE" ]]; then
-        warn "Compose file not found: $TOOLS_COMPOSE_FILE — the tools service is skipped (set WEB_TOOLS_DIR)."
-        return 1
-    fi
-
-    ensure_dir_exists "$WEB_TOOLS_DIR"
-
-    # The containers write into directories of the host as the owner of the project.
-    local owner_uid owner_gid
-    owner_uid="$(stat -c %u "$WEB_TOOLS_DIR")"
-    owner_gid="$(stat -c %g "$WEB_TOOLS_DIR")"
-    TOOLS_UID="${TOOLS_UID:-$owner_uid}"
-    TOOLS_GID="${TOOLS_GID:-$owner_gid}"
-
-    if [[ ! -f "$TOOLS_ENV_FILE" ]]; then
-        [[ -f "$TOOLS_ENV_EXAMPLE" ]] || die "Neither $TOOLS_ENV_FILE nor its example $TOOLS_ENV_EXAMPLE exists."
-        cp "$TOOLS_ENV_EXAMPLE" "$TOOLS_ENV_FILE"
-        chmod 600 "$TOOLS_ENV_FILE" 2>/dev/null || true
-        log "Created $TOOLS_ENV_FILE from $TOOLS_ENV_EXAMPLE"
-    fi
-    if [[ ! -f "$BRIDGE_CFG" ]]; then
-        [[ -f "$BRIDGE_CFG_EXAMPLE" ]] || die "Neither $BRIDGE_CFG nor its example $BRIDGE_CFG_EXAMPLE exists."
-        cp "$BRIDGE_CFG_EXAMPLE" "$BRIDGE_CFG"
-        chmod 600 "$BRIDGE_CFG" 2>/dev/null || true
-        log "Created $BRIDGE_CFG from $BRIDGE_CFG_EXAMPLE"
-    fi
-    if [[ $EUID -eq 0 && "$TOOLS_UID" != "0" ]]; then
-        # created by root: the owner of the project must be able to edit them
-        chown "$TOOLS_UID:$TOOLS_GID" "$TOOLS_ENV_FILE" "$BRIDGE_CFG" 2>/dev/null || true
-    fi
-
-    ensure_env_value HOST_UID "$TOOLS_UID"
-    ensure_env_value HOST_GID "$TOOLS_GID"
-    if [[ "$TOOLS_UID" != "0" ]]; then
-        ensure_env_value EDITOR_STUDIO_UID "$TOOLS_UID"
-        ensure_env_value EDITOR_STUDIO_GID "$TOOLS_GID"
-    elif [[ "$TOOLS_FIX_PERMISSIONS" == "1" ]]; then
-        # Apache of the studio image does not run as root: it keeps uid 33
-        # (www-data) and gets the directories it writes.
-        local dir
-        for dir in "$WEB_TOOLS_DIR/editor-studio/data" "$WEB_TOOLS_DIR/editor-studio/scenarios" \
-                   "$(tools_host_path "$(env_file_value MAPS_DIR ../maps)")"; do
-            if [[ -d "$dir" ]]; then
-                run_sudo chown -R 33:33 "$dir"
-                log "Owner of $dir set to 33:33 (the user of the studio container)."
-            else
-                warn "Directory not found: $dir"
-            fi
-        done
-    fi
-
-    local translation_root maps_dir mapres_dir
-    translation_root="$(tools_host_path "$(env_file_value TRANSLATION_ROOT ../server_lang)")"
-    maps_dir="$(tools_host_path "$(env_file_value MAPS_DIR ../maps)")"
-    mapres_dir="$(tools_host_path "$(env_file_value MAPRES_DIR ../data/mapres)")"
-    if [[ ! -d "$translation_root" ]]; then
-        if run_sudo mkdir -p "$translation_root"; then
-            run_sudo chown "$TOOLS_UID:$TOOLS_GID" "$translation_root" 2>/dev/null || true
-            log "Created $translation_root"
-        else
-            warn "Cannot create $translation_root"
-        fi
-    fi
-    [[ -d "$maps_dir" ]] || warn "MAPS_DIR=$maps_dir does not exist: the studio will not see the maps."
-    [[ -d "$mapres_dir" ]] || warn "MAPRES_DIR=$mapres_dir does not exist: the studio will not see the textures."
-
-    stop_legacy_tools_processes
-    check_tools_ports
-
-    if [[ -f "$LEGACY_TOOLS_LAUNCHER" ]] && grep -q 'TOOLS-SUPERVISOR' "$LEGACY_TOOLS_LAUNCHER" 2>/dev/null; then
-        rm -f "$LEGACY_TOOLS_LAUNCHER"
-        log "Removed the launcher of the native tools stack: $LEGACY_TOOLS_LAUNCHER"
-    fi
-
-    log "Tools stack prepared: $TOOLS_COMPOSE_FILE"
-}
-
-detect_docker_service() {
-    if [[ -n "$DOCKER_SERVICE" ]]; then
-        return 0
-    fi
-    local unit unit_files
-    unit_files="$(run_sudo systemctl list-unit-files 2>/dev/null || true)"
-    for unit in docker.service snap.docker.docker.service; do
-        if grep -Eq "^${unit//./\\.}[[:space:]]" <<<"$unit_files"; then
-            DOCKER_SERVICE="$unit"
-            return 0
-        fi
-    done
-    DOCKER_SERVICE=docker.service
-}
-
-# Builds the four images. Returns 1 when the compose file is invalid or a
-# build fails; the caller decides whether that is fatal.
-build_tools_images() {
-    print_header "BUILD TOOLS DOCKER IMAGES"
-    require_docker
-    validate_tools_compose || return 1
-    if ! compose_tools build; then
-        warn "Failed to build the images of the tools stack ($TOOLS_COMPOSE_FILE)."
-        return 1
-    fi
-}
-
-# Why did the stack not start? Everything that helps, in one place.
-tools_diagnostics() {
-    print_header "TOOLS SERVICE DIAGNOSTICS"
-    run_sudo systemctl status "$TOOLS_SERVICE_NAME" --no-pager -n 20 2>&1 || true
-    echo
-    echo "--- $TOOLS_LOG_FILE (last 30 lines) ---"
-    run_sudo tail -n 30 "$TOOLS_LOG_FILE" 2>/dev/null || true
-    if docker_available; then
-        echo
-        echo "--- containers ---"
-        compose_tools ps -a 2>&1 || true
-        echo
-        echo "--- container logs (last 30 lines) ---"
-        compose_tools logs --tail=30 2>&1 || true
-    fi
-    echo
-    echo "What to check: free ports (STUDIO_PORT, SKINS_API_PORT, WEB_EDITOR_PORT in $TOOLS_ENV_FILE),"
-    echo "the permissions of the mounted directories, 'docker compose config' in $WEB_TOOLS_DIR."
-    echo "Then run: sudo $0 service tools install"
-}
-
-# Printed after a successful start: where the utilities are, the password of the
-# administrator of the studio (only when it was just created) and the state of
-# the Discord bridge.
-tools_service_report() {
-    local bind host password_line
-    bind="$(env_file_value BIND_ADDRESS 127.0.0.1)"
-    case "$bind" in
-        127.0.0.1|localhost|::1|"") host="127.0.0.1" ;;
-        0.0.0.0|::|"*")
-            host="$(hostname -I 2>/dev/null | awk '{print $1}')"
-            host="${host:-127.0.0.1}"
-            ;;
-        *) host="$bind" ;;
-    esac
-
-    echo
-    log "The tools stack is running:"
-    echo "  Editor Studio:        http://$host:$(env_file_value STUDIO_PORT 8080)/"
-    echo "  skins_api:            http://$host:$(env_file_value SKINS_API_PORT 8000)/health"
-    echo "  Web translate editor: http://$host:$(env_file_value WEB_EDITOR_PORT 3001)/"
-    if [[ "$bind" == "127.0.0.1" ]]; then
-        log "The ports are published on 127.0.0.1 only: set BIND_ADDRESS=0.0.0.0 in $TOOLS_ENV_FILE to reach them from another machine."
-    fi
-
-    # the studio prints the password when it creates the database
-    password_line="$(compose_tools logs --no-log-prefix editor-studio 2>/dev/null \
-                     | grep -F 'Пароль администратора: ' | grep -vF 'без изменений' | tail -n 1 || true)"
-    if [[ -n "$password_line" ]]; then
-        log "Editor Studio — ${password_line#"${password_line%%[![:space:]]*}"}"
-    fi
-
-    if [[ -z "$(compose_tools ps -q --status running discord-bridge 2>/dev/null)" ]]; then
-        warn "The Discord bridge container is not running: 'sudo $0 service tools logs'."
-    elif ! bridge_token_is_set; then
-        log "Discord bridge: idle until a bot token is set in $BRIDGE_CFG ([discord] token) or DISCORD_BOT_TOKEN in $TOOLS_ENV_FILE."
-    fi
-    log "Check everything: sudo $0 service tools doctor"
-}
-
-# Result lines of the doctor: [ OK ] / [INFO] / [WARN] / [FAIL] and the counters.
-DOCTOR_FAILURES=0
-DOCTOR_WARNINGS=0
-doctor_ok()   { printf '[ OK ] %s\n' "$*"; }
-doctor_info() { printf '[INFO] %s\n' "$*"; }
-doctor_warn() { printf '[WARN] %s\n' "$*"; DOCTOR_WARNINGS=$((DOCTOR_WARNINGS + 1)); }
-doctor_fail() { printf '[FAIL] %s\n' "$*"; DOCTOR_FAILURES=$((DOCTOR_FAILURES + 1)); }
-
-# doctor_check_dir LABEL DIR [EXPECTED_UID]
-# The directory must exist; with EXPECTED_UID it must also belong to the user
-# the container writes as.
-doctor_check_dir() {
-    local label="$1" dir="$2" expected="${3:-}" dir_owner=""
-    if [[ ! -d "$dir" ]]; then
-        doctor_warn "$label: $dir does not exist"
-        return 0
-    fi
-    if [[ -z "$expected" ]]; then
-        doctor_ok "$label: $dir"
-        return 0
-    fi
-    dir_owner="$(stat -c %u "$dir" 2>/dev/null || true)"
-    if [[ "$dir_owner" == "$expected" ]]; then
-        doctor_ok "$label: $dir (owner $expected)"
-    else
-        doctor_warn "$label: $dir is owned by ${dir_owner:-unknown}, the container writes as $expected: chown -R $expected:$expected '$dir' or set the uid in $TOOLS_ENV_FILE"
-    fi
-}
-
-# Checks the whole tools stack and explains every problem. Returns 1 when
-# something is broken.
-tools_doctor() {
-    print_header "TOOLS STACK DOCTOR"
-    DOCTOR_FAILURES=0
-    DOCTOR_WARNINGS=0
-
-    local version="" mode="" service="" state="" output=""
-    local studio_uid="" host_uid=""
-
-    # ── Docker ──
-    if ! docker_available; then
-        doctor_fail "Docker is not available: 'sudo env INSTALL_DOCKER=1 $0 service tools install' installs it, 'systemctl status docker' shows the daemon"
-        printf '\nDoctor: %d problem(s), %d warning(s).\n' "$DOCTOR_FAILURES" "$DOCTOR_WARNINGS"
-        return 1
-    fi
-    DOCKER_BIN="${DOCKER_BIN:-$(command -v docker)}"
-    doctor_ok "Docker: $DOCKER_BIN"
-    version="$("$DOCKER_BIN" compose version --short 2>/dev/null | head -n 1 || true)"
-    version="${version#v}"
-    if [[ "$version" =~ ^([0-9]+)\.([0-9]+) ]] && (( BASH_REMATCH[1] > 2 || (BASH_REMATCH[1] == 2 && BASH_REMATCH[2] >= 17) )); then
-        doctor_ok "Docker Compose $version"
-    else
-        doctor_fail "Docker Compose v2.17 or newer is required (found: ${version:-none})"
-    fi
-
-    # ── files of the stack ──
-    if [[ ! -f "$TOOLS_COMPOSE_FILE" ]]; then
-        doctor_fail "Compose file not found: $TOOLS_COMPOSE_FILE (set WEB_TOOLS_DIR)"
-    elif compose_tools config -q >/dev/null 2>&1; then
-        doctor_ok "Compose file and .env are valid"
-    else
-        doctor_fail "'docker compose config' fails in $WEB_TOOLS_DIR: check $TOOLS_COMPOSE_FILE and $TOOLS_ENV_FILE"
-    fi
-    for service in "$TOOLS_ENV_FILE:600:.env" "$BRIDGE_CFG:600:bridge.cfg"; do
-        mode=""
-        if [[ -f "${service%%:*}" ]]; then
-            mode="$(stat -c %a "${service%%:*}" 2>/dev/null || true)"
-            if [[ "$mode" == "600" || "$mode" == "400" ]]; then
-                doctor_ok "${service##*:}: ${service%%:*} (mode $mode)"
-            else
-                doctor_warn "${service##*:} is readable by other users (mode ${mode:-unknown}): chmod 600 '${service%%:*}'"
-            fi
-        elif [[ "${service##*:}" == ".env" ]]; then
-            doctor_warn ".env not found: it is created from $TOOLS_ENV_EXAMPLE on the next start"
-        else
-            doctor_warn "bridge.cfg not found: the Discord bridge stays idle (created from $BRIDGE_CFG_EXAMPLE on the next start)"
-        fi
-    done
-
-    # ── directories of the host ──
-    studio_uid="$(env_file_value EDITOR_STUDIO_UID 33)"
-    host_uid="$(env_file_value HOST_UID 1000)"
-    doctor_check_dir "Maps" "$(tools_host_path "$(env_file_value MAPS_DIR ../maps)")" "$studio_uid"
-    doctor_check_dir "Textures (read only)" "$(tools_host_path "$(env_file_value MAPRES_DIR ../data/mapres)")"
-    doctor_check_dir "Translations" "$(tools_host_path "$(env_file_value TRANSLATION_ROOT ../server_lang)")" "$host_uid"
-    doctor_check_dir "Studio data" "$WEB_TOOLS_DIR/editor-studio/data" "$studio_uid"
-    doctor_check_dir "Studio scenarios" "$WEB_TOOLS_DIR/editor-studio/scenarios" "$studio_uid"
-
-    # ── systemd ──
-    if [[ ! -f "$TOOLS_SERVICE_UNIT_PATH" ]]; then
-        doctor_warn "Systemd unit not found ($TOOLS_SERVICE_UNIT_PATH): 'sudo $0 service tools install'"
-    else
-        doctor_ok "Unit: $TOOLS_SERVICE_UNIT_PATH"
-        if run_sudo systemctl is-enabled "$TOOLS_SERVICE_NAME" >/dev/null 2>&1; then
-            doctor_ok "Autostart: enabled"
-        else
-            doctor_warn "Autostart is off: 'sudo systemctl enable $TOOLS_SERVICE_NAME'"
-        fi
-        if run_sudo systemctl is-active "$TOOLS_SERVICE_NAME" >/dev/null 2>&1; then
-            doctor_ok "Service: active"
-        else
-            doctor_warn "Service is not active: 'sudo systemctl start $TOOLS_SERVICE_NAME'"
-        fi
-    fi
-
-    # ── containers ──
-    for service in skins-api editor-studio web-translate-editor discord-bridge; do
-        if [[ -n "$(compose_tools ps -q --status running "$service" 2>/dev/null)" ]]; then
-            state="$(compose_tools ps --format '{{.Status}}' "$service" 2>/dev/null | head -n 1 || true)"
-            case "$state" in
-                *unhealthy*) doctor_fail "$service: $state" ;;
-                "")          doctor_ok "$service: running" ;;
-                *)           doctor_ok "$service: $state" ;;
-            esac
-        else
-            doctor_fail "$service: not running ('sudo $0 service tools restart')"
-        fi
-    done
-
-    # ── inside the containers ──
-    local studio_up=0 bridge_up=0
-    [[ -n "$(compose_tools ps -q --status running editor-studio 2>/dev/null)" ]] && studio_up=1
-    [[ -n "$(compose_tools ps -q --status running discord-bridge 2>/dev/null)" ]] && bridge_up=1
-
-    if (( studio_up )); then
-        # "Пароль администратора: задан" / "НЕ ЗАДАН — вход невозможен"
-        if output="$(compose_tools exec -T editor-studio php tools/init-db.php --describe 2>&1)"; then
-            if grep -Fq 'НЕ ЗАДАН' <<<"$output"; then
-                doctor_fail "Editor Studio: no administrator password — set one: 'docker compose exec editor-studio php tools/init-db.php --password=NEW_PASSWORD'"
-            else
-                doctor_ok "Editor Studio: the administrator password is set"
-            fi
-        else
-            output="$(printf '%s\n' "$output" | tail -n 1)"
-            doctor_fail "Editor Studio: 'init-db.php --describe' failed ($output)"
-        fi
-
-        # the game database (MySQL) the studio edits
-        if output="$(compose_tools exec -T editor-studio php -r \
-            '$p=getenv("EDITOR_DB_PORT");$c=@mysqli_connect(getenv("EDITOR_DB_HOST"),getenv("EDITOR_DB_USER"),getenv("EDITOR_DB_PASSWORD"),getenv("EDITOR_DB_NAME"),($p===false||$p==="")?null:(int)$p);if(!$c){fwrite(STDERR,mysqli_connect_error()."\n");exit(1);}echo "ok\n";' 2>&1)"; then
-            doctor_ok "Editor Studio: the game database answers"
-        else
-            output="$(printf '%s\n' "$output" | tail -n 1)"
-            doctor_warn "Editor Studio: the game database is not reachable ($output) — see DOCKER.md, \"Database\""
-        fi
-    fi
-
-    if bridge_token_is_set; then
-        if (( bridge_up )); then
-            if compose_tools exec -T discord-bridge python main.py --check-config >/dev/null 2>&1; then
-                doctor_ok "Discord bridge: the configuration is valid"
-            else
-                doctor_fail "Discord bridge: invalid configuration ('docker compose exec discord-bridge python main.py --check-config' explains why)"
-            fi
-            if output="$(compose_tools exec -T discord-bridge python main.py --check-connections 2>&1)"; then
-                doctor_ok "Discord bridge: every Econ endpoint is reachable"
-            else
-                doctor_warn "Discord bridge: $(awk '/NOT reachable/ && n++ < 2 { printf "%s ", $0 }' <<<"$output")"
-            fi
-        fi
-        if [[ -z "$(env_file_value SKINS_PUBLIC_URL '')" ]]; then
-            doctor_warn "SKINS_PUBLIC_URL is empty: the Discord avatars will not load (set it in $TOOLS_ENV_FILE)"
-        else
-            doctor_ok "Discord avatars: $(env_file_value SKINS_PUBLIC_URL '')"
-        fi
-    elif (( bridge_up )); then
-        doctor_info "Discord bridge: idle (no bot token in $BRIDGE_CFG or $TOOLS_ENV_FILE)"
-    fi
-
-    # ── native processes of an earlier deploy ──
-    if [[ -n "$(legacy_tools_pids | sort -u | head -n 1)" ]]; then
-        doctor_warn "Native processes of an earlier deploy are still running: the next start stops them"
-    fi
-
-    echo
-    if (( DOCTOR_FAILURES > 0 )); then
-        log "Doctor: $DOCTOR_FAILURES problem(s), $DOCTOR_WARNINGS warning(s)."
-        return 1
-    fi
-    log "Doctor: no problems, $DOCTOR_WARNINGS warning(s)."
-    return 0
-}
-
 create_relay_launcher_script() {
 	pkill -9 -f "$DEPLOY_RELAY_EXECUTABLE" 2>/dev/null || true
 	sleep 1
@@ -1090,7 +442,7 @@ create_logrotate_config() {
     print_header "CREATE LOGROTATE CONFIG"
 
     install_root_file "$LOGROTATE_FILE" 0600 <<EOF2
-$SERVER_LOG_FILE $SERVER_SUPERVISOR_LOG_FILE $TOOLS_LOG_FILE $RELAY_LOG_FILE $RELAY_SUPERVISOR_LOG_FILE $GDB_LOG_DIR/*.log {
+$SERVER_LOG_FILE $SERVER_SUPERVISOR_LOG_FILE $RELAY_LOG_FILE $RELAY_SUPERVISOR_LOG_FILE $GDB_LOG_DIR/*.log {
     daily
     rotate 14
     compress
@@ -1106,7 +458,7 @@ EOF2
 }
 
 # ============================================================
-# 6. Systemd units (server, relay, replication guard)
+# 5. Systemd units (server, relay, replication guard)
 # ============================================================
 # Stops, disables and resets a unit that systemd still knows, so that the next
 # start uses the new unit file.
@@ -1168,95 +520,6 @@ WantedBy=multi-user.target
 EOF2
 
     log "Server service unit recreated: $SERVER_SERVICE_UNIT_PATH"
-}
-
-# Creates (or recreates) the systemd unit of the tools stack, enables it for
-# autostart, builds the images and starts the stack.
-#   $1 = 1: the tools are the point of the command — without Docker, without
-#           images or when the start fails the command fails;
-#        0: the tools are skipped with a warning (default: the game server is
-#           deployed as well and must not depend on Docker).
-recreate_tools_service_unit() {
-    local required="${1:-0}"
-    print_header "RECREATE TOOLS SYSTEMD SERVICE (DOCKER)"
-
-    if ! ensure_docker; then
-        if [[ "$required" == "1" ]]; then
-            die "Docker is required for the tools stack ($TOOLS_COMPOSE_FILE): nothing was installed."
-        fi
-        warn "The tools service ($TOOLS_SERVICE_NAME) is NOT installed; the other services are not affected."
-        return 0
-    fi
-    require_docker
-    prepare_tools_stack || return 0
-    detect_docker_service
-
-    if [[ "$SERVICE_USER" != "root" && $EUID -ne 0 ]] && ! sudo -u "$SERVICE_USER" "$DOCKER_BIN" info >/dev/null 2>&1; then
-        warn "User '$SERVICE_USER' cannot use Docker: the service will fail. Add it to the docker group or set SERVICE_USER=root."
-    fi
-
-    stop_and_disable_unit "$TOOLS_SERVICE_NAME"
-
-    # % is a specifier in unit files.
-    local docker_bin="${DOCKER_BIN//%/%%}"
-    local workdir="${WEB_TOOLS_DIR//%/%%}"
-    local log_dir="${LOG_DIR//%/%%}"
-    local log_file="${TOOLS_LOG_FILE//%/%%}"
-    local docker_service="${DOCKER_SERVICE//%/%%}"
-
-    write_unit_file "$TOOLS_SERVICE_UNIT_PATH" <<EOF2
-[Unit]
-Description=MMO Tee Worlds tools stack (Docker Compose: Editor Studio, skins_api, Discord bridge, translation editor)
-After=network-online.target $docker_service
-Wants=network-online.target
-Requires=$docker_service
-
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-User=$SERVICE_USER
-Group=$SERVICE_GROUP
-WorkingDirectory=$workdir
-ExecStartPre=/usr/bin/mkdir -p "$log_dir"
-ExecStartPre=/usr/bin/touch "$log_file"
-# The three core services must be healthy. The Discord bridge is optional
-# (it idles without a bot token): it is started afterwards and a failure
-# there does not fail the unit — "service tools doctor" reports it.
-ExecStart="$docker_bin" compose up -d --wait skins-api editor-studio web-translate-editor
-ExecStartPost=-"$docker_bin" compose up -d --no-deps discord-bridge
-ExecStop="$docker_bin" compose down --remove-orphans
-TimeoutStartSec=1800
-TimeoutStopSec=120
-StandardOutput=append:$log_file
-StandardError=append:$log_file
-
-[Install]
-WantedBy=multi-user.target
-EOF2
-
-    run_sudo systemctl daemon-reload
-    run_sudo systemctl enable "$TOOLS_SERVICE_NAME"
-    log "Tools service unit recreated and enabled for autostart: $TOOLS_SERVICE_UNIT_PATH"
-
-    if ! build_tools_images; then
-        if [[ "$required" == "1" ]]; then
-            die "The images of the tools stack were not built (see the messages above)."
-        fi
-        warn "The tools service was installed but not started: fix the problem and run 'sudo $0 service tools start'."
-        return 0
-    fi
-
-    if run_sudo systemctl start "$TOOLS_SERVICE_NAME"; then
-        log "Tools service started."
-        tools_service_report
-        return 0
-    fi
-
-    warn "Tools service did not start."
-    tools_diagnostics
-    if [[ "$required" == "1" ]]; then
-        die "The tools service did not start (see the diagnostics above)."
-    fi
 }
 
 recreate_relay_service_unit() {
@@ -1354,19 +617,18 @@ install_or_reinstall_services() {
     bootstrap_runtime
     recreate_server_service_unit
     recreate_replication_guard_unit
-    recreate_tools_service_unit
     recreate_relay_service_unit
+    install_tools_delegated
     run_sudo systemctl daemon-reload
     run_sudo systemctl enable "$SERVER_SERVICE_NAME"
     run_sudo systemctl enable "$RELAY_SERVICE_NAME"
     run_sudo systemctl reset-failed "$SERVER_SERVICE_NAME" || true
-    run_sudo systemctl reset-failed "$TOOLS_SERVICE_NAME" || true
     run_sudo systemctl reset-failed "$RELAY_SERVICE_NAME" || true
     log "Services installation completed."
 }
 
 # ============================================================
-# 7. Service lifecycle (relay, tools)
+# 6. Service lifecycle (relay; tools delegated to web-tools/tools.sh)
 # ============================================================
 ensure_relay_service() {
     print_header "ENSURE RELAY SERVICE"
@@ -1390,41 +652,54 @@ ensure_relay_service() {
     fi
 }
 
-# Called by "deploy.sh build": the unit is created when it is missing, otherwise
-# the images are rebuilt and the stack is restarted. A problem with Docker never
-# stops the update of the game server.
-ensure_tools_service() {
-    print_header "ENSURE TOOLS SERVICE (DOCKER)"
+# Runs web-tools/tools.sh <args...> when it exists and UPDATE_TOOLS=1. A
+# missing script or a failed tools step warns and is ignored (the game server
+# must not depend on Docker), unless TOOLS_REQUIRED=1.
+run_tools_delegation() {
+    local label="$1"
+    shift
 
-    if ! ensure_docker; then
-        warn "Docker is not available: the tools stack is not updated."
+    print_header "TOOLS (WEB-TOOLS/TOOLS.SH): $label"
+
+    if [[ "$UPDATE_TOOLS" != "1" ]]; then
+        log "Skipped (UPDATE_TOOLS=0): $TOOLS_SCRIPT $*"
+        return 0
+    fi
+    if [[ ! -f "$TOOLS_SCRIPT" ]]; then
+        warn "Tools script not found: $TOOLS_SCRIPT — the Docker utilities are not touched (init the submodule: git submodule update --init web-tools, or set TOOLS_SCRIPT)."
+        if [[ "$TOOLS_REQUIRED" == "1" ]]; then
+            die "web-tools/tools.sh is required (TOOLS_REQUIRED=1) but not found: $TOOLS_SCRIPT"
+        fi
         return 0
     fi
 
-    if [[ ! -f "$TOOLS_SERVICE_UNIT_PATH" ]]; then
-        log "Tools service unit not found: $TOOLS_SERVICE_UNIT_PATH — creating."
-        recreate_tools_service_unit
+    log "Running: $TOOLS_SCRIPT $*"
+    if run_sudo bash "$TOOLS_SCRIPT" "$@"; then
+        log "Tools step '$label' completed."
         return 0
     fi
 
-    prepare_tools_stack || return 0
-    if ! build_tools_images; then
-        warn "The tools stack was not updated."
-        return 0
+    warn "Tools step '$label' failed (see the messages above)."
+    if [[ "$TOOLS_REQUIRED" == "1" ]]; then
+        die "Tools step '$label' failed and TOOLS_REQUIRED=1."
     fi
-    run_sudo systemctl daemon-reload || true
-    run_sudo systemctl enable "$TOOLS_SERVICE_NAME" || true
-    if run_sudo systemctl restart "$TOOLS_SERVICE_NAME"; then
-        log "Tools service rebuilt, restarted and enabled for autostart."
-        tools_service_report
-    else
-        warn "Tools service restart failed."
-        tools_diagnostics
-    fi
+    return 0
 }
 
+# Called by "deploy.sh build": pull + rebuild + restart the Docker utilities
+# through their own script. A problem with Docker never stops the update of
+# the game server (unless TOOLS_REQUIRED=1).
+ensure_tools_service() {
+    run_tools_delegation "update" update
+}
+
+# Called by "deploy.sh service install": create the tools systemd unit (with
+# autostart), build the images and start the stack, through tools.sh.
+install_tools_delegated() {
+    run_tools_delegation "install" install
+}
 # ============================================================
-# 8. Build cleanup
+# 7. Build cleanup
 # ============================================================
 clear_build_dir() {
     print_header "CLEAR BUILD DIRECTORY"
@@ -1452,7 +727,7 @@ validate_boolean_flag() {
 }
 
 # ============================================================
-# 9. Git
+# 8. Git
 # ============================================================
 git_update() {
     print_header "UPDATE GIT REPOSITORY" >&2
@@ -1468,6 +743,13 @@ git_update() {
     git pull --ff-only >&2
     new_head="$(git rev-parse HEAD)"
 
+    # Keep the web-tools submodule (when the main repo uses one) at the
+    # recorded pointer, and clone it on a fresh checkout made without
+    # --recurse-submodules. web-tools/tools.sh update may then move it ahead.
+    if [[ -f "$PROJECT_DIR/.gitmodules" ]] && grep -Eq '^[[:space:]]*path[[:space:]]*=[[:space:]]*web-tools[[:space:]]*$' "$PROJECT_DIR/.gitmodules"; then
+        git submodule update --init web-tools >&2 || warn "Failed to update the web-tools submodule: git submodule update --init web-tools"
+    fi
+
     log "Git repository updated." >&2
 
     if [[ -n "$old_head" && "$old_head" != "$new_head" ]]; then
@@ -1476,7 +758,7 @@ git_update() {
 }
 
 # ============================================================
-# 10. Build helpers
+# 9. Build helpers
 # ============================================================
 get_cmake_build_type() {
     case "$1" in
@@ -1622,7 +904,7 @@ update_and_build() {
     # --- Сервис релея: создать при отсутствии (с автозапуском), иначе перезапустить ---
     ensure_relay_service
 
-    # --- Утилиты в Docker: создать сервис при отсутствии (с автозапуском), иначе пересобрать образы и перезапустить ---
+    # --- Утилиты в Docker: web-tools/tools.sh update (git pull + пересборка образов + перезапуск) ---
     ensure_tools_service
 
     if [[ "$AUTO_RESTART_SERVICE" == "1" && -f "$SERVER_SERVICE_UNIT_PATH" ]]; then
@@ -1672,7 +954,7 @@ update_relay_only() {
 }
 
 # ============================================================
-# 11. Debug / test helpers
+# 10. Debug / test helpers
 # ============================================================
 prepare_for_debug_run() {
     local tool_name="$1"
@@ -1779,7 +1061,7 @@ run_tests_from_deploy_dir() {
 }
 
 # ============================================================
-# 12. Service management
+# 11. Service management
 # ============================================================
 service_is_active() {
     local service_name="$1"
@@ -1840,30 +1122,20 @@ show_service_logs() {
     local service_name="$1"
     print_header "SERVICE LOGS: $service_name"
     run_sudo journalctl -u "$service_name" -n 50 --no-pager || true
-    if [[ "$service_name" == "$TOOLS_SERVICE_NAME" ]]; then
-        print_header "TOOLS SERVICE LOG FILE"
-        run_sudo tail -n 50 "$TOOLS_LOG_FILE" 2>/dev/null || true
-        print_header "TOOLS CONTAINERS"
-        if docker_available; then
-            compose_tools logs --tail=50 || true
-        else
-            echo "Docker is not available."
-        fi
-    fi
 }
 
 show_all_logs_summary() {
     print_header "LOG FILES"
     echo "Server supervisor log: $SERVER_SUPERVISOR_LOG_FILE"
     echo "Server runtime log:    $SERVER_LOG_FILE"
-    echo "Tools service log:     $TOOLS_LOG_FILE"
+    echo "Tools logs:              web-tools/tools.sh logs"
     echo "Relay supervisor log:  $RELAY_SUPERVISOR_LOG_FILE"
     echo "Relay runtime log:     $RELAY_LOG_FILE"
     echo "GDB crash logs dir:    $GDB_LOG_DIR"
 }
 
 # ============================================================
-# 13. Debug process management
+# 12. Debug process management
 # ============================================================
 show_debug_processes() {
     print_header "DEBUG PROCESSES"
@@ -1880,15 +1152,6 @@ show_debug_processes() {
     echo "--- Relay ---"
     pgrep -af "$RELAY_EXECUTABLE_NAME" | grep -Ev '(gdb|valgrind|systemctl)' || echo "No relay processes found."
 
-    echo "--- Tools (native processes of an earlier deploy) ---"
-    local pid found=0
-    while read -r pid; do
-        [[ -n "$pid" ]] || continue
-        found=1
-        tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null || true
-        echo
-    done < <(legacy_tools_pids | sort -u)
-    [[ "$found" == 1 ]] || echo "No native tools processes found (the tools run in Docker)."
 }
 
 kill_debug_processes() {
@@ -1898,7 +1161,6 @@ kill_debug_processes() {
     pkill -TERM -f "valgrind.*$EXECUTABLE_NAME" 2>/dev/null || true
     pkill -TERM -f "$DEPLOY_EXECUTABLE" 2>/dev/null || true
     pkill -TERM -f "$DEPLOY_RELAY_EXECUTABLE" 2>/dev/null || true
-    stop_legacy_tools_processes
 
     sleep 2
 
@@ -1911,7 +1173,7 @@ kill_debug_processes() {
 }
 
 # ============================================================
-# 14. CLI
+# 13. CLI
 # ============================================================
 print_usage() {
     cat <<EOF2
@@ -1921,12 +1183,11 @@ Usage:
   $0 build <debug|asan|release>
   $0 build-only <debug|asan|release>  # сборка без перезапуска сервисов и уведомлений
   $0 build-relay <debug|asan|release> # обновление и сборка только релея с запуском через сервис
-  $0 service <install|reinstall|server|tools|relay|all>
-  $0 service tools <install|start|stop|restart|status|logs|build|doctor>
-      install  создать сервис mmoteeworlds-tools, включить автозапуск, собрать образы и запустить
-               (git и cmake не нужны; без Docker: INSTALL_DOCKER=1 ставит Docker CE)
-      doctor   проверить весь стек утилит и подсказать, что исправить
-      build    пересобрать образы и перезапустить стек
+  $0 service <install|reinstall|server|relay|all>
+  $0 service tools <action>  устаревший алиас: делегирует в web-tools/tools.sh <action>
+      (install|start|stop|restart|status|logs|build|update|test|doctor) — утилиты
+      в Docker управляются своим скриптом web-tools/tools.sh, который работает
+      и отдельно на сервере утилит (см. web-tools/DOCKER.md)
   $0 run <gdb|valgrind|asan>
   $0 test
   $0 clean
@@ -1977,37 +1238,15 @@ handle_cli() {
                     esac
                     ;;
                 tools)
-                    case "$action" in
-                        toggle|"") control_service "$TOOLS_SERVICE_NAME" "$(get_service_toggle_action "$TOOLS_SERVICE_NAME")" ;;
-                        start|stop|restart)
-                            control_service "$TOOLS_SERVICE_NAME" "$action"
-                            if [[ "$action" != "stop" ]] && ! service_is_active "$TOOLS_SERVICE_NAME"; then
-                                tools_diagnostics
-                                die "The tools service did not $action (see the diagnostics above)."
-                            fi
-                            ;;
-                        status) show_service_status "$TOOLS_SERVICE_NAME" ;;
-                        logs) show_service_logs "$TOOLS_SERVICE_NAME"; show_all_logs_summary ;;
-                        install) recreate_tools_service_unit 1 ;;
-                        build)
-                            if [[ ! -f "$TOOLS_SERVICE_UNIT_PATH" ]]; then
-                                log "Tools service unit not found: $TOOLS_SERVICE_UNIT_PATH — creating."
-                                recreate_tools_service_unit 1
-                            elif ! build_tools_images; then
-                                die "The images of the tools stack were not built (see the messages above)."
-                            else
-                                control_service "$TOOLS_SERVICE_NAME" restart
-                                if service_is_active "$TOOLS_SERVICE_NAME"; then
-                                    tools_service_report
-                                else
-                                    tools_diagnostics
-                                    die "The tools service did not restart (see the diagnostics above)."
-                                fi
-                            fi
-                            ;;
-                        doctor|check) tools_doctor ;;
-                        *) die "Unknown tools service action: $action" ;;
-                    esac
+                    # Deprecated alias: the Docker utilities are managed by
+                    # web-tools/tools.sh (which also works standalone).
+                    # No action = toggle, as before the split.
+                    local tools_action="${action:-toggle}"
+                    [[ -f "$TOOLS_SCRIPT" ]] || die "Tools script not found: $TOOLS_SCRIPT — init the submodule (git submodule update --init web-tools) or use web-tools/tools.sh directly."
+                    warn "'$0 service tools $tools_action' is deprecated: delegating to $TOOLS_SCRIPT $tools_action"
+                    local tools_rc=0
+                    run_sudo bash "$TOOLS_SCRIPT" "$tools_action" || tools_rc=$?
+                    return "$tools_rc"
                     ;;
                 relay)
                     case "$action" in
@@ -2022,25 +1261,24 @@ handle_cli() {
                     case "$action" in
                         start)
                             control_service "$SERVER_SERVICE_NAME" start
-                            control_service "$TOOLS_SERVICE_NAME" start
                             [[ -f "$RELAY_SERVICE_UNIT_PATH" ]] && control_service "$RELAY_SERVICE_NAME" start
+                            run_tools_delegation "start" start
                             ;;
                         stop)
+                            run_tools_delegation "stop" stop
                             [[ -f "$RELAY_SERVICE_UNIT_PATH" ]] && control_service "$RELAY_SERVICE_NAME" stop
-                            control_service "$TOOLS_SERVICE_NAME" stop
                             control_service "$SERVER_SERVICE_NAME" stop
                             ;;
                         restart)
                             control_service "$SERVER_SERVICE_NAME" restart
                             [[ -f "$RELAY_SERVICE_UNIT_PATH" ]] && control_service "$RELAY_SERVICE_NAME" restart
-                            control_service "$TOOLS_SERVICE_NAME" restart
+                            run_tools_delegation "restart" restart
                             ;;
                         status)
                             show_service_toggle_status "Server" "$SERVER_SERVICE_NAME"
                             show_service_status "$SERVER_SERVICE_NAME"
                             echo
-                            show_service_toggle_status "Tools" "$TOOLS_SERVICE_NAME"
-                            show_service_status "$TOOLS_SERVICE_NAME"
+                            run_tools_delegation "status" status
                             echo
                             show_service_toggle_status "Relay" "$RELAY_SERVICE_NAME"
                             show_service_status "$RELAY_SERVICE_NAME"
@@ -2048,8 +1286,8 @@ handle_cli() {
                             ;;
                         logs)
                             show_service_logs "$SERVER_SERVICE_NAME"
-                            show_service_logs "$TOOLS_SERVICE_NAME"
                             [[ -f "$RELAY_SERVICE_UNIT_PATH" ]] && show_service_logs "$RELAY_SERVICE_NAME"
+                            run_tools_delegation "logs" logs
                             show_all_logs_summary
                             ;;
                         *) die "Unknown all-services action: $action" ;;
@@ -2096,7 +1334,7 @@ handle_cli() {
 }
 
 # ============================================================
-# 15. Menu
+# 14. Menu
 # ============================================================
 main_menu() {
     while true; do
@@ -2123,22 +1361,21 @@ main_menu() {
         echo "12. Show all service status"
         echo "13. Toggle server service ($(get_service_toggle_action "$SERVER_SERVICE_NAME"))"
         echo "14. Restart server service"
-        echo "15. Toggle tools service ($(get_service_toggle_action "$TOOLS_SERVICE_NAME"))"
-        echo "16. Restart tools service"
-        echo "17. Toggle relay service ($(get_service_toggle_action "$RELAY_SERVICE_NAME"))"
-        echo "18. Restart relay service"
-        echo "19. Show all service logs"
+        echo "15. Toggle relay service ($(get_service_toggle_action "$RELAY_SERVICE_NAME"))"
+        echo "16. Restart relay service"
+        echo "17. Show all service logs"
 
         echo "--- Debug processes ---"
-        echo "20. Show debug processes"
-        echo "21. Kill debug processes"
+        echo "18. Show debug processes"
+        echo "19. Kill debug processes"
 
         echo "--- Other ---"
-        echo "22. Clear build directory"
-        echo "23. Reinstall services and logger"
-        echo "24. Show config summary"
-        echo "25. Tools: check the stack (doctor)"
-        echo "26. Tools: install or reinstall the service (autostart)"
+        echo "20. Clear build directory"
+        echo "21. Reinstall services and logger"
+        echo "22. Show config summary"
+        echo "23. Tools: update and restart (web-tools/tools.sh)"
+        echo "24. Tools: install the service (web-tools/tools.sh)"
+        echo "25. Tools: check the stack (web-tools/tools.sh doctor)"
         echo "0.  Exit"
 
         read -r -p "Enter your choice: " choice
@@ -2155,21 +1392,20 @@ main_menu() {
             9) run_with_valgrind_deploy ;;
             10) run_with_asan_deploy ;;
             11) run_tests_from_deploy_dir ;;
-            12) show_service_toggle_status "Server" "$SERVER_SERVICE_NAME"; show_service_status "$SERVER_SERVICE_NAME"; echo; show_service_toggle_status "Tools" "$TOOLS_SERVICE_NAME"; show_service_status "$TOOLS_SERVICE_NAME"; echo; show_service_toggle_status "Relay" "$RELAY_SERVICE_NAME"; show_service_status "$RELAY_SERVICE_NAME"; show_all_logs_summary ;;
+            12) show_service_toggle_status "Server" "$SERVER_SERVICE_NAME"; show_service_status "$SERVER_SERVICE_NAME"; echo; show_service_toggle_status "Relay" "$RELAY_SERVICE_NAME"; show_service_status "$RELAY_SERVICE_NAME"; run_tools_delegation "status" status; show_all_logs_summary ;;
             13) control_service "$SERVER_SERVICE_NAME" "$(get_service_toggle_action "$SERVER_SERVICE_NAME")" ;;
             14) control_service "$SERVER_SERVICE_NAME" "restart" ;;
-            15) control_service "$TOOLS_SERVICE_NAME" "$(get_service_toggle_action "$TOOLS_SERVICE_NAME")" ;;
-            16) control_service "$TOOLS_SERVICE_NAME" "restart" ;;
-            17) control_service "$RELAY_SERVICE_NAME" "$(get_service_toggle_action "$RELAY_SERVICE_NAME")" ;;
-            18) control_service "$RELAY_SERVICE_NAME" "restart" ;;
-            19) show_service_logs "$SERVER_SERVICE_NAME"; show_service_logs "$TOOLS_SERVICE_NAME"; show_service_logs "$RELAY_SERVICE_NAME"; show_all_logs_summary ;;
-            20) show_debug_processes ;;
-            21) kill_debug_processes ;;
-            22) clear_build_dir ;;
-            23) install_or_reinstall_services ;;
-            24) show_config_summary ;;
-            25) tools_doctor || true ;;
-            26) recreate_tools_service_unit || true ;;
+            15) control_service "$RELAY_SERVICE_NAME" "$(get_service_toggle_action "$RELAY_SERVICE_NAME")" ;;
+            16) control_service "$RELAY_SERVICE_NAME" "restart" ;;
+            17) show_service_logs "$SERVER_SERVICE_NAME"; show_service_logs "$RELAY_SERVICE_NAME"; show_all_logs_summary ;;
+            18) show_debug_processes ;;
+            19) kill_debug_processes ;;
+            20) clear_build_dir ;;
+            21) install_or_reinstall_services ;;
+            22) show_config_summary ;;
+            23) ensure_tools_service ;;
+            24) install_tools_delegated ;;
+            25) if [[ -f "$TOOLS_SCRIPT" ]]; then run_sudo bash "$TOOLS_SCRIPT" doctor || true; else warn "Tools script not found: $TOOLS_SCRIPT"; fi ;;
             0)
                 echo "Goodbye."
                 break
@@ -2196,7 +1432,7 @@ prompt_build_only_mode() {
 }
 
 # ============================================================
-# 16. Main entry point
+# 15. Main entry point
 # ============================================================
 main() {
     local command="${1:-menu}"
@@ -2213,8 +1449,8 @@ main() {
     validate_config "$command"
 
     validate_boolean_flag "AUTO_RESTART_SERVICE" "$AUTO_RESTART_SERVICE"
-    validate_boolean_flag "TOOLS_FIX_PERMISSIONS" "$TOOLS_FIX_PERMISSIONS"
-    validate_boolean_flag "INSTALL_DOCKER" "$INSTALL_DOCKER"
+    validate_boolean_flag "UPDATE_TOOLS" "$UPDATE_TOOLS"
+    validate_boolean_flag "TOOLS_REQUIRED" "$TOOLS_REQUIRED"
 
     # bootstrap_runtime is called by the commands that need it (bootstrap, build,
     # build-relay), after the new binaries exist.

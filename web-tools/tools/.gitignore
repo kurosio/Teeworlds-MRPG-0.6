@@ -1,9 +1,0 @@
-# local runtime state of the launchers (run_bridge_stack, start-web-editor)
-.venv/
-.run/
-*.pid
-*.log
-
-# web translate editor: installed packages and build output
-web-translate-editor/node_modules/
-web-translate-editor/dist/
