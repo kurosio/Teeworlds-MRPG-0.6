@@ -1,3 +1,6 @@
 [submodule "libraries"]
 	path = libraries
 	url = https://github.com/kurosio/Teeworlds-MRPG-0.6-Libs.git
+[submodule "web-tools"]
+	path = web-tools
+	url = https://github.com/kurosio/Teeworlds-MRPG-0.6-Web.git
