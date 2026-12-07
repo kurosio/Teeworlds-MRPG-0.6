@@ -1,23 +1,7 @@
 #!/usr/bin/env bash
 # Deploy script of the MMO Tee Worlds server.
 #
-#   game server, relay, replication guard   native binaries, systemd units
-#                                            mmoteeworlds-server / -relay / -replication-guard
-#   every utility (Editor Studio, skins_api, Discord bridge, translation
-#   editor)                                 Docker Compose, managed by
-#                                            web-tools/tools.sh (systemd unit
-#                                            mmoteeworlds-tools, autostart) —
-#                                            this script only delegates to it
-#
-# Utilities on Ubuntu (their own script, also usable standalone on a
-# dedicated utilities server — see web-tools/DOCKER.md):
-#   sudo ./web-tools/tools.sh install        create the unit, enable it, build the images, start
-#   sudo ./web-tools/tools.sh update         git pull + rebuild + restart
-#   sudo ./web-tools/tools.sh doctor         check the whole stack and explain what to fix
-#   sudo ./web-tools/tools.sh logs           journal of the service and of the containers
-#   ./web-tools/tools.sh <start|stop|restart|status|build|test>
-# The old "deploy.sh service tools <action>" still works as a deprecated
-# alias that delegates to web-tools/tools.sh.
+#   game server, relay, replication guard   native binaries and systemd units
 #
 # Contents
 #    1. Configuration              every variable can be overridden from the environment
@@ -25,7 +9,7 @@
 #    3. Dependency checks          what the chosen command needs
 #    4. Bootstrap                  native launcher scripts, logrotate, runtime files
 #    5. Systemd units              server, relay, replication guard
-#    6. Service lifecycle          relay; tools are delegated to web-tools/tools.sh
+#    6. Service lifecycle          relay
 #    7. Build cleanup              8. Git              9. Build helpers
 #   10. Debug / test helpers       11. Service management   12. Debug process management
 #   13. CLI                        14. Menu             15. Main entry point
@@ -41,11 +25,11 @@ export LC_ALL=C
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Directory of the repository: the directory of this script when it holds the
-# repository (a git clone, or a copy with web-tools/), otherwise the path of
+# repository (a git clone), otherwise the path of
 # the production server. PROJECT_DIR from the environment always wins.
 PROJECT_DIR="${PROJECT_DIR:-}"
 if [[ -z "$PROJECT_DIR" ]]; then
-    if [[ -d "$SCRIPT_DIR/.git" || -f "$SCRIPT_DIR/web-tools/tools.sh" || -f "$SCRIPT_DIR/web-tools/docker-compose.yml" ]]; then
+    if [[ -d "$SCRIPT_DIR/.git" ]]; then
         PROJECT_DIR="$SCRIPT_DIR"
     else
         PROJECT_DIR="/root/Teeworlds-MRPG-0.6"
@@ -85,17 +69,6 @@ RELAY_SUPERVISOR_LOG_FILE="${RELAY_SUPERVISOR_LOG_FILE:-$LOG_DIR/relay_superviso
 LOGROTATE_FILE="${LOGROTATE_FILE:-/etc/logrotate.d/mmoteeworlds}"
 SERVER_LAUNCHER_SCRIPT="${SERVER_LAUNCHER_SCRIPT:-$SCRIPT_DIR/run_${EXECUTABLE_NAME}_server.sh}"
 RELAY_LAUNCHER_SCRIPT="${RELAY_LAUNCHER_SCRIPT:-$SCRIPT_DIR/run_${RELAY_EXECUTABLE_NAME}_relay.sh}"
-
-# Tools stack (Docker utilities in web-tools/): managed by web-tools/tools.sh,
-# not by this script — so the same script works standalone on a dedicated
-# utilities server. deploy.sh only delegates to it ("build", "service
-# install", "service all" and the deprecated "service tools" alias) when the
-# script is present and UPDATE_TOOLS=1.
-TOOLS_SCRIPT="${TOOLS_SCRIPT:-$PROJECT_DIR/web-tools/tools.sh}"
-UPDATE_TOOLS="${UPDATE_TOOLS:-1}"
-# 1 = a failing/missing tools step fails the whole command (default: the game
-# server update never depends on Docker).
-TOOLS_REQUIRED="${TOOLS_REQUIRED:-0}"
 
 GDB_LOG_DIR="${GDB_LOG_DIR:-/root/mmorpg/mmoteeworlds/gdb}"
 ASAN_DEBUG_LOG_FILENAME="${ASAN_DEBUG_LOG_FILENAME:-asan_debug_output.log}"
@@ -158,9 +131,6 @@ SERVER_SERVICE_UNIT_PATH=$SERVER_SERVICE_UNIT_PATH
 RELAY_SERVICE_UNIT_PATH=$RELAY_SERVICE_UNIT_PATH
 SERVER_LAUNCHER_SCRIPT=$SERVER_LAUNCHER_SCRIPT
 RELAY_LAUNCHER_SCRIPT=$RELAY_LAUNCHER_SCRIPT
-TOOLS_SCRIPT=$TOOLS_SCRIPT
-UPDATE_TOOLS=$UPDATE_TOOLS
-TOOLS_REQUIRED=$TOOLS_REQUIRED
 SERVER_LOG_FILE=$SERVER_LOG_FILE
 SERVER_SUPERVISOR_LOG_FILE=$SERVER_SUPERVISOR_LOG_FILE
 RELAY_LOG_FILE=$RELAY_LOG_FILE
@@ -195,10 +165,6 @@ validate_config() {
         die "Not a git repository: $PROJECT_DIR (updates and builds pull from git; set PROJECT_DIR). The services can still be installed: sudo $0 service install"
     else
         warn "Not a git repository: $PROJECT_DIR — updates and builds are not available, the services are."
-    fi
-
-    if [[ ! -f "$TOOLS_SCRIPT" ]]; then
-        warn "Tools script not found: $TOOLS_SCRIPT — the Docker utilities are skipped (init the submodule: git submodule update --init web-tools, or set TOOLS_SCRIPT)."
     fi
 
     log "Configuration validation passed."
@@ -618,7 +584,6 @@ install_or_reinstall_services() {
     recreate_server_service_unit
     recreate_replication_guard_unit
     recreate_relay_service_unit
-    install_tools_delegated
     run_sudo systemctl daemon-reload
     run_sudo systemctl enable "$SERVER_SERVICE_NAME"
     run_sudo systemctl enable "$RELAY_SERVICE_NAME"
@@ -628,7 +593,7 @@ install_or_reinstall_services() {
 }
 
 # ============================================================
-# 6. Service lifecycle (relay; tools delegated to web-tools/tools.sh)
+# 6. Service lifecycle (relay)
 # ============================================================
 ensure_relay_service() {
     print_header "ENSURE RELAY SERVICE"
@@ -652,52 +617,6 @@ ensure_relay_service() {
     fi
 }
 
-# Runs web-tools/tools.sh <args...> when it exists and UPDATE_TOOLS=1. A
-# missing script or a failed tools step warns and is ignored (the game server
-# must not depend on Docker), unless TOOLS_REQUIRED=1.
-run_tools_delegation() {
-    local label="$1"
-    shift
-
-    print_header "TOOLS (WEB-TOOLS/TOOLS.SH): $label"
-
-    if [[ "$UPDATE_TOOLS" != "1" ]]; then
-        log "Skipped (UPDATE_TOOLS=0): $TOOLS_SCRIPT $*"
-        return 0
-    fi
-    if [[ ! -f "$TOOLS_SCRIPT" ]]; then
-        warn "Tools script not found: $TOOLS_SCRIPT — the Docker utilities are not touched (init the submodule: git submodule update --init web-tools, or set TOOLS_SCRIPT)."
-        if [[ "$TOOLS_REQUIRED" == "1" ]]; then
-            die "web-tools/tools.sh is required (TOOLS_REQUIRED=1) but not found: $TOOLS_SCRIPT"
-        fi
-        return 0
-    fi
-
-    log "Running: $TOOLS_SCRIPT $*"
-    if run_sudo bash "$TOOLS_SCRIPT" "$@"; then
-        log "Tools step '$label' completed."
-        return 0
-    fi
-
-    warn "Tools step '$label' failed (see the messages above)."
-    if [[ "$TOOLS_REQUIRED" == "1" ]]; then
-        die "Tools step '$label' failed and TOOLS_REQUIRED=1."
-    fi
-    return 0
-}
-
-# Called by "deploy.sh build": pull + rebuild + restart the Docker utilities
-# through their own script. A problem with Docker never stops the update of
-# the game server (unless TOOLS_REQUIRED=1).
-ensure_tools_service() {
-    run_tools_delegation "update" update
-}
-
-# Called by "deploy.sh service install": create the tools systemd unit (with
-# autostart), build the images and start the stack, through tools.sh.
-install_tools_delegated() {
-    run_tools_delegation "install" install
-}
 # ============================================================
 # 7. Build cleanup
 # ============================================================
@@ -742,13 +661,6 @@ git_update() {
     old_head="$(git rev-parse HEAD 2>/dev/null || true)"
     git pull --ff-only >&2
     new_head="$(git rev-parse HEAD)"
-
-    # Keep the web-tools submodule (when the main repo uses one) at the
-    # recorded pointer, and clone it on a fresh checkout made without
-    # --recurse-submodules. web-tools/tools.sh update may then move it ahead.
-    if [[ -f "$PROJECT_DIR/.gitmodules" ]] && grep -Eq '^[[:space:]]*path[[:space:]]*=[[:space:]]*web-tools[[:space:]]*$' "$PROJECT_DIR/.gitmodules"; then
-        git submodule update --init web-tools >&2 || warn "Failed to update the web-tools submodule: git submodule update --init web-tools"
-    fi
 
     log "Git repository updated." >&2
 
@@ -903,9 +815,6 @@ update_and_build() {
 
     # --- Сервис релея: создать при отсутствии (с автозапуском), иначе перезапустить ---
     ensure_relay_service
-
-    # --- Утилиты в Docker: web-tools/tools.sh update (git pull + пересборка образов + перезапуск) ---
-    ensure_tools_service
 
     if [[ "$AUTO_RESTART_SERVICE" == "1" && -f "$SERVER_SERVICE_UNIT_PATH" ]]; then
         print_header "AUTO RESTART SERVER SERVICE"
@@ -1128,7 +1037,6 @@ show_all_logs_summary() {
     print_header "LOG FILES"
     echo "Server supervisor log: $SERVER_SUPERVISOR_LOG_FILE"
     echo "Server runtime log:    $SERVER_LOG_FILE"
-    echo "Tools logs:              web-tools/tools.sh logs"
     echo "Relay supervisor log:  $RELAY_SUPERVISOR_LOG_FILE"
     echo "Relay runtime log:     $RELAY_LOG_FILE"
     echo "GDB crash logs dir:    $GDB_LOG_DIR"
@@ -1184,10 +1092,6 @@ Usage:
   $0 build-only <debug|asan|release>  # сборка без перезапуска сервисов и уведомлений
   $0 build-relay <debug|asan|release> # обновление и сборка только релея с запуском через сервис
   $0 service <install|reinstall|server|relay|all>
-  $0 service tools <action>  устаревший алиас: делегирует в web-tools/tools.sh <action>
-      (install|start|stop|restart|status|logs|build|update|test|doctor) — утилиты
-      в Docker управляются своим скриптом web-tools/tools.sh, который работает
-      и отдельно на сервере утилит (см. web-tools/DOCKER.md)
   $0 run <gdb|valgrind|asan>
   $0 test
   $0 clean
@@ -1237,17 +1141,6 @@ handle_cli() {
                         *) die "Unknown server service action: $action" ;;
                     esac
                     ;;
-                tools)
-                    # Deprecated alias: the Docker utilities are managed by
-                    # web-tools/tools.sh (which also works standalone).
-                    # No action = toggle, as before the split.
-                    local tools_action="${action:-toggle}"
-                    [[ -f "$TOOLS_SCRIPT" ]] || die "Tools script not found: $TOOLS_SCRIPT — init the submodule (git submodule update --init web-tools) or use web-tools/tools.sh directly."
-                    warn "'$0 service tools $tools_action' is deprecated: delegating to $TOOLS_SCRIPT $tools_action"
-                    local tools_rc=0
-                    run_sudo bash "$TOOLS_SCRIPT" "$tools_action" || tools_rc=$?
-                    return "$tools_rc"
-                    ;;
                 relay)
                     case "$action" in
                         toggle|"") control_service "$RELAY_SERVICE_NAME" "$(get_service_toggle_action "$RELAY_SERVICE_NAME")" ;;
@@ -1262,23 +1155,18 @@ handle_cli() {
                         start)
                             control_service "$SERVER_SERVICE_NAME" start
                             [[ -f "$RELAY_SERVICE_UNIT_PATH" ]] && control_service "$RELAY_SERVICE_NAME" start
-                            run_tools_delegation "start" start
                             ;;
                         stop)
-                            run_tools_delegation "stop" stop
                             [[ -f "$RELAY_SERVICE_UNIT_PATH" ]] && control_service "$RELAY_SERVICE_NAME" stop
                             control_service "$SERVER_SERVICE_NAME" stop
                             ;;
                         restart)
                             control_service "$SERVER_SERVICE_NAME" restart
                             [[ -f "$RELAY_SERVICE_UNIT_PATH" ]] && control_service "$RELAY_SERVICE_NAME" restart
-                            run_tools_delegation "restart" restart
                             ;;
                         status)
                             show_service_toggle_status "Server" "$SERVER_SERVICE_NAME"
                             show_service_status "$SERVER_SERVICE_NAME"
-                            echo
-                            run_tools_delegation "status" status
                             echo
                             show_service_toggle_status "Relay" "$RELAY_SERVICE_NAME"
                             show_service_status "$RELAY_SERVICE_NAME"
@@ -1287,7 +1175,6 @@ handle_cli() {
                         logs)
                             show_service_logs "$SERVER_SERVICE_NAME"
                             [[ -f "$RELAY_SERVICE_UNIT_PATH" ]] && show_service_logs "$RELAY_SERVICE_NAME"
-                            run_tools_delegation "logs" logs
                             show_all_logs_summary
                             ;;
                         *) die "Unknown all-services action: $action" ;;
@@ -1373,9 +1260,6 @@ main_menu() {
         echo "20. Clear build directory"
         echo "21. Reinstall services and logger"
         echo "22. Show config summary"
-        echo "23. Tools: update and restart (web-tools/tools.sh)"
-        echo "24. Tools: install the service (web-tools/tools.sh)"
-        echo "25. Tools: check the stack (web-tools/tools.sh doctor)"
         echo "0.  Exit"
 
         read -r -p "Enter your choice: " choice
@@ -1392,7 +1276,7 @@ main_menu() {
             9) run_with_valgrind_deploy ;;
             10) run_with_asan_deploy ;;
             11) run_tests_from_deploy_dir ;;
-            12) show_service_toggle_status "Server" "$SERVER_SERVICE_NAME"; show_service_status "$SERVER_SERVICE_NAME"; echo; show_service_toggle_status "Relay" "$RELAY_SERVICE_NAME"; show_service_status "$RELAY_SERVICE_NAME"; run_tools_delegation "status" status; show_all_logs_summary ;;
+            12) show_service_toggle_status "Server" "$SERVER_SERVICE_NAME"; show_service_status "$SERVER_SERVICE_NAME"; echo; show_service_toggle_status "Relay" "$RELAY_SERVICE_NAME"; show_service_status "$RELAY_SERVICE_NAME"; show_all_logs_summary ;;
             13) control_service "$SERVER_SERVICE_NAME" "$(get_service_toggle_action "$SERVER_SERVICE_NAME")" ;;
             14) control_service "$SERVER_SERVICE_NAME" "restart" ;;
             15) control_service "$RELAY_SERVICE_NAME" "$(get_service_toggle_action "$RELAY_SERVICE_NAME")" ;;
@@ -1403,9 +1287,6 @@ main_menu() {
             20) clear_build_dir ;;
             21) install_or_reinstall_services ;;
             22) show_config_summary ;;
-            23) ensure_tools_service ;;
-            24) install_tools_delegated ;;
-            25) if [[ -f "$TOOLS_SCRIPT" ]]; then run_sudo bash "$TOOLS_SCRIPT" doctor || true; else warn "Tools script not found: $TOOLS_SCRIPT"; fi ;;
             0)
                 echo "Goodbye."
                 break
@@ -1449,8 +1330,6 @@ main() {
     validate_config "$command"
 
     validate_boolean_flag "AUTO_RESTART_SERVICE" "$AUTO_RESTART_SERVICE"
-    validate_boolean_flag "UPDATE_TOOLS" "$UPDATE_TOOLS"
-    validate_boolean_flag "TOOLS_REQUIRED" "$TOOLS_REQUIRED"
 
     # bootstrap_runtime is called by the commands that need it (bootstrap, build,
     # build-relay), after the new binaries exist.
