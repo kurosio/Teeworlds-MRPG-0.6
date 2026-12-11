@@ -362,6 +362,9 @@ void CRconClientLogger::Log(const CLogMessage *pMessage)
 
 void CServer::CClient::Reset()
 {
+	// A slot can be reused by another player; never carry the old session's ping over.
+	m_Latency = 0;
+
 	// reset input
 	for(auto& m_aInput : m_aInputs)
 		m_aInput.m_GameTick = -1;
