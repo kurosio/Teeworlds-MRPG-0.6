@@ -7,6 +7,8 @@
 #include <base/big_int.h> // must precede engine/console.h: base/math.h expects BigInt
 #include <engine/console.h>
 
+#include <utility>
+
 namespace
 {
 // drops the items older than MinTime, keeping the order of the remaining ones
@@ -18,8 +20,9 @@ void CompactRecent(std::vector<T> &Items, int64_t MinTime, GetTimeFn GetTime)
 	{
 		if(GetTime(Items[i]) >= MinTime)
 		{
+			// Moving avoids copying address strings during a cleanup pass.
 			if(Keep != i)
-				Items[Keep] = Items[i];
+				Items[Keep] = std::move(Items[i]);
 			++Keep;
 		}
 	}
