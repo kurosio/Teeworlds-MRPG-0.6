@@ -224,29 +224,30 @@ void CConnectionBehavior::RecordSession(uint64_t Fingerprint, const std::string 
 }
 
 void CConnectionBehavior::OnSessionEnd(uint64_t ReadyFingerprint, uint64_t InputFingerprint, const NETADDR *pAddr,
-	int64_t Now, int64_t ReadyTime, int64_t EnterTime)
+	int64_t Now, int64_t ReadyTime, int64_t EnterTime, int64_t LastRecvTime)
 {
 	if(ReadyFingerprint == 0 || !pAddr || (ReadyTime == 0 && EnterTime == 0))
 		return;
 
-	// classify the session: a fast abort or a fast leave from the game is
-	// suspicious, a played session or a slow timeout is benign; the ambiguous
-	// middle ground is not recorded, so waiting out a timer can neither
-	// poison nor frame anyone
+	// classify by how long the client was actually active, not by wall-clock
+	// age: a bot that joins, maybe posts once and then goes silent is dropped
+	// by the timeout a minute later, but it never played — while a real player
+	// keeps sending packets until the very end of the session
 	const bool Entered = EnterTime != 0;
 	const int64_t FastTicks = (int64_t)maximum(g_Config.m_SvConnBehaviorFastSeconds, 1) * time_freq();
 	const int64_t SlowTicks = 60 * time_freq();
-	const int64_t Age = Now - (Entered ? EnterTime : ReadyTime);
+	const int64_t StageStart = Entered ? EnterTime : ReadyTime;
+	const int64_t ActiveTicks = LastRecvTime > StageStart ? LastRecvTime - StageStart : 0;
 	bool Suspicious = false;
 	bool Benign = false;
 	if(Entered)
 	{
-		Suspicious = Age <= FastTicks;
+		Suspicious = ActiveTicks <= FastTicks;
 		Benign = !Suspicious;
 	}
-	else if(Age <= FastTicks)
+	else if(ActiveTicks <= FastTicks)
 		Suspicious = true;
-	else if(Age >= SlowTicks)
+	else if(ActiveTicks >= SlowTicks)
 		Benign = true;
 	if(!Suspicious && !Benign)
 		return;
@@ -269,9 +270,9 @@ void CConnectionBehavior::OnSessionEnd(uint64_t ReadyFingerprint, uint64_t Input
 		Sessions.push_back(Now);
 	}
 
-	// only addresses that really played here become known players, so waiting
-	// out the pre-join stage without entering the game never earns immunity
-	if(Entered && Age >= SlowTicks)
+	// only addresses that were really active here become known players, so a
+	// silent drop or a hang in the pre-join stage never earns immunity
+	if(Entered && ActiveTicks >= SlowTicks)
 	{
 		if(m_Trusted.find(AddrKey) == m_Trusted.end() && m_Trusted.size() >= MAX_TRACKED_ADDRESSES)
 			m_Trusted.erase(m_Trusted.begin());
@@ -314,33 +315,90 @@ void CConnectionBehavior::Dump(IConsole *pConsole, int64_t Now)
 		g_Config.m_SvConnBehaviorMinMatches, g_Config.m_SvConnBehaviorMinAddresses,
 		g_Config.m_SvConnBehaviorAddrMatches, g_Config.m_SvConnBehaviorFastSeconds);
 	pConsole->PrintFormat(IConsole::OUTPUT_LEVEL_STANDARD, "security",
-		"conn-behavior: %d fingerprints, %d recorded sessions (%d suspicious, %d played), %d trusted addresses, %d fast streaks",
-		Stats.m_Fingerprints, Stats.m_Records, Stats.m_Suspicious, Stats.m_Benign, Stats.m_Trusted, Stats.m_FastStreaks);
+		"conn-behavior: %d fingerprints, %d recorded sessions (%d suspicious, %d played), %d trusted addresses",
+		Stats.m_Fingerprints, Stats.m_Records, Stats.m_Suspicious, Stats.m_Benign, Stats.m_Trusted);
 
-	// the fingerprints with the most short-lived repeats
-	std::vector<std::pair<int, uint64_t>> Clusters;
+	// fast streaks: split into the ones that reject the next connection of that
+	// address and the ones shielded by the trust of a player on the same address
+	const int64_t StreakMinTime = Now - WindowTicks(2);
+	int ActiveStreaks = 0;
+	int TrustedStreaks = 0;
+	for(const auto &Pair : m_AddressFastSessions)
+	{
+		if(CountRecent(Pair.second, StreakMinTime) < g_Config.m_SvConnBehaviorAddrMatches)
+			continue;
+		if(IsTrusted(Pair.first, Now))
+			++TrustedStreaks;
+		else
+			++ActiveStreaks;
+	}
+	pConsole->PrintFormat(IConsole::OUTPUT_LEVEL_STANDARD, "security",
+		"conn-behavior: fast streaks: %d active, %d on trusted addresses",
+		ActiveStreaks, TrustedStreaks);
+
+	// the hottest fingerprints and, crucially, why they do or do not reject a
+	// fresh connection right now (same window and thresholds as ShouldReject)
+	struct CClusterInfo
+	{
+		uint64_t m_Fingerprint;
+		int m_Suspicious;
+		int m_Hosts;
+		int m_Played;
+	};
+	std::vector<CClusterInfo> Clusters;
+	const int64_t MinTime = Now - WindowTicks(1);
 	for(const auto &Pair : m_Fingerprints)
 	{
-		int Suspicious = 0;
+		CClusterInfo Cluster{Pair.first, 0, 0, 0};
+		std::vector<std::string> Hosts;
 		for(const CRecord &Record : Pair.second)
 		{
-			if(Record.m_Suspicious)
-				++Suspicious;
+			if(Record.m_Time < MinTime)
+				continue;
+			if(!Record.m_Suspicious)
+			{
+				++Cluster.m_Played;
+				continue;
+			}
+			++Cluster.m_Suspicious;
+			bool Known = false;
+			for(const std::string &Key : Hosts)
+			{
+				if(Key == Record.m_Addr)
+				{
+					Known = true;
+					break;
+				}
+			}
+			if(!Known)
+				Hosts.push_back(Record.m_Addr);
 		}
-		if(Suspicious > 0)
-			Clusters.push_back(std::make_pair(Suspicious, Pair.first));
+		Cluster.m_Hosts = (int)Hosts.size();
+		if(Cluster.m_Suspicious > 0)
+			Clusters.push_back(Cluster);
 	}
 	for(int Rank = 0; Rank < 3 && !Clusters.empty(); ++Rank)
 	{
 		size_t Best = 0;
 		for(size_t i = 1; i < Clusters.size(); ++i)
 		{
-			if(Clusters[i].first > Clusters[Best].first)
+			if(Clusters[i].m_Suspicious > Clusters[Best].m_Suspicious)
 				Best = i;
 		}
+		const CClusterInfo &Cluster = Clusters[Best];
+		const char *pStatus;
+		if(Cluster.m_Played > 0)
+			pStatus = "vetoed by a played session";
+		else if(Cluster.m_Suspicious < g_Config.m_SvConnBehaviorMinMatches)
+			pStatus = "not enough sessions";
+		else if(Cluster.m_Hosts < g_Config.m_SvConnBehaviorMinAddresses)
+			pStatus = "not enough hosts";
+		else
+			pStatus = "armed";
 		pConsole->PrintFormat(IConsole::OUTPUT_LEVEL_STANDARD, "security",
-			"conn-behavior: cluster #%d fp=%016llx suspicious sessions=%d",
-			Rank + 1, (unsigned long long)Clusters[Best].second, Clusters[Best].first);
+			"conn-behavior: cluster #%d fp=%016llx susp=%d hosts=%d played=%d: %s",
+			Rank + 1, (unsigned long long)Cluster.m_Fingerprint, Cluster.m_Suspicious,
+			Cluster.m_Hosts, Cluster.m_Played, pStatus);
 		Clusters.erase(Clusters.begin() + Best);
 	}
 }

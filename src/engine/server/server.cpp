@@ -1233,12 +1233,13 @@ int CServer::DelClientCallback(int ClientID, const char* pReason, void* pUser)
 	pThis->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "server", aBuf);
 
 	// report the session to the anti-bot behavior tracker, which classifies it
-	// (fast abort / fast leave vs played / slow timeout) and records it
+	// by actual activity (last received packet) and records it
 	if(pThis->m_aClients[ClientID].m_BehaviorFpReady != 0)
 	{
 		const auto &Client = pThis->m_aClients[ClientID];
 		pThis->m_ConnectionBehavior.OnSessionEnd(Client.m_BehaviorFpReady, Client.m_BehaviorFpInput,
-			pThis->m_NetServer.ClientAddr(ClientID), time_get(), Client.m_BehaviorReadyTime, Client.m_BehaviorEnterTime);
+			pThis->m_NetServer.ClientAddr(ClientID), time_get(), Client.m_BehaviorReadyTime, Client.m_BehaviorEnterTime,
+			pThis->m_NetServer.ClientLastRecvTime(ClientID));
 	}
 
 	// notify the mod about the drop

@@ -55,10 +55,12 @@ public:
 
 	bool ShouldReject(uint64_t Fingerprint, const NETADDR *pAddr, int64_t Now);
 
-	// classifies the session from ReadyTime (or EnterTime when the game was
-	// reached) and records it under both fingerprints when it is conclusive
+	// classifies the session by how long the client was actually active (from
+	// ReadyTime/EnterTime up to LastRecvTime — a bot that joins and then goes
+	// silent is dropped a minute later but never played) and records it under
+	// both fingerprints when it is conclusive
 	void OnSessionEnd(uint64_t ReadyFingerprint, uint64_t InputFingerprint, const NETADDR *pAddr,
-		int64_t Now, int64_t ReadyTime, int64_t EnterTime);
+		int64_t Now, int64_t ReadyTime, int64_t EnterTime, int64_t LastRecvTime);
 
 	struct CStats
 	{
