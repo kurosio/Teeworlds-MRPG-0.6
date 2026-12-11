@@ -105,8 +105,9 @@ int GetPreJoinTimeout(int ConfiguredSeconds, int BalancedSeconds, int StrictSeco
 	if(Mode <= 0)
 		return ConfiguredSeconds;
 
+	// 0 = off stays off; a profile only tightens a timeout that is enabled
 	const int ProfileTimeout = Mode == 1 ? BalancedSeconds : StrictSeconds;
-	return ConfiguredSeconds > 0 ? minimum(ConfiguredSeconds, ProfileTimeout) : ProfileTimeout;
+	return ConfiguredSeconds > 0 ? minimum(ConfiguredSeconds, ProfileTimeout) : 0;
 }
 
 void GetJoinFloodLimits(int &WindowSeconds, int &AddressLimit, int &SubnetLimit)
@@ -118,11 +119,12 @@ void GetJoinFloodLimits(int &WindowSeconds, int &AddressLimit, int &SubnetLimit)
 	if(Mode <= 0)
 		return;
 
+	// 0 = off stays off; a profile only tightens limits that are enabled
 	const int ProfileWindow = Mode == 1 ? 30 : 60;
 	const int ProfileLimit = Mode == 1 ? 6 : 4;
-	WindowSeconds = maximum(WindowSeconds, ProfileWindow);
-	AddressLimit = AddressLimit > 0 ? minimum(AddressLimit, ProfileLimit) : ProfileLimit;
-	SubnetLimit = AddressLimit * 4;
+	WindowSeconds = WindowSeconds > 0 ? maximum(WindowSeconds, ProfileWindow) : 0;
+	AddressLimit = AddressLimit > 0 ? minimum(AddressLimit, ProfileLimit) : 0;
+	SubnetLimit = AddressLimit > 0 ? AddressLimit * 4 : 0;
 }
 
 // Counts only joins that reached the game, so a player is never punished for attempts that failed
@@ -304,6 +306,35 @@ private:
 };
 
 CJoinFloodTracker g_JoinFloodTracker;
+
+// everything observed about a connection so far, feeding both behavior fingerprints
+CConnectionBehavior::CSample MakeBehaviorSample(const CServer::CClient &Client, int64_t FirstInputTime)
+{
+	CConnectionBehavior::CSample Sample;
+	Sample.m_Version = Client.m_Version;
+	Sample.m_GotDDNetVersion = Client.m_GotDDNetVersionPacket;
+	Sample.m_DDNetVersion = Client.m_DDNetVersion;
+	Sample.m_pDDNetVersionStr = Client.m_aDDNetVersionStr;
+	Sample.m_pLanguage = Client.m_aLanguage;
+	Sample.m_ConnectStart = Client.m_BehaviorConnectStart;
+	Sample.m_InfoTime = Client.m_BehaviorInfoTime;
+	Sample.m_ReadyTime = Client.m_BehaviorReadyTime;
+	Sample.m_EnterTime = Client.m_BehaviorEnterTime;
+	Sample.m_FirstInputTime = FirstInputTime;
+	return Sample;
+}
+
+// starts a fresh behavior observation for a new connection in this slot
+void InitBehaviorState(CServer::CClient &Client, int64_t Now)
+{
+	Client.m_Version = 0;
+	Client.m_BehaviorConnectStart = Now;
+	Client.m_BehaviorInfoTime = 0;
+	Client.m_BehaviorReadyTime = 0;
+	Client.m_BehaviorEnterTime = 0;
+	Client.m_BehaviorFpReady = 0;
+	Client.m_BehaviorFpInput = 0;
+}
 }
 
 class CRconClientLogger : public ILogger
@@ -1149,6 +1180,7 @@ int CServer::NewClientNoAuthCallback(int ClientID, void* pUser)
 	pThis->m_aClients[ClientID].m_DDNetVersionSettled = false;
 	pThis->m_aClients[ClientID].m_SpectatorID = SPEC_FREEVIEW;
 	pThis->m_aClients[ClientID].Reset();
+	InitBehaviorState(pThis->m_aClients[ClientID], time_get());
 
 	pThis->SendCapabilities(ClientID);
 	pThis->SendMap(ClientID);
@@ -1185,6 +1217,7 @@ int CServer::NewClientCallback(int ClientID, void* pUser)
 	pThis->m_aClients[ClientID].m_DDNetVersionSettled = false;
 	mem_zero(&pThis->m_aClients[ClientID].m_Addr, sizeof(NETADDR));
 	pThis->m_aClients[ClientID].Reset();
+	InitBehaviorState(pThis->m_aClients[ClientID], time_get());
 	return 0;
 }
 
@@ -1198,6 +1231,16 @@ int CServer::DelClientCallback(int ClientID, const char* pReason, void* pUser)
 	char aBuf[256];
 	str_format(aBuf, sizeof(aBuf), "client dropped. cid=%d addr=%s reason='%s'", ClientID, aAddrStr, pReason);
 	pThis->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "server", aBuf);
+
+	// report the session to the anti-bot behavior tracker, which classifies it
+	// by actual activity (last received packet) and records it
+	if(pThis->m_aClients[ClientID].m_BehaviorFpReady != 0)
+	{
+		const auto &Client = pThis->m_aClients[ClientID];
+		pThis->m_ConnectionBehavior.OnSessionEnd(Client.m_BehaviorFpReady, Client.m_BehaviorFpInput,
+			pThis->m_NetServer.ClientAddr(ClientID), time_get(), Client.m_BehaviorReadyTime, Client.m_BehaviorEnterTime,
+			pThis->m_NetServer.ClientLastRecvTime(ClientID));
+	}
 
 	// notify the mod about the drop
 	if(pThis->m_aClients[ClientID].m_State >= CClient::STATE_READY || pThis->IsClientChangingWorld(ClientID))
@@ -1436,6 +1479,24 @@ void CServer::RejectPreJoin(int ClientID, const char* pStage, const char* pReaso
 		Kick(ClientID, pReason);
 }
 
+bool CServer::CheckBehaviorRejection(int ClientID, uint64_t Fingerprint, int64_t Now)
+{
+	if(!m_ConnectionBehavior.ShouldReject(Fingerprint, m_NetServer.ClientAddr(ClientID), Now))
+		return false;
+
+	char aAddrStr[NETADDR_MAXSTRSIZE];
+	net_addr_str(m_NetServer.ClientAddr(ClientID), aAddrStr, sizeof(aAddrStr), true);
+	Console()->PrintFormat(IConsole::OUTPUT_LEVEL_STANDARD, "security",
+		"conn-behavior: suspicious connection pattern, rejecting cid=%d addr=%s fp=%016llx",
+		ClientID, aAddrStr, (unsigned long long)Fingerprint);
+
+	// rejected sessions never feed the tracker
+	m_aClients[ClientID].m_BehaviorFpReady = 0;
+	m_aClients[ClientID].m_BehaviorFpInput = 0;
+	Kick(ClientID, "Suspicious connection pattern");
+	return true;
+}
+
 bool CServer::CheckPreJoinAck(int ClientID, int RequiredSeq, const char* pStage)
 {
 	if(g_Config.m_SvPrejoinGate == 0)
@@ -1649,6 +1710,7 @@ void CServer::ProcessClientPacket(CNetChunk* pPacket)
 				}
 
 				m_aClients[ClientID].m_Version = Unpacker.GetInt();
+				m_aClients[ClientID].m_BehaviorInfoTime = time_get();
 				m_aClients[ClientID].m_State = CClient::STATE_CONNECTING;
 				GameServer(INITIALIZER_WORLD_ID)->OnClearClientData(ClientID);
 				SendCapabilities(ClientID);
@@ -1689,6 +1751,16 @@ void CServer::ProcessClientPacket(CNetChunk* pPacket)
 
 				if(!m_aClients[ClientID].m_ChangeWorld)
 				{
+					// observe the handshake and drop connections that repeat a suspicious pattern
+					if(g_Config.m_SvConnBehaviorCheck > 0 && !m_aClients[ClientID].m_NetworkRejoin && !m_aClients[ClientID].m_ReloadRejoin)
+					{
+						const int64_t BehaviorNow = time_get();
+						m_aClients[ClientID].m_BehaviorReadyTime = BehaviorNow;
+						m_aClients[ClientID].m_BehaviorFpReady = m_ConnectionBehavior.MakeFingerprint(MakeBehaviorSample(m_aClients[ClientID], 0), BehaviorNow);
+						if(CheckBehaviorRejection(ClientID, m_aClients[ClientID].m_BehaviorFpReady, BehaviorNow))
+							return;
+					}
+
 					char aAddrStr[NETADDR_MAXSTRSIZE];
 					char aAddrStrWithoutPort[NETADDR_MAXSTRSIZE];
 					net_addr_str(m_NetServer.ClientAddr(ClientID), aAddrStr, sizeof(aAddrStr), true);
@@ -1751,6 +1823,8 @@ void CServer::ProcessClientPacket(CNetChunk* pPacket)
 				}
 
 				m_aClients[ClientID].m_State = CClient::STATE_INGAME;
+				if(m_aClients[ClientID].m_BehaviorEnterTime == 0)
+					m_aClients[ClientID].m_BehaviorEnterTime = time_get();
 				GameServer(WorldID)->OnClientEnter(ClientID, !m_aClients[ClientID].m_ChangeWorld);
 				m_aClients[ClientID].m_NetworkRejoin = false;
 				m_aClients[ClientID].m_ReloadRejoin = false;
@@ -1772,6 +1846,16 @@ void CServer::ProcessClientPacket(CNetChunk* pPacket)
 			// check to error
 			if(Unpacker.Error() || Size < 0 || Size % (int)sizeof(int) != 0 || Size / (int)sizeof(int) > MAX_INPUT_SIZE || IntendedTick < MIN_TICK || IntendedTick >= MAX_TICK)
 				return;
+
+			// the first valid input completes the observed handshake (accept -> first
+			// input): check the full fingerprint, far more specific than the ready stage
+			if(m_aClients[ClientID].m_BehaviorFpReady != 0 && m_aClients[ClientID].m_BehaviorFpInput == 0)
+			{
+				const int64_t BehaviorNow = time_get();
+				m_aClients[ClientID].m_BehaviorFpInput = m_ConnectionBehavior.MakeFingerprint(MakeBehaviorSample(m_aClients[ClientID], BehaviorNow), BehaviorNow);
+				if(CheckBehaviorRejection(ClientID, m_aClients[ClientID].m_BehaviorFpInput, BehaviorNow))
+					return;
+			}
 
 			// update snapshot rate
 			if(client.m_LastAckedSnapshot > 0)
@@ -2813,6 +2897,62 @@ void CServer::ConKick(IConsole::IResult* pResult, void* pUser)
 	}
 }
 
+// Central overview of the connection & spam protection: every setting group
+// plus the current state, so an operator does not have to know where they live
+void CServer::ConProtection(IConsole::IResult* pResult, void* pUser)
+{
+	CServer* pThis = static_cast<CServer*>(pUser);
+	IConsole* pConsole = pThis->Console();
+	const int Profile = g_Config.m_SvJoinSpamProtection;
+
+	int JoinWindow;
+	int JoinAddrLimit;
+	int JoinSubnetLimit;
+	GetJoinFloodLimits(JoinWindow, JoinAddrLimit, JoinSubnetLimit);
+
+	pConsole->PrintFormat(IConsole::OUTPUT_LEVEL_STANDARD, "security",
+		"protection: profile=%d (%s)", Profile,
+		Profile <= 0 ? "limits exactly as configured" : Profile == 1 ? "balanced, tightens limits" : "strict, tightens limits");
+	pConsole->PrintFormat(IConsole::OUTPUT_LEVEL_STANDARD, "security",
+		"protection: admission: per_ip=%d connlimit=%d/%ds van_spoof=%d van=%d/s",
+		g_Config.m_SvMaxClientsPerIP, g_Config.m_SvConnlimit, g_Config.m_SvConnlimitTime,
+		g_Config.m_SvVanillaAntiSpoof, g_Config.m_SvVanConnPerSecond);
+	pConsole->PrintFormat(IConsole::OUTPUT_LEVEL_STANDARD, "security",
+		"protection: admission: global=%d/s burst=%d subnet=%d/%ds burst=%d block=%ds trust=%ds pressure=%d%%",
+		g_Config.m_SvConnFloodGlobalRate, g_Config.m_SvConnFloodGlobalBurst,
+		g_Config.m_SvConnFloodSubnetLimit, g_Config.m_SvConnFloodSubnetWindow,
+		g_Config.m_SvConnFloodSubnetBurst, g_Config.m_SvConnFloodSubnetBlockSeconds,
+		g_Config.m_SvConnFloodTrustSeconds, g_Config.m_SvConnFloodPressure);
+	pConsole->PrintFormat(IConsole::OUTPUT_LEVEL_STANDARD, "security",
+		"protection: join flood: window=%ds per_addr=%d subnet=%d | pre-join gate: mode=%d idle=%ds auth=%ds connect=%ds ready=%ds",
+		JoinWindow, JoinAddrLimit, JoinSubnetLimit,
+		g_Config.m_SvPrejoinGate,
+		GetPreJoinTimeout(g_Config.m_SvPrejoinTimeout, 120, 60),
+		GetPreJoinTimeout(g_Config.m_SvPrejoinAuthTimeout, 90, 45),
+		GetPreJoinTimeout(g_Config.m_SvPrejoinConnectTimeout, 900, 300),
+		GetPreJoinTimeout(g_Config.m_SvPrejoinReadyTimeout, 90, 60));
+	pConsole->PrintFormat(IConsole::OUTPUT_LEVEL_STANDARD, "security",
+		"protection: services: info=%d/s rcon=%d tries/%dmin econ_ban=%dmin econ_auth=%ds",
+		g_Config.m_SvServerInfoPerSecond, g_Config.m_SvRconMaxTries, g_Config.m_SvRconBantime,
+		g_Config.m_EcBantime, g_Config.m_EcAuthTimeout);
+
+	int InGame = 0;
+	int PreJoin = 0;
+	for(int i = 0; i < MAX_CLIENTS; i++)
+	{
+		if(pThis->m_aClients[i].m_State == CClient::STATE_INGAME)
+			++InGame;
+		else if(pThis->m_aClients[i].m_State != CClient::STATE_EMPTY)
+			++PreJoin;
+	}
+	pConsole->PrintFormat(IConsole::OUTPUT_LEVEL_STANDARD, "security",
+		"protection: state: in_game=%d pre_join=%d slots=%d/%d",
+		InGame, PreJoin, InGame + PreJoin, MAX_CLIENTS);
+
+	// behavior fingerprint settings (first line of the dump) and its records
+	pThis->m_ConnectionBehavior.Dump(pConsole, time_get());
+}
+
 // Display the status of all connected players
 void CServer::ConStatus(IConsole::IResult* pResult, void* pUser)
 {
@@ -3031,6 +3171,8 @@ void CServer::RegisterCommands()
 	// Register console commands
 	Console()->Register("kick", "i[id] ?r[reason]", CFGFLAG_SERVER, ConKick, this, "Kick player with specified id for any reason");
 	Console()->Register("status", "", CFGFLAG_SERVER, ConStatus, this, "List players");
+	Console()->Register("protection", "", CFGFLAG_SERVER, ConProtection, this, "Show the connection & spam protection settings and their current state");
+	Console()->Register("conn_behavior", "", CFGFLAG_SERVER, ConProtection, this, "Alias of 'protection' (kept for compatibility)");
 	Console()->Register("shutdown", "", CFGFLAG_SERVER, ConShutdown, this, "Shut down");
 	Console()->Register("reload", "", CFGFLAG_SERVER, ConReload, this, "Reload maps and synchronize data with the database");
 	Console()->Register("logout", "", CFGFLAG_SERVER, ConLogout, this, "Logout of rcon");
