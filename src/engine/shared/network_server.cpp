@@ -203,16 +203,17 @@ bool CNetServer::Connlimit(NETADDR Addr)
 	Addr = NormalizeClientAddress(Addr);
 	int Limit = g_Config.m_SvConnlimit;
 	int Window = g_Config.m_SvConnlimitTime;
+	// sv_connlimit 0 = no limit; a profile only tightens a limit that is on
 	if(g_Config.m_SvJoinSpamProtection == 1)
 	{
 		// keep the regular per-ip limits, they are enough to stop a single host without hitting players that reconnect
-		Limit = Limit > 0 ? minimum(Limit, 8) : 8;
-		Window = maximum(Window, 20);
+		Limit = Limit > 0 ? minimum(Limit, 8) : 0;
+		Window = Limit > 0 ? maximum(Window, 20) : Window;
 	}
 	else if(g_Config.m_SvJoinSpamProtection >= 2)
 	{
-		Limit = Limit > 0 ? minimum(Limit, 5) : 5;
-		Window = maximum(Window, 30);
+		Limit = Limit > 0 ? minimum(Limit, 5) : 0;
+		Window = Limit > 0 ? maximum(Window, 30) : Window;
 	}
 
 	const int64_t Now = time_get();
@@ -224,7 +225,7 @@ bool CNetServer::Connlimit(NETADDR Addr)
 		{
 			if(m_aSpamConns[i].m_Time > Now - time_freq() * Window)
 			{
-				if(m_aSpamConns[i].m_Conns >= Limit)
+				if(Limit > 0 && m_aSpamConns[i].m_Conns >= Limit)
 					return true;
 			}
 			else

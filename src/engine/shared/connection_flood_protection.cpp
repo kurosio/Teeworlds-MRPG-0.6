@@ -4,6 +4,8 @@
 
 #include "config.h"
 
+#include <base/math.h>
+
 namespace
 {
 struct CProtectionLimits
@@ -17,9 +19,10 @@ struct CProtectionLimits
 	int m_Pressure;
 };
 
+// caps a positive value to the profile ceiling; 0 always stays 0 ("off")
 int CapPositive(int Value, int Cap)
 {
-	return Value > 0 ? minimum(Value, Cap) : Cap;
+	return Value > 0 ? minimum(Value, Cap) : 0;
 }
 
 CProtectionLimits GetProtectionLimits()
@@ -38,7 +41,7 @@ CProtectionLimits GetProtectionLimits()
 		Limits.m_GlobalRate = CapPositive(Limits.m_GlobalRate, 15);
 		Limits.m_GlobalBurst = CapPositive(Limits.m_GlobalBurst, 45);
 		Limits.m_SubnetLimit = CapPositive(Limits.m_SubnetLimit, 14);
-		Limits.m_SubnetWindow = maximum(Limits.m_SubnetWindow, 10);
+		Limits.m_SubnetWindow = Limits.m_SubnetWindow > 0 ? maximum(Limits.m_SubnetWindow, 10) : 0;
 		Limits.m_SubnetBurst = CapPositive(Limits.m_SubnetBurst, 14);
 		Limits.m_SubnetBlockSeconds = maximum(Limits.m_SubnetBlockSeconds, 3);
 		Limits.m_Pressure = minimum(Limits.m_Pressure, 75);
@@ -48,7 +51,7 @@ CProtectionLimits GetProtectionLimits()
 		Limits.m_GlobalRate = CapPositive(Limits.m_GlobalRate, 6);
 		Limits.m_GlobalBurst = CapPositive(Limits.m_GlobalBurst, 18);
 		Limits.m_SubnetLimit = CapPositive(Limits.m_SubnetLimit, 8);
-		Limits.m_SubnetWindow = maximum(Limits.m_SubnetWindow, 12);
+		Limits.m_SubnetWindow = Limits.m_SubnetWindow > 0 ? maximum(Limits.m_SubnetWindow, 12) : 0;
 		Limits.m_SubnetBurst = CapPositive(Limits.m_SubnetBurst, 8);
 		Limits.m_SubnetBlockSeconds = maximum(Limits.m_SubnetBlockSeconds, 8);
 		Limits.m_Pressure = minimum(Limits.m_Pressure, 65);

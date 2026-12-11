@@ -6,6 +6,7 @@
 #include <engine/console.h>
 #include <engine/server.h>
 
+#include <engine/shared/connection_behavior.h>
 #include <engine/shared/econ.h>
 #include <engine/shared/http.h>
 #include <engine/shared/network.h>
@@ -40,6 +41,9 @@ class CServer : public IServer
 	std::deque<int64_t> m_RecentJoinAnnouncementTimes;
 	int64_t m_LastNewPlayerAnnouncementTime = 0;
 	int64_t m_LastJoinAnnouncementCleanup = 0;
+
+	// anti-bot: connection behavior recorded from accept up to the first input
+	CConnectionBehavior m_ConnectionBehavior;
 
 public:
 	class IGameServer* GameServer(int WorldID = 0) const override;
@@ -131,6 +135,14 @@ public:
 		int m_PreJoinState;
 		int64_t m_PreJoinStateTime;
 		int64_t m_PreJoinLastLogTime;
+
+		// connection behavior tracking (anti-bot handshake fingerprint)
+		int64_t m_BehaviorConnectStart = 0;
+		int64_t m_BehaviorInfoTime = 0;
+		int64_t m_BehaviorReadyTime = 0;
+		int64_t m_BehaviorEnterTime = 0;
+		uint64_t m_BehaviorFpReady = 0;
+		uint64_t m_BehaviorFpInput = 0;
 
 		void Reset();
 
@@ -280,6 +292,9 @@ public:
 	void CheckPreJoinTimeouts();
 	void RejectPreJoin(int ClientID, const char* pStage, const char* pReason);
 
+	// anti-bot: kicks the client when its behavior fingerprint is rejected, returns true if it was
+	bool CheckBehaviorRejection(int ClientID, uint64_t Fingerprint, int64_t Now);
+
 	CBrowserCache m_aServerInfoCache[3 * 2];
 	bool m_ServerInfoNeedsUpdate;
 	int64_t m_ServerInfoFirstRequest;
@@ -301,6 +316,7 @@ public:
 
 	static void ConKick(IConsole::IResult* pResult, void* pUser);
 	static void ConStatus(IConsole::IResult* pResult, void* pUser);
+	static void ConProtection(IConsole::IResult* pResult, void* pUser);
 	static void ConShutdown(IConsole::IResult* pResult, void* pUser);
 	static void ConReload(IConsole::IResult* pResult, void* pUser);
 	static void ConLogout(IConsole::IResult* pResult, void* pUser);

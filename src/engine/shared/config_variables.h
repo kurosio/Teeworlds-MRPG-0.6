@@ -152,18 +152,12 @@ MACRO_CONFIG_INT(SvPort, sv_port, 0, 0, 0, CFGFLAG_SERVER, "Port to use for the 
 MACRO_CONFIG_STR(SvGamemodeName, sv_gamemode_name, 16, "MRPG", CFGFLAG_SERVER, "Gamemode name what used MRPG core.")
 MACRO_CONFIG_STR(SvServerTag, sv_server_tag, 16, "", CFGFLAG_SERVER, "Tag of the server that shows which type it belongs to (EU, CN, RU, ...), empty to disable")
 MACRO_CONFIG_STR(SvMap, sv_map, 128, "Multiworlds", CFGFLAG_SERVER, "Map name to use on the server")
-MACRO_CONFIG_INT(SvMaxClientsPerIP, sv_max_clients_per_ip, 4, 1, MAX_CLIENTS, CFGFLAG_SERVER, "Maximum number of clients with the same IP that can connect to the server")
 MACRO_CONFIG_INT(SvHighBandwidth, sv_high_bandwidth, 0, 0, 1, CFGFLAG_SERVER, "Use high bandwidth mode. Doubles the bandwidth required for the server. LAN use only")
 MACRO_CONFIG_STR(SvRegister, sv_register, 16, "1", CFGFLAG_SERVER, "Register server with master server for public listing, can also accept a comma-separated list of protocols to register on, like 'ipv4,ipv6'")
 MACRO_CONFIG_STR(SvRegisterExtra, sv_register_extra, 256, "", CFGFLAG_SERVER, "Extra headers to send to the register endpoint, comma separated 'Header: Value' pairs")
 MACRO_CONFIG_STR(SvRegisterUrl, sv_register_url, 128, "https://master1.ddnet.org/ddnet/15/register", CFGFLAG_SERVER, "Masterserver URL to register to")
 MACRO_CONFIG_STR(SvRconPassword, sv_rcon_password, 128, "", CFGFLAG_SERVER | CFGFLAG_NONTEEHISTORIC, "Remote console password (full access)")
 MACRO_CONFIG_STR(SvRconModPassword, sv_rcon_mod_password, 128, "", CFGFLAG_SERVER | CFGFLAG_NONTEEHISTORIC, "Remote console password for moderators (limited access)")
-MACRO_CONFIG_INT(SvRconMaxTries, sv_rcon_max_tries, 30, 0, 100, CFGFLAG_SERVER, "Maximum number of tries for remote console authentication")
-MACRO_CONFIG_INT(SvRconBantime, sv_rcon_bantime, 5, 0, 1440, CFGFLAG_SERVER, "The time a client gets banned if remote console authentication fails. 0 makes it just use kick")
-MACRO_CONFIG_INT(SvVanillaAntiSpoof, sv_vanilla_antispoof, 1, 0, 1, CFGFLAG_SERVER, "Enable vanilla Antispoof")
-MACRO_CONFIG_INT(SvServerInfoPerSecond, sv_server_info_per_second, 50, 0, 10000, CFGFLAG_SERVER, "Maximum number of complete server info responses that are sent out per second (0 for no limit)")
-MACRO_CONFIG_INT(SvVanConnPerSecond, sv_van_conn_per_second, 10, 0, 10000, CFGFLAG_SERVER, "Antispoof specific ratelimit (0 for no limit)")
 
 // Cross-server synchronization through the relay (see src/relay, mmoteeworlds_relay).
 MACRO_CONFIG_INT(SvSyncServerID, sv_sync_server_id, 0, 0, 100000, CFGFLAG_SERVER, "Unique server ID used for the cross-server synchronization through the relay (0 = synchronization disabled)")
@@ -192,8 +186,6 @@ MACRO_CONFIG_INT(SvShowWorldWhenConnect, sv_show_world_when_connect, 0, 0, ENGIN
 MACRO_CONFIG_STR(EcBindaddr, ec_bindaddr, 128, "localhost", CFGFLAG_ECON, "Address to bind the external console to. Anything but 'localhost' is dangerous")
 MACRO_CONFIG_INT(EcPort, ec_port, 0, 0, 0, CFGFLAG_ECON, "Port to use for the external console")
 MACRO_CONFIG_STR(EcPassword, ec_password, 128, "", CFGFLAG_ECON, "External console password")
-MACRO_CONFIG_INT(EcBantime, ec_bantime, 0, 0, 1440, CFGFLAG_ECON, "The time a client gets banned if econ authentication fails. 0 just closes the connection")
-MACRO_CONFIG_INT(EcAuthTimeout, ec_auth_timeout, 30, 1, 120, CFGFLAG_ECON, "Time in seconds before the the econ authentication times out")
 MACRO_CONFIG_INT(EcOutputLevel, ec_output_level, 0, -3, 2, CFGFLAG_ECON, "Adjusts the amount of information in the external console (-3 = none, -2 = error only, -1 = warn, 0 = info, 1 = debug, 2 = trace)")
 
 MACRO_CONFIG_INT(Debug, debug, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SERVER, "Debug mode")
@@ -274,27 +266,59 @@ MACRO_CONFIG_STR(SvInputFifo, sv_input_fifo, 128, "", CFGFLAG_SERVER, "Fifo file
 MACRO_CONFIG_STR(SvDefaultLanguage, sv_default_language, 16, "en", CFGFLAG_SERVER, "Default language of the server, assigned to the client when connecting")
 MACRO_CONFIG_INT(SvUntranslateCollect, sv_untranslate_collect, 0, 0, 1, CFGFLAG_SERVER, "Collect untranslated server localization lines into their language files")
 
-// these might need some fine tuning
-MACRO_CONFIG_STR(SvBannedVersions, sv_banned_versions, 128, "", CFGFLAG_SERVER, "Comma separated list of banned clients to be kicked on join")
+// ---------------------------------------------------------------------------
+// Connection & spam protection - every anti-flood knob lives in this one block.
+// sv_join_spam_protection selects the profile (0 = limits as configured,
+// 1 = balanced, 2 = strict); a profile only tightens non-zero values, and in
+// every limit 0 means "off". Run the console command 'protection' to see this
+// whole configuration together with its current state in one place.
+// ---------------------------------------------------------------------------
 
-// netlimit
-MACRO_CONFIG_INT(SvNetlimit, sv_netlimit, 0, 0, 10000, CFGFLAG_SERVER, "Netlimit: Maximum amount of traffic a client is allowed to use (in kb/s)")
-MACRO_CONFIG_INT(SvNetlimitAlpha, sv_netlimit_alpha, 50, 1, 100, CFGFLAG_SERVER, "Netlimit: Alpha of Exponention moving average")
+// overall profile: tightens the admission, join-flood and pre-join limits below
+MACRO_CONFIG_INT(SvJoinSpamProtection, sv_join_spam_protection, 1, 0, 2, CFGFLAG_SERVER, "Protection profile: 0 = limits exactly as configured, 1 = balanced, 2 = strict (only tightens non-zero limits)")
 
-MACRO_CONFIG_INT(SvConnlimit, sv_connlimit, 5, 0, 100, CFGFLAG_SERVER, "Connlimit: Number of connections an IP is allowed to do in a timespan")
-MACRO_CONFIG_INT(SvConnlimitTime, sv_connlimit_time, 20, 0, 1000, CFGFLAG_SERVER, "Connlimit: Time in which IP's connections are counted")
-MACRO_CONFIG_INT(SvConnFloodGlobalRate, sv_conn_flood_global_rate, 18, 0, 10000, CFGFLAG_SERVER, "Distributed conn flood protection: sustained global attempts per second")
-MACRO_CONFIG_INT(SvConnFloodGlobalBurst, sv_conn_flood_global_burst, 54, 0, 10000, CFGFLAG_SERVER, "Distributed conn flood protection: burst bucket for global attempts")
-MACRO_CONFIG_INT(SvConnFloodSubnetLimit, sv_conn_flood_subnet_limit, 14, 0, 10000, CFGFLAG_SERVER, "Distributed conn flood protection: attempts per subnet within window")
-MACRO_CONFIG_INT(SvConnFloodSubnetWindow, sv_conn_flood_subnet_window, 6, 0, 60, CFGFLAG_SERVER, "Distributed conn flood protection: subnet window in seconds")
-MACRO_CONFIG_INT(SvConnFloodSubnetBurst, sv_conn_flood_subnet_burst, 14, 1, 10000, CFGFLAG_SERVER, "Distributed conn flood protection: burst tokens for subnet limiter")
-MACRO_CONFIG_INT(SvConnFloodSubnetBlockSeconds, sv_conn_flood_subnet_block_seconds, 2, 0, 60, CFGFLAG_SERVER, "Distributed conn flood protection: base subnet block duration")
-MACRO_CONFIG_INT(SvConnFloodTrustSeconds, sv_conn_flood_trust_seconds, 900, 0, 86400, CFGFLAG_SERVER, "Distributed conn flood protection: trust lifetime after a client enters the game")
-MACRO_CONFIG_INT(SvConnFloodPressure, sv_conn_flood_pressure, 80, 0, 100, CFGFLAG_SERVER, "Distributed conn flood protection: starts tightening when slots usage reaches this percentage")
+// admission: limits applied before a client is accepted
+MACRO_CONFIG_INT(SvMaxClientsPerIP, sv_max_clients_per_ip, 4, 1, MAX_CLIENTS, CFGFLAG_SERVER, "Admission: maximum number of clients with the same IP that can be connected at once")
+MACRO_CONFIG_INT(SvConnlimit, sv_connlimit, 5, 0, 100, CFGFLAG_SERVER, "Admission: connections an IP may open within the time span (0 = no limit)")
+MACRO_CONFIG_INT(SvConnlimitTime, sv_connlimit_time, 20, 0, 1000, CFGFLAG_SERVER, "Admission: time span in seconds in which the connections of an IP are counted")
+MACRO_CONFIG_INT(SvConnFloodGlobalRate, sv_conn_flood_global_rate, 18, 0, 10000, CFGFLAG_SERVER, "Admission: distributed flood limiter, sustained global connection attempts per second (0 = off)")
+MACRO_CONFIG_INT(SvConnFloodGlobalBurst, sv_conn_flood_global_burst, 54, 0, 10000, CFGFLAG_SERVER, "Admission: distributed flood limiter, burst bucket for global attempts (0 = off)")
+MACRO_CONFIG_INT(SvConnFloodSubnetLimit, sv_conn_flood_subnet_limit, 14, 0, 10000, CFGFLAG_SERVER, "Admission: distributed flood limiter, attempts per subnet within the window (0 = off)")
+MACRO_CONFIG_INT(SvConnFloodSubnetWindow, sv_conn_flood_subnet_window, 6, 0, 60, CFGFLAG_SERVER, "Admission: distributed flood limiter, subnet window in seconds (0 = off)")
+MACRO_CONFIG_INT(SvConnFloodSubnetBurst, sv_conn_flood_subnet_burst, 14, 0, 10000, CFGFLAG_SERVER, "Admission: distributed flood limiter, burst tokens for the subnet limiter (0 = off)")
+MACRO_CONFIG_INT(SvConnFloodSubnetBlockSeconds, sv_conn_flood_subnet_block_seconds, 2, 0, 60, CFGFLAG_SERVER, "Admission: distributed flood limiter, base subnet block duration in seconds")
+MACRO_CONFIG_INT(SvConnFloodTrustSeconds, sv_conn_flood_trust_seconds, 900, 0, 86400, CFGFLAG_SERVER, "Protection: lifetime in seconds of the trust an address earns by entering the game (0 = no trust)")
+MACRO_CONFIG_INT(SvConnFloodPressure, sv_conn_flood_pressure, 80, 0, 100, CFGFLAG_SERVER, "Admission: distributed flood limiter, starts tightening when slot usage reaches this percentage")
+MACRO_CONFIG_INT(SvVanillaAntiSpoof, sv_vanilla_antispoof, 1, 0, 1, CFGFLAG_SERVER, "Admission: vanilla antispoof handshake handling (only with empty server password)")
+MACRO_CONFIG_INT(SvVanConnPerSecond, sv_van_conn_per_second, 10, 0, 10000, CFGFLAG_SERVER, "Admission: vanilla handshake attempts per second before fallback map data is served (0 = no limit)")
 
-#if defined(CONF_FAMILY_UNIX)
-MACRO_CONFIG_STR(SvConnLoggingServer, sv_conn_logging_server, 128, "", CFGFLAG_SERVER, "Unix socket server for IP address logging (Unix only)")
-#endif
+// join flood: players who actually reached the game (failed attempts never count)
+MACRO_CONFIG_INT(SvJoinFloodTime, sv_join_flood_time, 8, 0, 60, CFGFLAG_SERVER, "Join flood: window in seconds for joins that reached the game (0 = off)")
+MACRO_CONFIG_INT(SvJoinFloodSubnetLimit, sv_join_flood_subnet_limit, 6, 0, 64, CFGFLAG_SERVER, "Join flood: joins per address within the window before they are dropped, a subnet may have four times as many (0 = off)")
+
+// pre-join gate: stage timeouts between the connect and entering the game
+MACRO_CONFIG_INT(SvPrejoinGate, sv_prejoin_gate, 2, 0, 2, CFGFLAG_SERVER, "Pre-join gate: 0 = disabled, 1 = log violations only, 2 = drop clients that violate it")
+MACRO_CONFIG_INT(SvPrejoinTimeout, sv_prejoin_timeout, 100, 0, 600, CFGFLAG_SERVER, "Pre-join gate: maximum packet-idle seconds before joining (0 = off; transport keepalives count as activity)")
+MACRO_CONFIG_INT(SvPrejoinAuthTimeout, sv_prejoin_auth_timeout, 100, 0, 600, CFGFLAG_SERVER, "Pre-join gate: maximum seconds a client may stay in the authentication state (0 = off)")
+MACRO_CONFIG_INT(SvPrejoinConnectTimeout, sv_prejoin_connect_timeout, 1800, 0, 7200, CFGFLAG_SERVER, "Pre-join gate: maximum seconds a client may stay connecting, including slow or HTTP map downloads (0 = off)")
+MACRO_CONFIG_INT(SvPrejoinReadyTimeout, sv_prejoin_ready_timeout, 180, 0, 1800, CFGFLAG_SERVER, "Pre-join gate: maximum seconds a client may stay ready without entering the game (0 = off)")
+
+// connection behavior fingerprint (anti-bot): records how every connection behaves while joining
+// and rejects connections whose fingerprint was already seen only in short-lived sessions of
+// other hosts, as well as addresses that ended fast often enough themselves
+MACRO_CONFIG_INT(SvConnBehaviorCheck, sv_conn_behavior_check, 2, 0, 2, CFGFLAG_SERVER, "Behavior fingerprint: 0 = off, 1 = record only, 2 = record and reject suspicious connections")
+MACRO_CONFIG_INT(SvConnBehaviorWindow, sv_conn_behavior_window, 300, 10, 3600, CFGFLAG_SERVER, "Behavior fingerprint: seconds of connection history to keep")
+MACRO_CONFIG_INT(SvConnBehaviorMinMatches, sv_conn_behavior_min_matches, 5, 2, 100, CFGFLAG_SERVER, "Behavior fingerprint: identical short-lived sessions required before rejecting")
+MACRO_CONFIG_INT(SvConnBehaviorMinAddresses, sv_conn_behavior_min_addresses, 4, 2, 100, CFGFLAG_SERVER, "Behavior fingerprint: distinct hosts those sessions must come from")
+MACRO_CONFIG_INT(SvConnBehaviorAddrMatches, sv_conn_behavior_addr_matches, 4, 2, 50, CFGFLAG_SERVER, "Behavior fingerprint: fast sessions from one address within twice the window before its next connection is rejected")
+MACRO_CONFIG_INT(SvConnBehaviorFastSeconds, sv_conn_behavior_fast_seconds, 15, 1, 300, CFGFLAG_SERVER, "Behavior fingerprint: sessions that end within this many seconds count as suspicious")
+
+// service floods and brute force
+MACRO_CONFIG_INT(SvServerInfoPerSecond, sv_server_info_per_second, 50, 0, 10000, CFGFLAG_SERVER, "Service flood: maximum number of complete server info responses per second (0 = no limit)")
+MACRO_CONFIG_INT(SvRconMaxTries, sv_rcon_max_tries, 30, 0, 100, CFGFLAG_SERVER, "Rcon: maximum number of authentication tries (0 = no limit)")
+MACRO_CONFIG_INT(SvRconBantime, sv_rcon_bantime, 5, 0, 1440, CFGFLAG_SERVER, "Rcon: minutes a client gets banned for failed authentication, 0 = just kick")
+MACRO_CONFIG_INT(EcBantime, ec_bantime, 0, 0, 1440, CFGFLAG_ECON, "Econ: minutes a client gets banned for failed authentication, 0 = just close the connection")
+MACRO_CONFIG_INT(EcAuthTimeout, ec_auth_timeout, 30, 1, 120, CFGFLAG_ECON, "Econ: seconds before the external console authentication times out")
 
 MACRO_CONFIG_INT(ClUnpredictedShadow, cl_unpredicted_shadow, 0, -1, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show unpredicted shadow tee (0 = off, 1 = on, -1 = don't even show in debug mode)")
 MACRO_CONFIG_INT(ClPredictFreeze, cl_predict_freeze, 1, 0, 2, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Predict freeze tiles (0 = off, 1 = on, 2 = partial (allow a small amount of movement in freeze)")
