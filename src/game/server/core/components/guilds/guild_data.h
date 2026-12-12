@@ -352,6 +352,7 @@ private:
 	CRanksManager* m_pRanks {};
 	CMembersManager* m_pMembers {};
 	CGuildHouse* m_pHouse {};
+	bool m_PvPEnabled {};
 
 public:
 	CGuild() = default;
@@ -372,8 +373,12 @@ public:
 		m_Level = Level;
 		m_Experience = Experience;
 		m_Score = Score;
+		m_PvPEnabled = false;
 		if(pResult)
+		{
 			m_UpgradesData.initFields(*pResult);
+			m_PvPEnabled = pResult->GetBoolean("PvPEnabled");
+		}
 
 		// components init
 		delete m_pLogger;
@@ -471,6 +476,15 @@ public:
 	{
 		return m_pHouse != nullptr;
 	}
+
+	// Check if guild allows PvP between members
+	bool IsPvPEnabled() const
+	{
+		return m_PvPEnabled;
+	}
+
+	// Toggle the guild PvP switch (off by default) and save it
+	void TogglePvP();
 
 	// Get upgrade price
 	int GetUpgradePrice(GuildUpgrade Type);

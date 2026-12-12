@@ -19,6 +19,7 @@ namespace GuildDb
 	Db::CRequest SaveLeaderUID(int GuildID, int LeaderUID);
 	Db::CRequest SaveBank(int GuildID, std::string_view Bank);
 	Db::CRequest SaveLogFlag(int GuildID, int LogFlag);
+	Db::CRequest SavePvPEnabled(int GuildID, bool Enabled);
 	Db::CRequest SaveDefaultRankAndMembers(int GuildID, int DefaultRankID, std::string_view Members);
 
 	// --- tw_guilds_ranks ----------------------------------------------------

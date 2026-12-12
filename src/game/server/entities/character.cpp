@@ -1916,9 +1916,13 @@ bool CCharacter::IsAllowedPVP(int FromCID) const
 						return false;
 				}
 
-				// anti pvp for guild players
+				// anti pvp for guild players (unless the guild allows it)
 				if(m_pPlayer->Account()->IsClientSameGuild(FromCID))
-					return false;
+				{
+					auto* pGuild = m_pPlayer->Account()->GetGuild();
+					if(!pGuild || !pGuild->IsPvPEnabled())
+						return false;
+				}
 
 				// anti pvp for group players
 				GroupData* pGroup = m_pPlayer->Account()->GetGroup();

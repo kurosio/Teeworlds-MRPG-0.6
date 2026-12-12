@@ -5130,7 +5130,7 @@ Move to the house
 Interval for displaying chat messages (in seconds)
 == 聊天消息显示间隔（秒）
 
-Logs of activity
+Activity Logs
 == 活动日志
 
 $dialog_quest472

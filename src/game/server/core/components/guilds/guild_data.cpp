@@ -205,6 +205,13 @@ bool CGuild::IsAccountMemberGuild(int AccountID)
 	});
 }
 
+void CGuild::TogglePvP()
+{
+	m_PvPEnabled = !m_PvPEnabled;
+	GuildDb::SavePvPEnabled(m_ID, m_PvPEnabled);
+	Sync->Push(syncevents::GUILD_UPDATE, GS()->GetWorldID(), m_ID);
+}
+
 /* -------------------------------------
  * Bank impl
  * ------------------------------------- */
@@ -427,7 +434,7 @@ void CGuild::CRanksManager::Add(const std::string& Rank, int ClientID)
 			case GuildResult::RANK_WRONG_NUMBER_OF_CHAR_IN_NAME: pGS->Chat(ClientID, "Minimum number of 'characters 2, maximum 16'."); break;
 			case GuildResult::RANK_SUCCESSFUL:
 				pGS->Chat(ClientID, "The rank '{~}' has been successfully added!", Rank.c_str());
-				pGS->UpdateVotesIfForAll(MENU_GUILD_RANK_LIST);
+				pGS->UpdateVotesIfForAll(MENU_GUILD_SETTINGS);
 			break;
 		}
 	};

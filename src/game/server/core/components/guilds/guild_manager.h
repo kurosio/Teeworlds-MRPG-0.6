@@ -44,14 +44,13 @@ private:
 	void ShowProgressionTree(CPlayer* pPlayer) const;
 	void ShowDisband(CPlayer* pPlayer) const;
 	void ShowHouseSell(CPlayer* pPlayer) const;
-	void ShowRanksList(CPlayer* pPlayer) const;
 	void ShowRankEdit(CPlayer* pPlayer, GuildRankIdentifier ID) const;
 	void ShowFinder(CPlayer* pPlayer) const;
 	void ShowFinderDetail(CPlayer* pPlayer, GuildIdentifier ID) const;
 	void ShowLogsMenu(CPlayer* pPlayer) const;
-	void ShowMembershipList(CPlayer* pPlayer) const;
+	void ShowMembershipSettings(CPlayer* pPlayer) const;
+	void ShowSettings(CPlayer* pPlayer) const;
 	void ShowMembershipEdit(CPlayer* pPlayer, int AccountID) const;
-	void ShowRequests(CPlayer* pPlayer) const;
 	void ShowDetail(CPlayer* pPlayer, CGuildHouse* pHouse) const;
 	void ShowDoorsControl(CPlayer* pPlayer) const;
 	void ShowHouseMembers(CPlayer* pPlayer) const;

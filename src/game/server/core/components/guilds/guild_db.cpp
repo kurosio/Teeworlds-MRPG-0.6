@@ -89,6 +89,11 @@ namespace GuildDb
 		return Db::Query(KIND_GUILDS, "UPDATE tw_guilds SET LogFlag = ? WHERE ID = ?", Db::Bind(LogFlag, GuildID));
 	}
 
+	Db::CRequest SavePvPEnabled(int GuildID, bool Enabled)
+	{
+		return Db::Query(KIND_GUILDS, "UPDATE tw_guilds SET PvPEnabled = ? WHERE ID = ?", Db::Bind(Enabled ? 1 : 0, GuildID));
+	}
+
 	Db::CRequest SaveDefaultRankAndMembers(int GuildID, int DefaultRankID, std::string_view Members)
 	{
 		// A member list is rebuilt often; the delay keeps the last write instead of
