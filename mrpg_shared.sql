@@ -1191,6 +1191,41 @@ CREATE TABLE `tw_dungeons_records` (
 -- --------------------------------------------------------
 
 --
+-- Table structure for table `tw_guilds`
+--
+
+CREATE TABLE `tw_guilds` (
+  `ID` int(11) NOT NULL,
+  `Name` varchar(32) NOT NULL DEFAULT '',
+  `LeaderUID` int(11) NOT NULL DEFAULT 0,
+  `Members` longtext DEFAULT NULL,
+  `DefaultRankID` int(11) NOT NULL DEFAULT 0,
+  `Level` int(11) NOT NULL DEFAULT 1,
+  `Exp` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `Score` int(11) NOT NULL DEFAULT 0,
+  `Bank` varchar(512) NOT NULL DEFAULT '0',
+  `LogFlag` bigint(20) NOT NULL DEFAULT -1,
+  `AvailableSlots` int(11) NOT NULL DEFAULT 2,
+  `ChairLevel` int(11) NOT NULL DEFAULT 1,
+  `DecorationSlots` int(11) NOT NULL DEFAULT 5,
+  `PvPEnabled` tinyint(1) NOT NULL DEFAULT 0,
+  PRIMARY KEY (`ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+--
+-- Table structure for table `tw_guilds_ranks`
+--
+
+CREATE TABLE `tw_guilds_ranks` (
+  `ID` int(11) NOT NULL,
+  `GuildID` int(11) NOT NULL DEFAULT 0,
+  `Name` varchar(32) NOT NULL DEFAULT '',
+  `Rights` bigint(20) NOT NULL DEFAULT 0,
+  PRIMARY KEY (`ID`),
+  KEY `GuildID` (`GuildID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+--
 -- Table structure for table `tw_guilds_houses`
 --
 

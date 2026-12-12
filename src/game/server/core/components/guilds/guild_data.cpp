@@ -391,30 +391,30 @@ void CGuild::CRanksManager::UpdateDefaultRank()
 	if(m_pDefaultRank)
 		return;
 
-	// the first rank of the guild is the default one
-	if(!m_aRanks.empty())
+	// A guild without ranks is old data: it is repaired once, in the background.
+	// Add() is asynchronous, so the new rank cannot be used here yet; the answer of
+	// Add() gives it to the members that have none.
+	if(m_aRanks.empty())
 	{
-		m_pDefaultRank = m_aRanks.front();
+		Add(DEFAULT_GUILD_RANK_NAME, -1);
 		return;
 	}
 
-	// A guild created by this version is written together with its default rank, so
-	// an empty rank list is old data: it is repaired once, in the background.
-	Add(DEFAULT_GUILD_RANK_NAME, -1);
+	// the first rank of the guild is the default one
+	m_pDefaultRank = m_aRanks.front();
 
-	// update the guild members
+	// A guild row that names no default rank leaves its members without a rank until
+	// here. Give them the default rank, then write the row with the resolved rank ids.
+	bool Repaired = false;
 	for(const auto& pIterMember : m_pGuild->GetMembers()->GetContainer())
 	{
 		const auto pMember = pIterMember.second;
 		if(!pMember->GetRank())
-		{
-			bool Status = pMember->SetRank(m_pDefaultRank);
-			dbg_assert(Status, "guild cannot set a default rank for member");
-		}
+			Repaired |= pMember->SetRank(m_pDefaultRank);
 	}
 
-	// save the guild members
-	m_pGuild->GetMembers()->Save();
+	if(Repaired)
+		m_pGuild->GetMembers()->Save();
 }
 
 void CGuild::CRanksManager::Add(const std::string& Rank, int ClientID)
@@ -789,10 +789,20 @@ void CGuild::CMembersManager::Init(const std::string& JsonMembers)
 
 void CGuild::CMembersManager::Save() const
 {
+	// The row needs the default rank, and every member it lists needs a rank id. A
+	// member without a rank is met while repair runs, and it is skipped here instead
+	// of being written with a rank the guild does not have.
+	const CRank* pDefaultRank = m_pGuild->GetRanks()->GetDefaultRank();
+	if(!pDefaultRank)
+		return;
+
 	// Create a JSON object for the member data
 	nlohmann::json MembersData;
 	for(auto& [UID, pMember] : m_apMembers)
 	{
+		if(!pMember->GetRank())
+			continue;
+
 		nlohmann::json memberData;
 		memberData["id"] = UID;
 		memberData["rank_id"] = pMember->GetRank()->GetID();
@@ -801,7 +811,7 @@ void CGuild::CMembersManager::Save() const
 	}
 
 	// Update the guild data in the database
-	GuildDb::SaveDefaultRankAndMembers(m_pGuild->GetID(), m_pGuild->GetRanks()->GetDefaultRank()->GetID(), MembersData.dump());
+	GuildDb::SaveDefaultRankAndMembers(m_pGuild->GetID(), pDefaultRank->GetID(), MembersData.dump());
 }
 
 CGuild::CMember* CGuild::CMembersManager::Get(int AccountID)
