@@ -36,6 +36,8 @@ if [[ -z "$PROJECT_DIR" ]]; then
     fi
 fi
 BUILD_DIR="${BUILD_DIR:-$PROJECT_DIR/build}"
+# Use every available logical CPU by default; BUILD_JOBS can override this.
+BUILD_JOBS="${BUILD_JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}"
 
 EXECUTABLE_NAME="${EXECUTABLE_NAME:-mmoteeworlds_srv}"
 TESTRUNNER_NAME="${TESTRUNNER_NAME:-testrunner}"
@@ -121,6 +123,7 @@ show_config_summary() {
     cat <<EOF2
 PROJECT_DIR=$PROJECT_DIR
 BUILD_DIR=$BUILD_DIR
+BUILD_JOBS=$BUILD_JOBS
 SCRIPT_DIR=$SCRIPT_DIR
 EXECUTABLE_NAME=$EXECUTABLE_NAME
 TESTRUNNER_NAME=$TESTRUNNER_NAME
@@ -147,6 +150,7 @@ validate_config() {
 
     [[ -n "$PROJECT_DIR" ]] || die "PROJECT_DIR is empty"
     [[ -n "$BUILD_DIR" ]] || die "BUILD_DIR is empty"
+    [[ "$BUILD_JOBS" =~ ^[1-9][0-9]*$ ]] || die "BUILD_JOBS must be a positive integer (got: $BUILD_JOBS)"
     [[ -n "$SCRIPT_DIR" ]] || die "SCRIPT_DIR is empty"
     [[ -n "$EXECUTABLE_NAME" ]] || die "EXECUTABLE_NAME is empty"
     [[ -n "$RELAY_EXECUTABLE_NAME" ]] || die "RELAY_EXECUTABLE_NAME is empty"
@@ -740,7 +744,7 @@ build_project() {
     rm -f "$EXECUTABLE_IN_BUILD_DIR" "$TESTRUNNER_IN_BUILD_DIR" || true
 
     log "Building server..."
-    cmake --build . --config "$build_type"
+	cmake --build . --config "$build_type" --parallel "$BUILD_JOBS"
     log "Server build completed successfully."
 }
 
@@ -754,7 +758,7 @@ build_relay() {
     rm -f "$RELAY_IN_BUILD_DIR" || true
 
     log "Building relay ($RELAY_EXECUTABLE_NAME)..."
-    cmake --build . --config "$build_type" --target "$RELAY_EXECUTABLE_NAME"
+    cmake --build . --config "$build_type" --target "$RELAY_EXECUTABLE_NAME" --parallel "$BUILD_JOBS"
     log "Relay build completed successfully."
 }
 
