@@ -44,7 +44,7 @@ class CGuildManager : public MmoComponent
 		bool m_Announce {};
 		uint64_t m_UpdateGeneration {};
 	};
-	std::vector<SPendingGuildLoad> m_vPendingGuildLoads;
+	mutable std::vector<SPendingGuildLoad> m_vPendingGuildLoads;
 
 	// A disband removes the guild from memory at once. The row deletes run as a
 	// chain that retries, and GUILD_DISBAND goes out when the chain is done even

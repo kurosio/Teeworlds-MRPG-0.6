@@ -427,8 +427,8 @@ public:
 
 	void InitAsync(const std::string& Name, const std::string& JsonMembers, GuildRankIdentifier DefaultRankID, int Level,
 		uint64_t Experience, int Score, int LeaderUID, const BigInt& Bank, int64_t Logflag, const Db::CResultSet* pResult,
-		std::function<void()> OnReady);
-	void InitFromRowAsync(const Db::CResultSet& Result, std::function<void()> OnReady);
+		std::function<void(bool)> OnComplete);
+	void InitFromRowAsync(const Db::CResultSet& Result, std::function<void(bool)> OnComplete);
 	void ReloadFromRowAsync(const Db::CResultSet& Result, std::function<void(bool)> OnComplete);
 	bool IsReady() const { return m_Ready; }
 	bool LoadFailed() const { return m_LoadFailed; }

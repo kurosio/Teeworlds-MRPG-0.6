@@ -60,7 +60,7 @@ void CGuildManager::LoadInitialGuilds()
 				pGuild = CGuild::CreateElement(ID);
 
 			QueueGuildLoad(ID);
-			pGuild->InitFromRowAsync(Guilds, [this, ID]() { CompletePendingGuildLoad(ID, false); });
+			pGuild->InitFromRowAsync(Guilds, [this, ID](bool Success) { if(Success) CompletePendingGuildLoad(ID, false); });
 		}
 	});
 }
@@ -325,14 +325,10 @@ void CGuildManager::UpdatePendingGuildLoads()
 		}
 
 		// Never erase a guild object because a read failed. Fast retries catch a
-		// row that is still committing; after that the read is retried slowly.
-		if(It->m_Attempts >= s_GuildLoadRetryCount)
-		{
+		// row that is still committing; after that the read continues slowly.
+		const bool SlowRetry = It->m_Attempts >= s_GuildLoadRetryCount;
+		if(SlowRetry && It->m_Attempts == s_GuildLoadRetryCount)
 			dbg_msg("guild", "guild %d of a sync event is still not readable; will retry slowly", GuildID);
-			It->m_NextTryTick = Tick + (int64_t)Server()->TickSpeed() * s_GuildLoadSlowRetryIntervalSeconds;
-			++It;
-			continue;
-		}
 
 		if(DetachAccounts)
 			RefreshOnlineGuildMembership();
@@ -340,7 +336,8 @@ void CGuildManager::UpdatePendingGuildLoads()
 		const uint64_t UpdateGeneration = It->m_UpdateGeneration;
 		++It->m_Attempts;
 		It->m_Loading = true;
-		It->m_NextTryTick = Tick + (int64_t)Server()->TickSpeed() * s_GuildLoadRetryIntervalSeconds;
+		It->m_NextTryTick = Tick + (int64_t)Server()->TickSpeed() *
+			(SlowRetry ? s_GuildLoadSlowRetryIntervalSeconds : s_GuildLoadRetryIntervalSeconds);
 
 		GuildDb::ReadGuild(GuildID)
 			.Then([this, GuildID, UpdateGeneration](Db::CResultSet&& Result)
@@ -359,9 +356,16 @@ void CGuildManager::UpdatePendingGuildLoads()
 				{
 					if(pGuild->LoadFailed())
 					{
-						pGuild->InitFromRowAsync(Result, [this, GuildID, UpdateGeneration]()
+						pGuild->InitFromRowAsync(Result, [this, GuildID, UpdateGeneration](bool Success)
 						{
-							CompletePendingGuildLoad(GuildID, true, UpdateGeneration);
+							if(Success)
+							{
+								CompletePendingGuildLoad(GuildID, true, UpdateGeneration);
+								return;
+							}
+							const auto Entry = std::find_if(m_vPendingGuildLoads.begin(), m_vPendingGuildLoads.end(), [GuildID](const SPendingGuildLoad& Load) { return Load.m_ID == GuildID; });
+							if(Entry != m_vPendingGuildLoads.end())
+								Entry->m_Loading = false;
 						});
 						return;
 					}
@@ -383,9 +387,16 @@ void CGuildManager::UpdatePendingGuildLoads()
 				if(Pending != m_vPendingGuildLoads.end())
 					Pending->m_Loading = false;
 				auto* pGuild = CGuild::CreateElement(GuildID);
-				pGuild->InitFromRowAsync(Result, [this, GuildID, UpdateGeneration]()
+				pGuild->InitFromRowAsync(Result, [this, GuildID, UpdateGeneration](bool Success)
 				{
-					CompletePendingGuildLoad(GuildID, true, UpdateGeneration);
+					if(Success)
+					{
+						CompletePendingGuildLoad(GuildID, true, UpdateGeneration);
+						return;
+					}
+					const auto Entry = std::find_if(m_vPendingGuildLoads.begin(), m_vPendingGuildLoads.end(), [GuildID](const SPendingGuildLoad& Load) { return Load.m_ID == GuildID; });
+					if(Entry != m_vPendingGuildLoads.end())
+						Entry->m_Loading = false;
 				});
 			});
 
@@ -1507,6 +1518,11 @@ void CGuildManager::Create(CPlayer* pPlayer, const char* pGuildName)
 
 		auto* pGS = pContext->GS();
 		const int ClientID = pContext->GetClientID();
+		if(!Existing.Ok())
+		{
+			pGS->Chat(ClientID, "The guild could not be created, try again later.");
+			return;
+		}
 		if(Existing.HasRows())
 		{
 			pGS->Chat(ClientID, "This guild name already useds!");
@@ -1625,9 +1641,11 @@ void CGuildManager::CreateGuildRank(std::shared_ptr<SGuildCreate> pState)
 			{
 				pGuild = CGuild::CreateElement(pState->m_GuildID);
 				pGuild->InitAsync(pState->m_Name, pState->m_Members, RankID, 1, 0, 0, pState->m_AccountID, 0, -1, nullptr,
-					[pContext, Name = pState->m_Name]()
-				{
-					if(auto* pPlayer = pContext->GetPlayer())
+					[pContext, Name = pState->m_Name](bool Success)
+					{
+						if(!Success)
+							return;
+						if(auto* pPlayer = pContext->GetPlayer())
 					{
 						pPlayer->Account()->ReinitializeGuild();
 						pPlayer->m_VotesData.UpdateVotesIf(MENU_MAIN);
@@ -1712,6 +1730,10 @@ void CGuildManager::Disband(GuildIdentifier ID) const
 	}
 	if(!Queued)
 		m_vPendingGuildDisbands.push_back(SPendingGuildDisband{GuildID, WorldID, 0, Server()->Tick(), false});
+
+	// A read that is already running must not recreate the row we are deleting.
+	m_vPendingGuildLoads.erase(std::remove_if(m_vPendingGuildLoads.begin(), m_vPendingGuildLoads.end(),
+		[GuildID](const SPendingGuildLoad& Pending) { return Pending.m_ID == GuildID; }), m_vPendingGuildLoads.end());
 
 	// Detach online accounts before releasing their raw member pointers.
 	auto& Guilds = CGuild::Data();

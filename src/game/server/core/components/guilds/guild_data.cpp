@@ -38,7 +38,7 @@ CGuild::~CGuild()
 
 void CGuild::InitAsync(const std::string& Name, const std::string& JsonMembers, GuildRankIdentifier DefaultRankID,
 	int Level, uint64_t Experience, int Score, int LeaderUID, const BigInt& Bank, int64_t Logflag,
-	const Db::CResultSet* pResult, std::function<void()> OnReady)
+	const Db::CResultSet* pResult, std::function<void(bool)> OnComplete)
 {
 	m_Ready = false;
 	m_LoadFailed = false;
@@ -63,22 +63,24 @@ void CGuild::InitAsync(const std::string& Name, const std::string& JsonMembers, 
 	m_pMembers->GetRequests()->LoadFromDatabaseAsync();
 
 	m_pRanks->ReloadFromDatabaseAsync(DefaultRankID, JsonMembers,
-		[this, OnReady = std::move(OnReady)](bool Success) mutable
+		[this, OnComplete = std::move(OnComplete)](bool Success) mutable
 		{
 			if(!Success)
 			{
 				m_LoadFailed = true;
 				dbg_msg("guild", "failed to load ranks for guild %d", m_ID);
+				if(OnComplete)
+					OnComplete(false);
 				return;
 			}
 			m_LoadFailed = false;
 			m_Ready = true;
-			if(OnReady)
-				OnReady();
+			if(OnComplete)
+				OnComplete(true);
 		});
 }
 
-void CGuild::InitFromRowAsync(const Db::CResultSet& Result, std::function<void()> OnReady)
+void CGuild::InitFromRowAsync(const Db::CResultSet& Result, std::function<void(bool)> OnComplete)
 {
 	const std::string Name = Result.GetString("Name");
 	const std::string Members = Result.GetString("Members");
@@ -89,7 +91,7 @@ void CGuild::InitFromRowAsync(const Db::CResultSet& Result, std::function<void()
 	const int LeaderUID = Result.GetInt("LeaderUID");
 	const BigInt Bank = Result.GetBigInt("Bank");
 	const int64_t Logflag = Result.GetInt64("LogFlag");
-	InitAsync(Name, Members, DefaultRankID, Level, Experience, Score, LeaderUID, Bank, Logflag, &Result, std::move(OnReady));
+	InitAsync(Name, Members, DefaultRankID, Level, Experience, Score, LeaderUID, Bank, Logflag, &Result, std::move(OnComplete));
 }
 
 void CGuild::ReloadFromRowAsync(const Db::CResultSet& Result, std::function<void(bool)> OnComplete)
