@@ -79,17 +79,23 @@ namespace
 		return 0;
 	}
 
-	int Push(int Port, int ServerID, const char* pEvent, int Value)
+	int Push(int Port, int ServerID, const char* pEvent, int Value, bool ConnectFirst)
 	{
 		Configure(Port, ServerID);
 
-		// Pushed before the connection exists: the message has to wait in the
-		// queue and be delivered after the handshake.
+		if(ConnectFirst && !WaitConnected(5000))
+		{
+			printf("NOT CONNECTED\n");
+			fflush(stdout);
+			return 1;
+		}
+
+		// A push without an online relay is best-effort and must be dropped.
 		const int ID = Sync->Push(pEvent, 0, Value);
-		printf("QUEUED id=%d pending=%d\n", ID, (int)Sync->PendingCount());
+		printf("PUSH id=%d pending=%d\n", ID, (int)Sync->PendingCount());
 		fflush(stdout);
 
-		if(!WaitConnected(5000))
+		if(!Sync->IsConnected() && !WaitConnected(5000))
 		{
 			printf("NOT CONNECTED pending=%d\n", (int)Sync->PendingCount());
 			fflush(stdout);
@@ -115,7 +121,7 @@ int main(int argc, const char** argv) // ignore_convention
 	if(argc < 4)
 	{
 		printf("usage: %s listen <port> <server_id> <seconds>\n", argv[0]);
-		printf("       %s push <port> <server_id> <event> [value]\n", argv[0]);
+		printf("       %s push|push-online <port> <server_id> <event> [value]\n", argv[0]);
 		return 2;
 	}
 
@@ -126,8 +132,8 @@ int main(int argc, const char** argv) // ignore_convention
 	int Result;
 	if(str_comp(pMode, "listen") == 0 && argc >= 5)
 		Result = Listen(Port, ServerID, atoi(argv[4]));
-	else if(str_comp(pMode, "push") == 0 && argc >= 5)
-		Result = Push(Port, ServerID, argv[4], argc >= 6 ? atoi(argv[5]) : 0);
+	else if((str_comp(pMode, "push") == 0 || str_comp(pMode, "push-online") == 0) && argc >= 5)
+		Result = Push(Port, ServerID, argv[4], argc >= 6 ? atoi(argv[5]) : 0, str_comp(pMode, "push-online") == 0);
 	else
 	{
 		printf("unknown mode\n");

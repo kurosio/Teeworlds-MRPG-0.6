@@ -481,7 +481,7 @@ def test_server_side(binary, port):
     try:
         assert wait_for_line(receiver, "CONNECTED") == "CONNECTED"
 
-        code, output = run_client(binary, ["push", str(port), "1", "guild_create", "31"])
+        code, output = run_client(binary, ["push-online", str(port), "1", "guild_create", "31"])
         assert code == 0, output
         assert "NOT CONNECTED" not in output, output
 
@@ -502,14 +502,14 @@ def test_server_side_deduplicates_per_sender(binary, port):
     try:
         assert wait_for_line(receiver, "CONNECTED") == "CONNECTED"
 
-        code, output = run_client(binary, ["push", str(port), "1", "guild_update", "11"])
+        code, output = run_client(binary, ["push-online", str(port), "1", "guild_update", "11"])
         assert code == 0, output
         first = wait_for_line(receiver, "EVENT")
         assert "server=1" in first and "value=11" in first, first
 
         # A fresh sender starts at event ID 1 too. This must not be mistaken for
         # a retransmission of server 1's event.
-        code, output = run_client(binary, ["push", str(port), "2", "guild_update", "22"])
+        code, output = run_client(binary, ["push-online", str(port), "2", "guild_update", "22"])
         assert code == 0, output
         second = wait_for_line(receiver, "EVENT")
         assert "server=2" in second and "value=22" in second, second
@@ -519,28 +519,28 @@ def test_server_side_deduplicates_per_sender(binary, port):
 
 
 def test_server_side_no_relay(binary, port):
-    """Without a relay the message waits in the queue instead of being lost."""
+    """Without an online relay, the event is dropped rather than queued."""
     code, output = run_client(binary, ["push", str(port), "1", "guild_create", "1"], timeout=30)
     assert "NOT CONNECTED" in output, output
     assert code == 1, output
-    # The event is still queued for the reconnection.
-    assert "id=" in output and "pending=1" in output, output
+    assert "PUSH id=0 pending=0" in output, output
 
 
 def test_server_side_delayed_relay(relay_binary, client_binary, port):
-    """An event queued before the relay exists is sent once it appears."""
+    """An event pushed before connection is dropped, even if relay appears later."""
     sender = subprocess.Popen([client_binary, "push", str(port), "1", "guild_create", "77"],
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     relay = None
     try:
-        assert wait_for_line(sender, "QUEUED", timeout=10).split()[-1] == "pending=1"
-        # The relay appears while the server keeps retrying the connection.
+        pushed = wait_for_line(sender, "PUSH", timeout=10)
+        assert "id=0" in pushed and "pending=0" in pushed, pushed
+        # The relay appears while the server keeps retrying the connection. The
+        # already-dropped event must not be replayed after the handshake.
         relay = Relay(relay_binary, port, password="")
 
         output = sender.communicate(timeout=20)[0].decode(errors="replace")
         assert sender.returncode == 0, output
         assert "CONNECTED" in output, output
-        # Nothing is left waiting: the queued event went over the connection.
         assert "DONE pending=0" in output, output
     finally:
         if sender.poll() is None:

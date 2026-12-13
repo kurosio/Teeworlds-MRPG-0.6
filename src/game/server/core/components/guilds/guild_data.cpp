@@ -10,6 +10,22 @@
 #include <algorithm>
 #include <ranges>
 
+namespace
+{
+	void PublishGuildUpdateAfter(Db::CRequest Request, int WorldID, int GuildID)
+	{
+		Request.Then([WorldID, GuildID](Db::CResultSet&& Result)
+		{
+			if(!Result.Ok())
+			{
+				dbg_msg("guild", "failed to persist guild %d before publishing its update", GuildID);
+				return;
+			}
+			Sync->Push(syncevents::GUILD_UPDATE, WorldID, GuildID);
+		});
+	}
+}
+
 CGS* CGuild::GS() const { return (CGS*)Instance::GameServerPlayer(m_pHouse != nullptr ? m_pHouse->GetWorldID() : INITIALIZER_WORLD_ID); }
 
 CGuild::~CGuild()
@@ -35,12 +51,13 @@ bool CGuild::Upgrade(GuildUpgrade Type)
 	if(m_pBankManager->Spend(Price))
 	{
 		pUpgradeField->m_Value += 1;
-		GuildDb::SaveUpgradeField(m_ID, pUpgradeField->getFieldName(), pUpgradeField->m_Value);
+		PublishGuildUpdateAfter(
+			GuildDb::SaveUpgradeField(m_ID, pUpgradeField->getFieldName(), pUpgradeField->m_Value),
+			GS()->GetWorldID(), m_ID);
 
 		// Add and send a history entry for the upgrade
 		m_pLogger->Add(LOGFLAG_UPGRADES_CHANGES, "'%s' upgraded to %d level", pUpgradeField->getDescription(), pUpgradeField->m_Value);
 		GS()->ChatGuild(m_ID, "'{}' upgraded to {} level", pUpgradeField->getDescription(), pUpgradeField->m_Value);
-		Sync->Push(syncevents::GUILD_UPDATE, GS()->GetWorldID(), m_ID);
 		return true;
 	}
 
@@ -75,7 +92,7 @@ void CGuild::AddExperience(uint64_t Experience)
 	// update table
 	if(rand() % 10 == 2 || UpdateTable)
 	{
-		GuildDb::SaveLevelAndExp(m_ID, m_Level, m_Experience);
+		PublishGuildUpdateAfter(GuildDb::SaveLevelAndExp(m_ID, m_Level, m_Experience), GS()->GetWorldID(), m_ID);
 	}
 }
 
@@ -91,13 +108,12 @@ GuildResult CGuild::SetLeader(int AccountID)
 
 	// implement the leader change
 	m_LeaderUID = AccountID;
-	GuildDb::SaveLeaderUID(m_ID, m_LeaderUID);
+	PublishGuildUpdateAfter(GuildDb::SaveLeaderUID(m_ID, m_LeaderUID), GS()->GetWorldID(), m_ID);
 
 	// send messages
 	const char* pNickNewLeader = Instance::Server()->GetAccountNickname(m_LeaderUID);
 	m_pLogger->Add(LOGFLAG_GUILD_MAIN_CHANGES, "New guild leader '%s'", pNickNewLeader);
 	GS()->ChatGuild(m_ID, "New guild leader '{~}'", pNickNewLeader);
-	Sync->Push(syncevents::GUILD_UPDATE, GS()->GetWorldID(), m_ID);
 	return GuildResult::SUCCESSFUL;
 }
 
@@ -172,7 +188,6 @@ void CGuild::HandleTimePeriod(ETimePeriod Period)
 		m_pMembers->ResetDeposits();
 		GS()->ChatGuild(m_ID, "Membership deposits have been reset.");
 		m_pLogger->Add(LOGFLAG_GUILD_MAIN_CHANGES, "Membership deposits have been reset.");
-		Sync->Push(syncevents::GUILD_UPDATE, GS()->GetWorldID(), m_ID);
 	}
 }
 
@@ -200,10 +215,11 @@ bool CGuild::UpgradeProgression(GuildProgression Type)
 		return false;
 
 	++Field.m_Value;
-	GuildDb::SaveUpgradeField(m_ID, Field.getFieldName(), Field.m_Value);
+	PublishGuildUpdateAfter(
+		GuildDb::SaveUpgradeField(m_ID, Field.getFieldName(), Field.m_Value),
+		GS()->GetWorldID(), m_ID);
 	m_pLogger->Add(LOGFLAG_UPGRADES_CHANGES, "guild progression '%s' upgraded to level %d", It->Name, Field.m_Value);
 	GS()->ChatGuild(m_ID, "Guild progression '{}' reached level {}!", It->Name, Field.m_Value);
-	Sync->Push(syncevents::GUILD_UPDATE, GS()->GetWorldID(), m_ID);
 	return true;
 }
 
@@ -242,8 +258,7 @@ bool CGuild::IsAccountMemberGuild(int AccountID)
 void CGuild::TogglePvP()
 {
 	m_PvPEnabled = !m_PvPEnabled;
-	GuildDb::SavePvPEnabled(m_ID, m_PvPEnabled);
-	Sync->Push(syncevents::GUILD_UPDATE, GS()->GetWorldID(), m_ID);
+	PublishGuildUpdateAfter(GuildDb::SavePvPEnabled(m_ID, m_PvPEnabled), GS()->GetWorldID(), m_ID);
 }
 
 /* -------------------------------------
@@ -256,8 +271,7 @@ CGS* CGuild::CBank::GS() const
 
 void CGuild::CBank::Save() const
 {
-	GuildDb::SaveBank(m_pGuild->GetID(), m_Value.to_string());
-	Sync->Push(syncevents::GUILD_UPDATE, GS()->GetWorldID(), m_pGuild->GetID());
+	PublishGuildUpdateAfter(GuildDb::SaveBank(m_pGuild->GetID(), m_Value.to_string()), GS()->GetWorldID(), m_pGuild->GetID());
 }
 
 void CGuild::CBank::Add(const BigInt& Value)
@@ -360,8 +374,7 @@ GuildResult CGuild::CRank::Rename(std::string NewRank)
 
 	// implement renaming
 	m_pGuild->GetLogger()->Add(LOGFLAG_RANKS_CHANGES, "renamed rank '%s' to '%s'", m_Rank.c_str(), NewRank.c_str());
-	GuildDb::SaveRankName(m_ID, NewRank);
-	Sync->Push(syncevents::GUILD_UPDATE, GS()->GetWorldID(), m_pGuild->GetID());
+	PublishGuildUpdateAfter(GuildDb::SaveRankName(m_ID, NewRank), GS()->GetWorldID(), m_pGuild->GetID());
 	m_Rank = NewRank;
 	return GuildResult::RANK_SUCCESSFUL;
 }
@@ -374,8 +387,7 @@ void CGuild::CRank::ToggleRight(int64_t Right)
 			continue;
 
 		m_Rights ^= Right;
-		GuildDb::SaveRankRights(m_ID, m_Rights);
-		Sync->Push(syncevents::GUILD_UPDATE, GS()->GetWorldID(), m_pGuild->GetID());
+		PublishGuildUpdateAfter(GuildDb::SaveRankRights(m_ID, m_Rights), GS()->GetWorldID(), m_pGuild->GetID());
 		return;
 	}
 }
@@ -502,7 +514,7 @@ void CGuild::CRanksManager::Add(const std::string& Rank, int ClientID)
 		const int InitID = NextRank.HasRows() ? NextRank.GetInt("NextID") : 1;
 
 		// implement the new rank
-		GuildDb::CreateRank(InitID, static_cast<int64_t>(RANKFLAG_RIGHT_DEFAULT), GuildID, Rank);
+		PublishGuildUpdateAfter(GuildDb::CreateRank(InitID, static_cast<int64_t>(RANKFLAG_RIGHT_DEFAULT), GuildID, Rank), pGS->GetWorldID(), GuildID);
 
 		auto* pGuild = pGS->Core()->GuildManager()->GetGuildByID(GuildID);
 		if(!pGuild)
@@ -525,7 +537,6 @@ void CGuild::CRanksManager::Add(const std::string& Rank, int ClientID)
 		// send messages
 		pGS->ChatGuild(GuildID, "New rank is created [{~}]!", Rank.c_str());
 		pGuild->GetLogger()->Add(LOGFLAG_RANKS_CHANGES, "added rank '%s'", Rank.c_str());
-		Sync->Push(syncevents::GUILD_UPDATE, pGS->GetWorldID(), GuildID);
 		Report(GuildResult::RANK_SUCCESSFUL);
 	});
 }
@@ -553,14 +564,13 @@ GuildResult CGuild::CRanksManager::Remove(const std::string& Rank)
 	}
 
 	// implement removal
-	GuildDb::DeleteRank(pRank->GetID());
+	PublishGuildUpdateAfter(GuildDb::DeleteRank(pRank->GetID()), GS()->GetWorldID(), m_pGuild->GetID());
 	m_aRanks.erase(std::find(m_aRanks.begin(), m_aRanks.end(), pRank));
 	delete pRank;
 
 	// send messages
 	GS()->ChatGuild(m_pGuild->GetID(), "Rank '{~}' successfully delete", Rank.c_str());
 	m_pGuild->GetLogger()->Add(LOGFLAG_RANKS_CHANGES, "removed rank '%s'", Rank.c_str());
-	Sync->Push(syncevents::GUILD_UPDATE, GS()->GetWorldID(), m_pGuild->GetID());
 	return GuildResult::RANK_SUCCESSFUL;
 }
 

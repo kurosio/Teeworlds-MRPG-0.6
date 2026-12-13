@@ -86,13 +86,13 @@ bool CServerSync::IsValidEventName(const char* pEvent)
 
 int CServerSync::Push(const char* pEvent, int WorldID, int Value)
 {
-	if(!Enabled() || WorldID < 0 || !IsValidEventName(pEvent))
+	if(!Enabled() || m_State != EState::ONLINE || WorldID < 0 || !IsValidEventName(pEvent))
 		return 0;
 
 	const int ID = NextMessageID();
 
-	// Queued even while the relay is unreachable: the messages are sent as soon
-	// as the connection is back, so a relay restart does not lose the events.
+	// The event is queued only while online for non-blocking socket output. If
+	// the connection drops before it is written, Disconnect() discards it.
 	const std::string Payload = relay::BuildJson({
 		{"id", ID},
 		{"event", pEvent},
@@ -181,8 +181,7 @@ void CServerSync::EnsureConnection()
 	m_ConnectStartTime = Now;
 	m_LastRecvTime = Now;
 
-	// The handshake has to be the first frame of the connection, even when
-	// events were already queued while the relay was unreachable.
+	// The handshake has to be the first frame of every connection.
 	const std::string Payload = relay::BuildJson({
 		{"protocol", relay::PROTOCOL_VERSION},
 		{"server_id", g_Config.m_SvSyncServerID},
@@ -218,13 +217,11 @@ void CServerSync::Disconnect(const char* pReason)
 
 	m_State = EState::OFFLINE;
 	m_Reader.Reset();
-	// The frames of the broken connection are re-sent on the next one, and
-	// receivers drop retransmissions by (sender ID, message ID).
+	// Events are notifications, not durable messages: any bytes that were not
+	// fully written before the disconnect are lost and are never replayed.
 	m_SendBuffer.clear();
 	m_InFlight = 0;
-	m_Pending.erase(std::remove_if(m_Pending.begin(), m_Pending.end(), [](const SPendingMessage& Message) {
-		return Message.Type == relay::EMsg::HELLO;
-	}), m_Pending.end());
+	m_Pending.clear();
 	m_LastRecvTime = 0;
 	m_ConnectStartTime = 0;
 }
@@ -263,7 +260,7 @@ void CServerSync::UpdateConnection()
 	if(m_State == EState::OFFLINE)
 		return;
 
-	// Reads also tell whether the non-blocking connect has finished.
+	// Reads complete the handshake and deliver events.
 	ReadSocket();
 	if(m_State == EState::OFFLINE)
 		return;
@@ -307,12 +304,7 @@ void CServerSync::ReadSocket()
 {
 	const relay::SStreamRead Read = relay::Receive(m_Socket, m_Reader);
 	if(Read.Bytes > 0)
-	{
 		m_LastRecvTime = relay::NowMs();
-		// The relay accepted the connection; the first frame it sends is the
-		// answer to the handshake, handled like any other.
-		m_State = EState::ONLINE;
-	}
 
 	if(m_Reader.Error())
 	{
@@ -367,14 +359,6 @@ void CServerSync::FlushSocket()
 		return;
 	}
 
-	// A successful write means the TCP handshake is done; the relay answers the
-	// HELLO frame on its own.
-	if(Write.Bytes > 0 && m_State == EState::CONNECTING)
-	{
-		m_State = EState::ONLINE;
-		m_LastRecvTime = relay::NowMs();
-	}
-
 	// Everything is on the wire, the messages are not needed any more.
 	if(m_SendBuffer.empty() && m_InFlight > 0)
 	{
@@ -416,6 +400,9 @@ void CServerSync::HandleFrame(relay::EMsg Type, const std::string& Payload)
 
 void CServerSync::HandleWelcome(const std::string& Payload)
 {
+	m_State = EState::ONLINE;
+	m_LastRecvTime = relay::NowMs();
+
 	nlohmann::json Json;
 	const bool Parsed = relay::ParseJson(Payload, Json);
 	const int Peers = Parsed && Json.contains("peers") && Json["peers"].is_array() ? (int)Json["peers"].size() : 0;

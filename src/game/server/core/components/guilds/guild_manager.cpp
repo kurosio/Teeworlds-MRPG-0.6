@@ -1374,29 +1374,42 @@ void CGuildManager::Create(CPlayer* pPlayer, const char* pGuildName) const
 			const int LeaderUID = pPlayer->Account()->GetID();
 			const std::string MembersData = R"({"members":[{"id":)" + std::to_string(LeaderUID) + R"(,"rank_id":0,"deposit":"0"}]})";
 
-			// the guild is written together with its default rank, so a later load
-			// never has to create a rank while it reads
-			GuildDb::CreateGuild(InitID, Name, LeaderUID, MembersData);
-			GuildDb::ReadNextRankID()
-				.Then([pContext, InitID, Name, LeaderUID, MembersData](Db::CResultSet&& NextRank)
+			// Persist the guild row and its rank sequentially. The create event must
+			// not reach receivers until both parent-database writes have committed.
+			GuildDb::CreateGuild(InitID, Name, LeaderUID, MembersData)
+				.Then([pContext, InitID, Name, LeaderUID, MembersData](Db::CResultSet&& CreatedGuild)
 			{
-				auto* pPlayer = pContext->GetPlayer();
-				if(!pPlayer)
+				if(!CreatedGuild.Ok())
 					return;
 
-				auto* pGS = pContext->GS();
-				const int RankID = NextRank.HasRows() ? NextRank.GetInt("NextID") : 1;
-				GuildDb::CreateRank(RankID, static_cast<int64_t>(RANKFLAG_RIGHT_DEFAULT), InitID, DEFAULT_GUILD_RANK_NAME);
+				GuildDb::ReadNextRankID()
+					.Then([pContext, InitID, Name, LeaderUID, MembersData](Db::CResultSet&& NextRank)
+				{
+					if(!NextRank.Ok())
+						return;
 
-				// implement creation and add to the world
-				CGuild* pGuild = CGuild::CreateElement(InitID);
-				const std::string Members = MembersData;
-				pGuild->Init(Name, Members, RankID, 1, 0, 0, LeaderUID, 0, -1, nullptr);
-				pPlayer->Account()->ReinitializeGuild();
+					const int RankID = NextRank.HasRows() ? NextRank.GetInt("NextID") : 1;
+					GuildDb::CreateRank(RankID, static_cast<int64_t>(RANKFLAG_RIGHT_DEFAULT), InitID, DEFAULT_GUILD_RANK_NAME)
+						.Then([pContext, InitID, Name, LeaderUID, MembersData, RankID](Db::CResultSet&& CreatedRank)
+					{
+						if(!CreatedRank.Ok())
+							return;
+						auto* pPlayer = pContext->GetPlayer();
+						auto* pGS = pContext->GS();
 
-				Sync->Push(syncevents::GUILD_CREATE, pGS->GetWorldID(), InitID);
-				pGS->Chat(-1, "New guilds '{~}' have been created!", Name.c_str());
-				pPlayer->m_VotesData.UpdateVotesIf(MENU_MAIN);
+						// implement creation and add it to the world only after both
+						// shared rows are committed.
+						CGuild* pGuild = CGuild::CreateElement(InitID);
+						pGuild->Init(Name, MembersData, RankID, 1, 0, 0, LeaderUID, 0, -1, nullptr);
+						if(pPlayer)
+							pPlayer->Account()->ReinitializeGuild();
+
+						Sync->Push(syncevents::GUILD_CREATE, pGS->GetWorldID(), InitID);
+						pGS->Chat(-1, "New guilds '{~}' have been created!", Name.c_str());
+						if(pPlayer)
+							pPlayer->m_VotesData.UpdateVotesIf(MENU_MAIN);
+					});
+				});
 			});
 		});
 	});
@@ -1427,12 +1440,34 @@ void CGuildManager::Disband(GuildIdentifier ID) const
 	Mail.Send();
 	GS()->Chat(-1, "The '{~}' guild has been disbanded.", pGuild->GetName());
 
-	// remove all related guild data
-	GuildDb::DeleteInvitesOfGuild(pGuild->GetID());
-	GuildDb::DeleteHistoryOfGuild(pGuild->GetID());
-	GuildDb::DeleteRanksOfGuild(pGuild->GetID());
-	GuildDb::DeleteGuild(pGuild->GetID());
-	Sync->Push(syncevents::GUILD_DISBAND, GS()->GetWorldID(), pGuild->GetID());
+	// Remove shared rows sequentially and publish only after the parent database
+	// confirms the guild row is gone.
+	const int GuildID = pGuild->GetID();
+	const int WorldID = GS()->GetWorldID();
+	GuildDb::DeleteInvitesOfGuild(GuildID).Then([GuildID, WorldID](Db::CResultSet&& Invites)
+	{
+		if(!Invites.Ok())
+			return;
+		GuildDb::DeleteHistoryOfGuild(GuildID).Then([GuildID, WorldID](Db::CResultSet&& History)
+		{
+			if(!History.Ok())
+				return;
+			GuildDb::DeleteRanksOfGuild(GuildID).Then([GuildID, WorldID](Db::CResultSet&& Ranks)
+			{
+				if(!Ranks.Ok())
+					return;
+				GuildDb::DeleteGuild(GuildID).Then([GuildID, WorldID](Db::CResultSet&& Guild)
+				{
+					if(!Guild.Ok())
+					{
+						dbg_msg("guild", "failed to delete guild %d before publishing disband", GuildID);
+						return;
+					}
+					Sync->Push(syncevents::GUILD_DISBAND, WorldID, GuildID);
+				});
+			});
+		});
+	});
 
 	// erase guild from server
 	delete pGuild;

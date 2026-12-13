@@ -21,8 +21,8 @@
  * their database, by the ID in the event).
  *
  * The connection never blocks the game thread: OnTick() moves bytes in and out
- * of a non-blocking socket and returns immediately. Messages survive a broken or
- * missing connection, they are sent as soon as it exists.
+ * of a non-blocking socket and returns immediately. Events are best-effort and
+ * are dropped when no relay connection is online or a connection breaks.
  *
  * Typical use, from a game component:
  *   Sync->Push(syncevents::GUILD_CREATE, GS()->GetWorldID(), GuildID);
@@ -49,8 +49,8 @@ namespace syncevents
 
 class CServerSync
 {
-	// Bounded memory: the queue of unsent messages, the cache of handled message
-	// IDs of the other servers, and the accepted length of an event name.
+	// Bounded memory: the active connection's output queue, the cache of handled
+	// message IDs of other servers, and the accepted length of an event name.
 	static constexpr size_t MAX_PENDING = 10000;
 	static constexpr size_t MAX_PROCESSED_CACHE = 8192;
 	static constexpr int MAX_EVENT_NAME_LENGTH = 64;
@@ -86,9 +86,8 @@ public:
 	void SetEventCallback(EventCallback Fn) { m_EventCallback = std::move(Fn); }
 	void SetLocalizationHashProvider(LocalizationHashProvider Fn) { m_LocalizationHashProvider = std::move(Fn); }
 
-	// Queues an event for the other game servers and returns its ID, or 0 when
-	// the event was not queued (disabled, invalid name or the queue is full).
-	// Without a relay connection the event is kept until the reconnection.
+	// Sends a best-effort event to the other game servers and returns its ID, or
+	// 0 when it cannot be sent (disabled, invalid name or relay not online).
 	int Push(const char* pEvent, int WorldID, int Value);
 
 	// Connects, sends and receives the pending messages once.
@@ -96,7 +95,7 @@ public:
 
 	bool IsConnected() const { return m_State == EState::ONLINE; }
 
-	// Number of messages waiting for a working connection.
+	// Number of messages waiting in the active connection's non-blocking output queue.
 	size_t PendingCount() const { return m_Pending.size(); }
 
 private:
@@ -151,9 +150,8 @@ private:
 	NETSOCKET m_Socket = nullptr;
 	relay::CFrameReader m_Reader;
 
-	// Outgoing: m_Pending is the queue, the front m_InFlight messages are already
-	// copied into m_SendBuffer. They are only removed from the queue once the
-	// buffer is on the wire, so a failed connection keeps the events.
+	// Outgoing bytes for the current connection only. m_InFlight messages are
+	// copied into m_SendBuffer; Disconnect() discards both rather than replaying.
 	std::deque<SPendingMessage> m_Pending;
 	std::string m_SendBuffer;
 	size_t m_InFlight = 0;
