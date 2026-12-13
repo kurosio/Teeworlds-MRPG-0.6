@@ -1,85 +1,131 @@
-# MariaDB for MRPG: configuration and recommendations
+# MariaDB for MRPG: installation and configuration
 
-## 1. Recommended MariaDB settings
+The project uses two MariaDB profiles. They differ on purpose — follow the
+guide for the machine you are setting up:
 
-```ini
-[mysqld]
-# Basic Network Settings
-bind-address = 127.0.0.1
-port = 3306
-skip-name-resolve = 1
+| | Game server (this file) | Central server |
+|---|---|---|
+| Stores | `mrpg_local` of this game server; in development `mrpg_shared` may sit here too | `mrpg_shared` of every game server; Editor Studio connects here |
+| Listens on | `127.0.0.1` | `0.0.0.0`, restricted by the firewall |
+| Guide | below | [Teeworlds-MRPG-0.6-Web README, section 3](https://github.com/kurosio/Teeworlds-MRPG-0.6-Web#3-mariadb-for-the-game-database) |
 
-# Encoding
-character-set-server = utf8mb4
-collation-server = utf8mb4_unicode_ci
+Install in this order — each step assumes the previous one is done:
 
-# InnoDB (profile for a game server)
-innodb_buffer_pool_size = 1G
-innodb_log_file_size = 256M
-innodb_flush_log_at_trx_commit = 2
-innodb_flush_method = O_DIRECT
-innodb_file_per_table = 1
+1. **Install MariaDB** (10.6 or newer, 11.4 LTS recommended) — [§1](#1-install-mariadb-ubuntudebian).
+2. **Apply the game-server settings** (`60-mrpg.cnf`) and restart — [§2](#2-recommended-settings-for-the-game-server).
+3. **Create the schemas and accounts** — [§3](#3-databases-and-users-for-mrpg).
+4. **Import the dumps** (`mrpg_shared.sql`, then `mrpg_local.sql`) — [§3](#3-databases-and-users-for-mrpg).
+5. **Point the server at both endpoints** (`sv_sql_*` in `autoexec_server.cfg`) and start it — [§4](#4-shared-and-local-databases).
 
-# Connections
-max_connections = 200
-thread_cache_size = 100
+## 1. Install MariaDB (Ubuntu/Debian)
 
-# Timetables / Schedules
-tmp_table_size = 64M
-max_heap_table_size = 64M
-sort_buffer_size = 2M
-join_buffer_size = 2M
+The version in the distribution repositories is usually older but works; the
+official repository is recommended to get 11.4 LTS:
 
-# Logs
-slow_query_log = 1
-slow_query_log_file = /var/log/mysql/mariadb-slow.log
-long_query_time = 1
+```bash
+sudo apt-get update
+sudo apt-get install -y curl ca-certificates
+
+curl -LsS https://r.mariadb.com/downloads/mariadb_repo_setup -o /tmp/mariadb_repo_setup
+sudo bash /tmp/mariadb_repo_setup --mariadb-server-version=11.4
+
+sudo apt-get update
+sudo apt-get install -y mariadb-server mariadb-client mariadb-backup
 ```
 
-## 2. Applying the configuration (Ubuntu, Debian)
+```bash
+sudo systemctl enable --now mariadb
+mariadb --version                        # 11.4.x
+sudo mariadb-secure-installation         # remove anonymous users, test DB, remote root
+```
 
-1. Create a separate configuration file for the game mode:
+- Answer `Y` to every question of `mariadb-secure-installation`, except *Change
+  the root password* if root already has one. Root then stays available through
+  the unix socket (`sudo mariadb`), which is what the checks below use.
+- Do not create databases yet: the server default collation must be set first
+  (§2), so that new schemas match the dumps.
 
-   ```bash
-   sudo tee /etc/mysql/mariadb.conf.d/60-mrpg.cnf >/dev/null <<'CNF'
-   [mysqld]
-   bind-address = 127.0.0.1
-   port = 3306
-   skip-name-resolve = 1
-   character-set-server = utf8mb4
-   collation-server = utf8mb4_unicode_ci
-   innodb_buffer_pool_size = 1G
-   innodb_log_file_size = 256M
-   innodb_flush_log_at_trx_commit = 2
-   innodb_flush_method = O_DIRECT
-   innodb_file_per_table = 1
-   max_connections = 200
-   thread_cache_size = 100
-   tmp_table_size = 64M
-   max_heap_table_size = 64M
-   sort_buffer_size = 2M
-   join_buffer_size = 2M
-   slow_query_log = 1
-   slow_query_log_file = /var/log/mysql/mariadb-slow.log
-   long_query_time = 1
-   CNF
-   ```
+## 2. Recommended settings for the game server
 
-2. Check the syntax and restart MariaDB:
+Do not edit the distribution's `50-server.cnf`. Add one dedicated file, so a
+package update cannot overwrite your values. This is the **game-server
+profile**: the database is reached only from this machine. The central server
+(which must accept the game servers and the studio container) uses another
+profile — `bind-address = 0.0.0.0` and the studio grants — see section 3 of the
+[Teeworlds-MRPG-0.6-Web README](https://github.com/kurosio/Teeworlds-MRPG-0.6-Web#3-mariadb-for-the-game-database).
 
-   ```bash
-   sudo mariadbd --help >/dev/null
-   sudo systemctl restart mariadb
-   sudo systemctl status mariadb --no-pager
-   ```
+```bash
+sudo tee /etc/mysql/mariadb.conf.d/60-mrpg.cnf >/dev/null <<'CNF'
+[mysqld]
+# Network: the game server reaches this MariaDB from this machine only
+# (sv_sql_local_* = 127.0.0.1).
+bind-address            = 127.0.0.1
+port                    = 3306
+skip-name-resolve       = 1
 
-3. Check the values in use:
+# Encoding: the dumps' tables are utf8mb4 (two tables of mrpg_local are
+# latin1). Keep the server default equal to the dumps and do not convert
+# imported tables.
+character-set-server    = utf8mb4
+collation-server        = utf8mb4_general_ci
 
-   ```bash
-   mysql -u root -p -e "SHOW VARIABLES LIKE 'innodb_buffer_pool_size';"
-   mysql -u root -p -e "SHOW VARIABLES LIKE 'max_connections';"
-   mysql -u root -p -e "SHOW VARIABLES LIKE 'character_set_server';"
-   ```
+# InnoDB: 50–70 % of RAM on a dedicated DB host. The per-server local schema
+# is small, so 512M is enough; raise it (1G per ~2 GB of RAM, up to 50–70 %)
+# if mrpg_shared also runs on this host. Larger than available RAM prevents
+# MariaDB from starting; on a 512 MB VPS use 256M.
+innodb_buffer_pool_size = 512M
+innodb_log_file_size    = 256M
+innodb_flush_log_at_trx_commit = 2
+innodb_flush_method     = O_DIRECT
+innodb_file_per_table   = 1
+innodb_io_capacity      = 400
+
+# Connections: one game server opens sv_sql_pool_size (3) +
+# sv_sql_local_pool_size (1–2) connections. 100 covers several game servers
+# on one host plus maintenance.
+max_connections         = 100
+thread_cache_size       = 50
+table_open_cache        = 2000
+
+# Temporary tables and sorting
+tmp_table_size          = 64M
+max_heap_table_size     = 64M
+sort_buffer_size        = 2M
+join_buffer_size        = 2M
+
+# Room for `mysql < mrpg_shared.sql` on a development host
+max_allowed_packet      = 64M
+
+# Diagnostics
+slow_query_log          = 1
+slow_query_log_file     = /var/log/mysql/mariadb-slow.log
+long_query_time         = 1
+CNF
+```
+
+Apply and verify:
+
+```bash
+sudo mariadbd --help >/dev/null            # reads every config file; shows a bad value
+sudo systemctl restart mariadb
+sudo systemctl status mariadb --no-pager
+
+sudo mariadb -e "SHOW VARIABLES LIKE 'innodb_buffer_pool_size';
+                 SHOW VARIABLES LIKE 'max_connections';
+                 SHOW VARIABLES LIKE 'character_set_server';
+                 SHOW VARIABLES LIKE 'collation_server';
+                 SHOW VARIABLES LIKE 'bind_address';
+                 SHOW VARIABLES LIKE 'sql_mode';"
+```
+
+- `innodb_buffer_pool_size` accepts size suffixes (`1G`, `256M`) since MariaDB 10.2.
+- Keep the default `sql_mode` (strict). The game relies on MariaDB rejecting
+  truncated values: with a non-strict mode an overlong JSON or nickname is
+  silently cut and fails to parse on every read. Do not change
+  `NO_ZERO_DATE` / `NO_AUTO_VALUE_ON_ZERO` globally.
+- Never enable `lower_case_table_names` on an existing database: MariaDB refuses
+  to start if it differs from the value the data directory was created with, and
+  the table names of the game are case-sensitive.
 
 ## 3. Databases and users for MRPG
 
@@ -98,19 +144,28 @@ For a development setup both endpoints may be on one MariaDB host, but they rema
 schemas, endpoint configurations and pools. Production deployments should point the remote
 endpoint at the shared database host and the local endpoint at `127.0.0.1`.
 
-### 1. Create the databases
+### Create the databases
+
+On the central server only `mrpg_shared` is created (section 3 of the
+[Web README](https://github.com/kurosio/Teeworlds-MRPG-0.6-Web#3-mariadb-for-the-game-database));
+on a game server only `mrpg_local` — except in development, when both schemas
+live on this host:
 
 ```sql
 CREATE DATABASE IF NOT EXISTS mrpg_shared
   CHARACTER SET utf8mb4
-  COLLATE utf8mb4_unicode_ci;
+  COLLATE utf8mb4_general_ci;
 
 CREATE DATABASE IF NOT EXISTS mrpg_local
   CHARACTER SET utf8mb4
-  COLLATE utf8mb4_unicode_ci;
+  COLLATE utf8mb4_general_ci;
 ```
 
-### 2. Create the users
+- `utf8mb4_general_ci` is the collation of the dump's tables: keep the schema
+  default equal to it and do not "fix" the collation of imported tables. A mix
+  of server-wide collations shows up as `Illegal mix of collations`.
+
+### Create the users
 
 ```sql
 -- Run on the remote MariaDB; restrict the host to the game server's address.
@@ -123,11 +178,20 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON mrpg_local.* TO 'mrpg_local'@'127.0.0.1'
 FLUSH PRIVILEGES;
 ```
 
-### 3. Import the dumps
+- With `skip-name-resolve = 1` (§2) the game server arrives by IP: keep the
+  `@'127.0.0.1'` grant — a `@'localhost'` grant does not apply to it.
+- Do not use `root` for the game server; `mariadb-secure-installation` disables
+  remote root login anyway.
+
+### Import the dumps
+
+The dumps are in the root of this repository. Import `mrpg_shared.sql` on the
+central server (or on this host in development) and `mrpg_local.sql` on each
+game server's own MariaDB — one local schema per server (`mrpg_local`,
+`mrpg_local_eu`, `mrpg_local_us`, …):
 
 ```bash
 mysql -u root -p mrpg_shared < mrpg_shared.sql
-# on the game server's own MariaDB, one per server: mrpg_local_eu, mrpg_local_us, ...
 mysql -u root -p mrpg_local < mrpg_local.sql
 ```
 
@@ -203,7 +267,7 @@ sv_sql_local_port "3306"
 sv_sql_local_login "mrpg_local"
 sv_sql_local_password "CHANGE_ME_LOCAL_PASSWORD"
 sv_sql_local_database "mrpg_local"
-sv_sql_local_pool_size 1
+sv_sql_local_pool_size 2
 sv_sql_local_use_tls 0
 ```
 
@@ -230,9 +294,7 @@ At startup the server opens and checks both databases. It does not start if:
 
 ### Moving an existing database to two databases
 
-The current server routes exactly these six tables to the local database: `tw_groups`,
-`tw_guilds_decorations`, `tw_guilds_history`, `tw_guilds_invites`, `tw_houses_decorations`, and
-`tw_links`. This list is version-specific; older instructions that move `tw_guilds`, auction,
+The current server routes exactly these six tables to the local database: `tw_groups`, `tw_guilds_decorations`, `tw_guilds_history`, `tw_guilds_invites`, `tw_houses_decorations`, and `tw_links`. This list is version-specific; older instructions that move `tw_guilds`, auction,
 rank, or war tables describe an earlier schema and must not be followed for this version.
 `tw_guilds` and the other unlisted tables stay in the shared database.
 
