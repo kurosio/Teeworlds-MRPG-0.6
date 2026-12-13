@@ -142,7 +142,7 @@ private:
 	int NextMessageID();
 	// Returns true when the message was already handled. Otherwise it is added
 	// to the bounded cache.
-	bool IsDuplicate(int RequestID);
+	bool IsDuplicate(int ServerID, int RequestID);
 
 	EventCallback m_EventCallback;
 	LocalizationHashProvider m_LocalizationHashProvider;
@@ -172,8 +172,8 @@ private:
 	std::string m_LastDisconnectReason;
 	int64_t m_LastDisconnectLogTime = 0;
 
-	// IDs of the handled messages of the other servers, oldest first.
-	std::deque<int> m_ProcessedOrder;
+	// Handled (sender, message ID) pairs, oldest first. IDs are only unique per sender.
+	std::deque<std::pair<int, int>> m_ProcessedOrder;
 };
 
 // The game has exactly one connection: Sync->Push(...), Sync->OnTick().

@@ -218,8 +218,8 @@ void CServerSync::Disconnect(const char* pReason)
 
 	m_State = EState::OFFLINE;
 	m_Reader.Reset();
-	// The frames of the broken connection are re-sent on the next one, the
-	// receivers drop the duplicates by the message id.
+	// The frames of the broken connection are re-sent on the next one, and
+	// receivers drop retransmissions by (sender ID, message ID).
 	m_SendBuffer.clear();
 	m_InFlight = 0;
 	m_Pending.erase(std::remove_if(m_Pending.begin(), m_Pending.end(), [](const SPendingMessage& Message) {
@@ -477,7 +477,7 @@ void CServerSync::HandleEvent(const std::string& Payload)
 		return;
 
 	// Our own event came back, or it was already handled.
-	if(Req.ServerID == g_Config.m_SvSyncServerID || IsDuplicate(Req.ID))
+	if(Req.ServerID == g_Config.m_SvSyncServerID || IsDuplicate(Req.ServerID, Req.ID))
 		return;
 
 	if(!m_EventCallback)
@@ -499,16 +499,17 @@ void CServerSync::HandleEvent(const std::string& Payload)
 	}
 }
 
-bool CServerSync::IsDuplicate(int RequestID)
+bool CServerSync::IsDuplicate(int ServerID, int RequestID)
 {
-	const auto It = std::find(m_ProcessedOrder.begin(), m_ProcessedOrder.end(), RequestID);
+	const std::pair<int, int> Key{ ServerID, RequestID };
+	const auto It = std::find(m_ProcessedOrder.begin(), m_ProcessedOrder.end(), Key);
 	if(It != m_ProcessedOrder.end())
 		return true;
 
-	// Bounded memory: the oldest ID is forgotten first. A duplicate that arrives
-	// later than the cache can remember is handled by the idempotent handlers.
+	// Message IDs are generated independently by each sender, so deduplicate the
+	// pair rather than the ID alone. Old pairs are forgotten in a bounded cache.
 	if(m_ProcessedOrder.size() >= MAX_PROCESSED_CACHE)
 		m_ProcessedOrder.pop_front();
-	m_ProcessedOrder.push_back(RequestID);
+	m_ProcessedOrder.push_back(Key);
 	return false;
 }

@@ -496,6 +496,28 @@ def test_server_side(binary, port):
         receiver.wait()
 
 
+def test_server_side_deduplicates_per_sender(binary, port):
+    """Equal message IDs from different game servers are independent events."""
+    receiver = start_client(binary, ["listen", str(port), "3", "5"])
+    try:
+        assert wait_for_line(receiver, "CONNECTED") == "CONNECTED"
+
+        code, output = run_client(binary, ["push", str(port), "1", "guild_update", "11"])
+        assert code == 0, output
+        first = wait_for_line(receiver, "EVENT")
+        assert "server=1" in first and "value=11" in first, first
+
+        # A fresh sender starts at event ID 1 too. This must not be mistaken for
+        # a retransmission of server 1's event.
+        code, output = run_client(binary, ["push", str(port), "2", "guild_update", "22"])
+        assert code == 0, output
+        second = wait_for_line(receiver, "EVENT")
+        assert "server=2" in second and "value=22" in second, second
+    finally:
+        receiver.kill()
+        receiver.wait()
+
+
 def test_server_side_no_relay(binary, port):
     """Without a relay the message waits in the queue instead of being lost."""
     code, output = run_client(binary, ["push", str(port), "1", "guild_create", "1"], timeout=30)
@@ -619,6 +641,8 @@ def main(argv):
 
     # The game server side, with the real CServerSync.
     report("server side: event through the relay", lambda port: test_server_side(client, port), password="")
+    report("server side: deduplicate IDs per sender",
+           lambda port: test_server_side_deduplicates_per_sender(client, port), password="")
     report("server side: no relay", lambda port: test_server_side_no_relay(client, port), needs_relay=False)
     report("server side: relay started later",
            lambda port: test_server_side_delayed_relay(binary, client, port), needs_relay=False)
