@@ -64,6 +64,16 @@ namespace GuildDb
 			pField = "ChairLevel";
 		else if(FieldName == "DecorationSlots")
 			pField = "DecorationSlots";
+		else if(FieldName == "QuestExperienceLevel")
+			pField = "QuestExperienceLevel";
+		else if(FieldName == "QuestGoldLevel")
+			pField = "QuestGoldLevel";
+		else if(FieldName == "MobDropChanceLevel")
+			pField = "MobDropChanceLevel";
+		else if(FieldName == "FarmGrowthLevel")
+			pField = "FarmGrowthLevel";
+		else if(FieldName == "GuildExperienceLevel")
+			pField = "GuildExperienceLevel";
 		return Db::Query(KIND_GUILDS, fmt_default("UPDATE tw_guilds SET {} = ? WHERE ID = ?", pField),
 			Db::Bind(Value, GuildID));
 	}

@@ -66,6 +66,12 @@ int CGuildHouse::GetMaxDecorationSlots() const
 	return m_pGuild ? m_pGuild->GetUpgrades().getRef<int>((int)GuildUpgrade::DecorationSlots) : 0;
 }
 
+int CGuildHouse::GetFarmRespawnSeconds() const
+{
+	const int GrowthLevel = m_pGuild ? m_pGuild->GetProgressionLevel(GuildProgression::FarmGrowth) : 0;
+	return maximum(1, GUILD_FARM_RESPAWN_SECONDS - GUILD_FARM_RESPAWN_REDUCTION_PER_LEVEL * GrowthLevel);
+}
+
 int CGuildHouse::GetRentPrice() const
 {
 	const auto DoorCount = (int)GetDoorManager()->GetContainer().size();

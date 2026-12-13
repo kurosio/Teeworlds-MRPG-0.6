@@ -7,6 +7,9 @@
 #include <game/server/core/components/mails/mail_wrapper.h>
 #include <game/server/core/components/guilds/guild_manager.h>
 
+#include <algorithm>
+#include <ranges>
+
 CGS* CGuild::GS() const { return (CGS*)Instance::GameServerPlayer(m_pHouse != nullptr ? m_pHouse->GetWorldID() : INITIALIZER_WORLD_ID); }
 
 CGuild::~CGuild()
@@ -171,6 +174,37 @@ void CGuild::HandleTimePeriod(ETimePeriod Period)
 		m_pLogger->Add(LOGFLAG_GUILD_MAIN_CHANGES, "Membership deposits have been reset.");
 		Sync->Push(syncevents::GUILD_UPDATE, GS()->GetWorldID(), m_ID);
 	}
+}
+
+int CGuild::GetProgressionLevel(GuildProgression Type) const
+{
+	return m_UpgradesData.getRef<int>((size_t)Type);
+}
+
+int CGuild::GetProgressionPrice(GuildProgression Type) const
+{
+	return (GetProgressionLevel(Type) + 1) * g_Config.m_SvGuildLowUpgradePrice;
+}
+
+bool CGuild::UpgradeProgression(GuildProgression Type)
+{
+	const auto It = std::ranges::find_if(s_aGuildProgressions, [Type](const GuildProgressionInfo& Info)
+	{
+		return Info.Type == Type;
+	});
+	if(It == s_aGuildProgressions.end())
+		return false;
+
+	auto& Field = m_UpgradesData.getField<int>((size_t)Type);
+	if(Field.m_Value >= GUILD_PROGRESSION_MAX_LEVEL || !m_pBankManager->Spend(GetProgressionPrice(Type)))
+		return false;
+
+	++Field.m_Value;
+	GuildDb::SaveUpgradeField(m_ID, Field.getFieldName(), Field.m_Value);
+	m_pLogger->Add(LOGFLAG_UPGRADES_CHANGES, "guild progression '%s' upgraded to level %d", It->Name, Field.m_Value);
+	GS()->ChatGuild(m_ID, "Guild progression '{}' reached level {}!", It->Name, Field.m_Value);
+	Sync->Push(syncevents::GUILD_UPDATE, GS()->GetWorldID(), m_ID);
+	return true;
 }
 
 int CGuild::GetUpgradePrice(GuildUpgrade Type)

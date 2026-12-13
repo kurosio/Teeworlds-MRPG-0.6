@@ -12,6 +12,7 @@
 #include <components/achievements/achievement_data.h>
 #include <components/inventory/inventory_manager.h>
 #include <components/guilds/guild_manager.h>
+#include <components/guilds/guild_data.h>
 #include <components/worlds/world_manager.h>
 #include <tools/db_async_context.h>
 
@@ -471,10 +472,11 @@ void CAccountData::AddExperience(uint64_t Value, bool ApplyMultipliers) const
 		GS()->Core()->WorldManager()->NotifyUnlockedZonesByLeveling(pPlayer);
 	}
 
-	// add experience to the guild
+	// Each guild progression level adds one guild XP to experience awards.
 	if(HasGuild())
 	{
-		m_pGuildData->AddExperience(1);
+		const auto GuildExperience = 1 + m_pGuildData->GetProgressionLevel(GuildProgression::GuildExperience);
+		m_pGuildData->AddExperience(GuildExperience);
 	}
 }
 

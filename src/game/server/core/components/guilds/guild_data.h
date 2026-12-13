@@ -68,6 +68,36 @@ enum class GuildUpgrade : size_t
 	DecorationSlots = 3,                 // Upgrade additional decoration slots
 };
 
+// Guild-wide progression tracks (stored in tw_guilds).
+enum class GuildProgression : size_t
+{
+	QuestExperience = 4,
+	QuestGold = 5,
+	MobDropChance = 6,
+	FarmGrowth = 7,
+	GuildExperience = 8,
+};
+
+inline constexpr int GUILD_PROGRESSION_MAX_LEVEL = 4;
+inline constexpr int GUILD_FARM_RESPAWN_SECONDS = 20;
+inline constexpr int GUILD_FARM_RESPAWN_REDUCTION_PER_LEVEL = 2;
+
+struct GuildProgressionInfo
+{
+	GuildProgression Type;
+	const char* Name;
+	const char* Branch;
+};
+
+inline constexpr std::array<GuildProgressionInfo, 5> s_aGuildProgressions
+{ {
+	{ GuildProgression::QuestExperience, "More experience from quests", "Money & progress" },
+	{ GuildProgression::QuestGold, "More gold from quests", "Money & progress" },
+	{ GuildProgression::MobDropChance, "Better chance for drops from mobs", "Money & progress" },
+	{ GuildProgression::FarmGrowth, "More farm growth speed", "Guild life" },
+	{ GuildProgression::GuildExperience, "More guild experience gain", "Guild life" },
+} };
+
 // Flags for tracking guild activity logs
 enum GuildActivityLogFlags
 {
@@ -101,9 +131,11 @@ enum GuildRankRights
 	RANKFLAG_RIGHT_HOUSE_VISITORS = 1 << 8,
 	RANKFLAG_RIGHT_HOUSE_DECORATIONS = 1 << 9,
 	RANKFLAG_RIGHT_HOUSE_UPGRADES = 1 << 10,
+	RANKFLAG_RIGHT_GUILD_PROGRESSION = 1 << 11,
 	RANKFLAG_RIGHT_FULL = RANKFLAG_RIGHT_WITHDRAW_GOLD | RANKFLAG_RIGHT_KICK_MEMBERS | RANKFLAG_RIGHT_ACCEPT_DENY_MEMBERS
 	| RANKFLAG_RIGHT_HOUSE_BUY | RANKFLAG_RIGHT_HOUSE_SELL | RANKFLAG_RIGHT_HOUSE_RENT | RANKFLAG_RIGHT_HOUSE_DOORS
-	| RANKFLAG_RIGHT_HOUSE_FARMS | RANKFLAG_RIGHT_HOUSE_VISITORS | RANKFLAG_RIGHT_HOUSE_DECORATIONS | RANKFLAG_RIGHT_HOUSE_UPGRADES
+	| RANKFLAG_RIGHT_HOUSE_FARMS | RANKFLAG_RIGHT_HOUSE_VISITORS | RANKFLAG_RIGHT_HOUSE_DECORATIONS
+	| RANKFLAG_RIGHT_HOUSE_UPGRADES | RANKFLAG_RIGHT_GUILD_PROGRESSION
 };
 
 struct GuildRankRightInfo
@@ -113,7 +145,7 @@ struct GuildRankRightInfo
 	bool IsHouse;
 };
 
-inline constexpr std::array<GuildRankRightInfo, 11> s_aGuildRankRights
+inline constexpr std::array<GuildRankRightInfo, 12> s_aGuildRankRights
 { {
 	{ RANKFLAG_RIGHT_WITHDRAW_GOLD, "Withdraw gold from the bank", false },
 	{ RANKFLAG_RIGHT_KICK_MEMBERS, "Kick members from the guild", false },
@@ -125,7 +157,8 @@ inline constexpr std::array<GuildRankRightInfo, 11> s_aGuildRankRights
 	{ RANKFLAG_RIGHT_HOUSE_FARMS, "Manage house farms", true },
 	{ RANKFLAG_RIGHT_HOUSE_VISITORS, "Manage house visitors", true },
 	{ RANKFLAG_RIGHT_HOUSE_DECORATIONS, "Manage house decorations", true },
-	{ RANKFLAG_RIGHT_HOUSE_UPGRADES, "Upgrade & Improve house", true }
+	{ RANKFLAG_RIGHT_HOUSE_UPGRADES, "Upgrade & Improve house", true },
+	{ RANKFLAG_RIGHT_GUILD_PROGRESSION, "Upgrade guild progression", false }
 } };
 
 class CGuild : public MultiworldIdentifiableData< std::deque < CGuild* > >
@@ -345,6 +378,11 @@ private:
 		DBField<int>((int)GuildUpgrade::AvailableSlots, "AvailableSlots", "Available slots", GUILD_NEW_UPGRADE_SLOTS, GUILD_MAX_SLOTS),
 		DBField<int>((int)GuildUpgrade::ChairLevel, "ChairLevel", "Chair level", GUILD_NEW_UPGRADE_CHAIR, 100),
 		DBField<int>((int)GuildUpgrade::DecorationSlots, "DecorationSlots", "Decoration slots", GUILD_NEW_UPGRADE_DECORATION_SLOT, 30),
+		DBField<int>((int)GuildProgression::QuestExperience, "QuestExperienceLevel", "Quest experience progression", 0, GUILD_PROGRESSION_MAX_LEVEL),
+		DBField<int>((int)GuildProgression::QuestGold, "QuestGoldLevel", "Quest gold progression", 0, GUILD_PROGRESSION_MAX_LEVEL),
+		DBField<int>((int)GuildProgression::MobDropChance, "MobDropChanceLevel", "Mob drop progression", 0, GUILD_PROGRESSION_MAX_LEVEL),
+		DBField<int>((int)GuildProgression::FarmGrowth, "FarmGrowthLevel", "Farm growth progression", 0, GUILD_PROGRESSION_MAX_LEVEL),
+		DBField<int>((int)GuildProgression::GuildExperience, "GuildExperienceLevel", "Guild experience progression", 0, GUILD_PROGRESSION_MAX_LEVEL),
 	};
 
 	CBank* m_pBankManager {};
@@ -488,6 +526,11 @@ public:
 
 	// Get upgrade price
 	int GetUpgradePrice(GuildUpgrade Type);
+
+	// Guild progression tree
+	int GetProgressionLevel(GuildProgression Type) const;
+	int GetProgressionPrice(GuildProgression Type) const;
+	[[nodiscard]] bool UpgradeProgression(GuildProgression Type);
 
 	// Add experience to guild
 	void AddExperience(uint64_t Experience);

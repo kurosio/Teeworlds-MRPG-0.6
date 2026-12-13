@@ -195,6 +195,24 @@ mysql -u root -p mrpg_shared < mrpg_shared.sql
 mysql -u root -p mrpg_local < mrpg_local.sql
 ```
 
+### Updating an existing shared schema
+
+For an existing installation, do not re-import the dump over live data. Back up the shared
+schema, stop game servers that can write to it, then apply any new shared-table columns from the
+release. Guild progression requires these columns on `mrpg_shared.tw_guilds`:
+
+```sql
+ALTER TABLE tw_guilds
+  ADD COLUMN QuestExperienceLevel TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  ADD COLUMN QuestGoldLevel TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  ADD COLUMN MobDropChanceLevel TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  ADD COLUMN FarmGrowthLevel TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  ADD COLUMN GuildExperienceLevel TINYINT UNSIGNED NOT NULL DEFAULT 0;
+```
+
+Run this once per shared schema, before deploying a build that reads these columns. New
+installations get them from `mrpg_shared.sql`.
+
 ## 4. Shared and local databases
 
 ### Tables

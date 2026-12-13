@@ -5,12 +5,14 @@
 #include <generated/server_data.h>
 
 #include <game/server/core/components/houses/house_manager.h>
+#include <game/server/core/components/houses/base/interface_house.h>
 
-CEntityGatheringNode::CEntityGatheringNode(CGameWorld* pGameWorld, GatheringNode* pNode, vec2 Pos, int Type)
+CEntityGatheringNode::CEntityGatheringNode(CGameWorld* pGameWorld, GatheringNode* pNode, vec2 Pos, int Type, IHouse* pHouse)
 : CEntity(pGameWorld, CGameWorld::ENTTYPE_GATHERING_NODE, Pos, PickupPhysSize)
 {
 	m_Type = Type;
 	m_pNode = pNode;
+	m_pHouse = pHouse;
 	SpawnPositions();
 	CEntityGatheringNode::Reset();
 
@@ -167,7 +169,7 @@ void CEntityGatheringNode::Die(CPlayer* pPlayer, CProfession* pProfession)
 
 	pProfession->AddExperience(m_pNode->Level);
 	pPlayerItem->Add(Value);
-	SetSpawn(20);
+	SetSpawn(m_pHouse ? m_pHouse->GetFarmRespawnSeconds() : 20);
 
 	// create design drop pickup
 	const auto DesignPos = vec2(m_Pos.x, m_Pos.y - 24.f);

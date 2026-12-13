@@ -33,7 +33,8 @@ CFarmzone::CFarmzone(CFarmzonesManager* pManager, const std::string& Name, const
 
 void CFarmzone::Add(CGS* pGS, const vec2& Pos)
 {
-	m_vFarms.push_back(new CEntityGatheringNode(&pGS->m_World, &m_Node, Pos, CEntityGatheringNode::GATHERING_NODE_PLANT));
+	m_vFarms.push_back(new CEntityGatheringNode(&pGS->m_World, &m_Node, Pos,
+		CEntityGatheringNode::GATHERING_NODE_PLANT, m_pManager->m_pHouse));
 }
 
 void CFarmzone::NormalizeHealth()

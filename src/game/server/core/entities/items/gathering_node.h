@@ -7,6 +7,7 @@ class CPlayer;
 class CPlayerItem;
 class CItemDescription;
 class CProfession;
+class IHouse;
 struct GatheringNode;
 
 constexpr int PickupPhysSize = 14;
@@ -17,6 +18,7 @@ class CEntityGatheringNode : public CEntity
 	int m_SpawnTick{};
 	int m_Type{};
 	GatheringNode* m_pNode {};
+	IHouse* m_pHouse {};
 
 public:
 	enum
@@ -26,7 +28,7 @@ public:
 		GATHERING_NODE_ORE
 	};
 
-	CEntityGatheringNode(CGameWorld *pGameWorld, GatheringNode* pNode, vec2 Pos, int Type);
+	CEntityGatheringNode(CGameWorld *pGameWorld, GatheringNode* pNode, vec2 Pos, int Type, IHouse* pHouse = nullptr);
 
 	void SpawnPositions();
 	void SetSpawn(int Sec);

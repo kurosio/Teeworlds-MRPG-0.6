@@ -21,6 +21,7 @@ public:
     virtual const char* GetTableName() const = 0;
     virtual Type GetHouseType() const = 0;
     virtual int GetMaxDecorationSlots() const = 0;
+    virtual int GetFarmRespawnSeconds() const { return 20; }
 };
 
 #endif

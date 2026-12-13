@@ -932,6 +932,28 @@ bool CGuildManager::OnPlayerVoteCommand(CPlayer* pPlayer, const char* pCmd, cons
 		GS()->UpdateVotesIfForAll(MENU_GUILD);
 	}
 
+	// upgrade a guild progression tree node
+	if(PPSTR(pCmd, "GUILD_PROGRESSION_UPGRADE") == 0)
+	{
+		auto* pGuild = pPlayer->Account()->GetGuild();
+		if(!pGuild || !HasAccess(pPlayer, RANKFLAG_RIGHT_GUILD_PROGRESSION))
+		{
+			GS()->Chat(ClientID, "You have no access, or you are not a member of the guild.");
+			return true;
+		}
+
+		const auto Progression = (GuildProgression)GetIfExists<int>(Extras, 0, NOPE);
+		if(!pGuild->UpgradeProgression(Progression))
+		{
+			GS()->Chat(ClientID, "Your guild does not have enough gold, or this progression is already at maximum level.");
+			return true;
+		}
+
+		GS()->CreatePlayerSound(ClientID, SOUND_SFX_UPGRADE);
+		GS()->UpdateVotesIfForAll(MENU_GUILD_PROGRESSION_TREE);
+		return true;
+	}
+
 	// upgrade guild
 	if(PPSTR(pCmd, "GUILD_UPGRADE") == 0)
 	{
@@ -1477,13 +1499,70 @@ void CGuildManager::ShowProgressionTree(CPlayer* pPlayer) const
 	int ClientID = pPlayer->GetCID();
 
 	// information
-	VoteWrapper VInfo(ClientID, VWF_STYLE_STRICT_BOLD | VWF_SEPARATE, "\u2324 Guild progression tree (Information)");
-	VInfo.Add("Unlock bonuses through collective progress.");
-	VInfo.Add("Current level: {}", pGuild->GetLevel());
+	VoteWrapper VInfo(ClientID, VWF_STYLE_STRICT_BOLD | VWF_SEPARATE, "\u2324 Guild progression tree");
+	VInfo.Add("Guild level: {} | Guild bank: {$} gold", pGuild->GetLevel(), pGuild->GetBankManager()->Get());
+	VInfo.Add("Upgrade each branch independently; each has {} levels.", GUILD_PROGRESSION_MAX_LEVEL);
+	if(!HasAccess(pPlayer, RANKFLAG_RIGHT_GUILD_PROGRESSION))
+		VInfo.Add("Your rank needs the 'Upgrade guild progression' right to buy levels.");
 	VoteWrapper::AddEmptyline(ClientID);
 
-	// TODO: start impl guild progression tree
-	VoteWrapper(ClientID).Add("COMING SOON....");
+	auto GetLevelEffect = [](GuildProgression Type, int Level)
+	{
+		switch(Type)
+		{
+			case GuildProgression::QuestExperience:
+				return fmt_default("+{}% quest experience", Level * 5);
+			case GuildProgression::QuestGold:
+				return fmt_default("+{}% quest gold", Level * 5);
+			case GuildProgression::MobDropChance:
+				return fmt_default("+{} percentage points to mob item drop chance", Level * 5);
+			case GuildProgression::FarmGrowth:
+				return fmt_default("{} sec guild-house farm respawn", GUILD_FARM_RESPAWN_SECONDS - Level * GUILD_FARM_RESPAWN_REDUCTION_PER_LEVEL);
+			case GuildProgression::GuildExperience:
+				return fmt_default("+{} guild XP per experience award", Level);
+		}
+		return std::string("Unknown progression");
+	};
+
+	const char* pCurrentBranch = nullptr;
+	for(const auto& Info : s_aGuildProgressions)
+	{
+		if(!pCurrentBranch || str_comp(pCurrentBranch, Info.Branch) != 0)
+		{
+			VoteWrapper VGroup(ClientID, VWF_STYLE_STRICT_BOLD | VWF_SEPARATE, "{}", Info.Branch);
+			pCurrentBranch = Info.Branch;
+			VoteWrapper::AddEmptyline(ClientID);
+		}
+
+		const int CurrentLevel = pGuild->GetProgressionLevel(Info.Type);
+		VoteWrapper VBranch(ClientID, VWF_OPEN | VWF_STYLE_STRICT, "{} ({} of {})", Info.Name, CurrentLevel, GUILD_PROGRESSION_MAX_LEVEL);
+		for(int Level = 1; Level <= GUILD_PROGRESSION_MAX_LEVEL; ++Level)
+		{
+			if(Level <= CurrentLevel)
+			{
+				VBranch.Add("\u2714 LV{} — {} (active)", Level, GetLevelEffect(Info.Type, Level));
+				continue;
+			}
+
+			if(Level != CurrentLevel + 1)
+			{
+				VBranch.Add("\u2718 Hidden level");
+				continue;
+			}
+
+			const auto Effect = GetLevelEffect(Info.Type, Level);
+			if(HasAccess(pPlayer, RANKFLAG_RIGHT_GUILD_PROGRESSION))
+			{
+				VBranch.AddOption("GUILD_PROGRESSION_UPGRADE", (int)Info.Type,
+					"\u2726 Upgrade to LV{}: {} ({$} gold)", Level, Effect, pGuild->GetProgressionPrice(Info.Type));
+			}
+			else
+			{
+				VBranch.Add("Next: LV{} — {} (requires progression permission)", Level, Effect);
+			}
+		}
+		VoteWrapper::AddEmptyline(ClientID);
+	}
 }
 
 void CGuildManager::ShowUpgrades(CPlayer* pPlayer) const

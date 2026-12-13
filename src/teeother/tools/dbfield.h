@@ -107,6 +107,25 @@ public:
     }
 
     template <typename T>
+    const T& getRef(size_t UniqueID) const
+    {
+        auto it = std::find_if(m_VariantsData.begin(), m_VariantsData.end(), [UniqueID](const auto& p)
+        {
+            try
+            {
+                return std::get<DBField<T>>(p).m_UniqueID == UniqueID;
+            }
+            catch(const std::bad_variant_access&)
+            {
+                return false;
+            }
+        });
+
+        assert(it != m_VariantsData.end() && "Error: could not find variant data DBField");
+        return std::get<DBField<T>>(*it).m_Value;
+    }
+
+    template <typename T>
     DBField<T>& getField(size_t UniqueID)
     {
         auto it = std::find_if(m_VariantsData.begin(), m_VariantsData.end(), [UniqueID](auto& p)
