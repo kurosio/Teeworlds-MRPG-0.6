@@ -17,6 +17,11 @@
 
 static constexpr float s_GuildChancePlanting = 0.025f;
 
+// How often the row of a guild named by a sync event is read again before the event
+// is given up. A create event can arrive before its INSERT is committed.
+static constexpr int s_GuildLoadRetryCount = 5;
+static constexpr int s_GuildLoadRetryIntervalSeconds = 1;
+
 void CGuildManager::OnPreInit()
 {
 	auto Guilds = GuildDb::ListGuilds();
@@ -103,6 +108,8 @@ void CGuildManager::OnLinksLoaded()
 
 void CGuildManager::OnTick()
 {
+	UpdatePendingGuildLoads();
+
 	// update guilds only from main world its will call on guilds world
 	if(GS()->GetWorldID() == INITIALIZER_WORLD_ID)
 	{
@@ -127,6 +134,63 @@ void CGuildManager::OnTick()
 			for(const auto& p : CGuildHouse::Data())
 				p->UpdateText(g_Config.m_SvUpdateEntityTextNames);
 		}
+	}
+}
+
+void CGuildManager::QueueGuildLoad(GuildIdentifier ID)
+{
+	// one pending entry per guild: an update event may arrive many times
+	for(const auto& Pending : m_vPendingGuildLoads)
+	{
+		if(Pending.m_ID == ID)
+			return;
+	}
+
+	m_vPendingGuildLoads.push_back(SPendingGuildLoad{ID, 0, Server()->Tick()});
+}
+
+void CGuildManager::UpdatePendingGuildLoads()
+{
+	const int64_t Tick = Server()->Tick();
+	for(auto It = m_vPendingGuildLoads.begin(); It != m_vPendingGuildLoads.end();)
+	{
+		const GuildIdentifier GuildID = It->m_ID;
+
+		// the guild arrived with an earlier answer
+		if(GetGuildByID(GuildID))
+		{
+			It = m_vPendingGuildLoads.erase(It);
+			continue;
+		}
+
+		if(Tick < It->m_NextTryTick)
+		{
+			++It;
+			continue;
+		}
+
+		// a bounded number of tries, then the event is dropped like before
+		if(It->m_Attempts >= s_GuildLoadRetryCount)
+		{
+			dbg_msg("guild", "guild %d of a sync event is still not readable", GuildID);
+			It = m_vPendingGuildLoads.erase(It);
+			continue;
+		}
+
+		++It->m_Attempts;
+		It->m_NextTryTick = Tick + (int64_t)Server()->TickSpeed() * s_GuildLoadRetryIntervalSeconds;
+
+		GuildDb::ReadGuild(GuildID)
+			.Then([this, GuildID](Db::CResultSet&& Result)
+			{
+				if(GetGuildByID(GuildID) || !Result.HasRows())
+					return;
+
+				CGuild::CreateElement(GuildID)->InitFromRow(Result);
+				GS()->Chat(-1, "New guilds '{~}' have been created!", Result.GetString("Name").c_str());
+			});
+
+		++It;
 	}
 }
 
@@ -1159,22 +1223,35 @@ void CGuildManager::OnSyncEvent(std::string EventName, const CServerSync::SReque
 		if(GetGuildByID(Req.Value))
 			return;
 
-		GuildDb::ReadGuild(Req.Value)
+				GuildDb::ReadGuild(Req.Value)
 			.Then([this, GuildID = Req.Value](Db::CResultSet&& Result)
-		{
-			if(GetGuildByID(GuildID) || !Result.HasRows())
-				return;
+			{
+				// The row of a new guild may not be committed yet: read it again a few
+				// times in OnTick() instead of dropping the guild of this server.
+				if(!Result.HasRows())
+				{
+					QueueGuildLoad(GuildID);
+					return;
+				}
 
-			CGuild::CreateElement(GuildID)->InitFromRow(Result);
-			GS()->Chat(-1, "New guilds '{~}' have been created!", Result.GetString("Name").c_str());
-		});
+				if(GetGuildByID(GuildID))
+					return;
+
+				CGuild::CreateElement(GuildID)->InitFromRow(Result);
+				GS()->Chat(-1, "New guilds '{~}' have been created!", Result.GetString("Name").c_str());
+			});
 	}
 
 	// sync event guild update
 	else if (EventName == syncevents::GUILD_UPDATE)
 	{
+		// The create event was missed or arrived too early: load the guild first, the
+		// row that is read carries the updated state as well.
 		if(!GetGuildByID(Req.Value))
+		{
+			QueueGuildLoad(Req.Value);
 			return;
+		}
 
 		GuildDb::ReadGuild(Req.Value)
 			.Then([this, GuildID = Req.Value](Db::CResultSet&& Result)

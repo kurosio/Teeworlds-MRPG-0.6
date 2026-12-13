@@ -11,6 +11,20 @@ class CGuildManager : public MmoComponent
 {
 	std::unordered_set<int64_t> m_LoadedHouseLinks;
 
+	// A sync event carries only the guild ID, and the row of a new guild may not be
+	// committed when GUILD_CREATE arrives. The ID is then read again a few times
+	// instead of being dropped. Reads only, one answer per try.
+	struct SPendingGuildLoad
+	{
+		GuildIdentifier m_ID {};
+		int m_Attempts {};
+		int64_t m_NextTryTick {};
+	};
+	std::vector<SPendingGuildLoad> m_vPendingGuildLoads;
+
+	void QueueGuildLoad(GuildIdentifier ID);
+	void UpdatePendingGuildLoads();
+
 	~CGuildManager() override
 	{
 		// free data
