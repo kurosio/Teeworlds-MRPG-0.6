@@ -183,7 +183,7 @@ int CGuild::GetProgressionLevel(GuildProgression Type) const
 
 int CGuild::GetProgressionPrice(GuildProgression Type) const
 {
-	return (GetProgressionLevel(Type) + 1) * g_Config.m_SvGuildLowUpgradePrice;
+	return (GetProgressionLevel(Type) + 1) * g_Config.m_SvGuildProgressionUpgradePrice;
 }
 
 bool CGuild::UpgradeProgression(GuildProgression Type)
@@ -844,8 +844,21 @@ void CGuild::CMembersManager::Save() const
 		MembersData["members"].push_back(memberData);
 	}
 
-	// Update the guild data in the database
-	GuildDb::SaveDefaultRankAndMembers(m_pGuild->GetID(), pDefaultRank->GetID(), MembersData.dump());
+	// Publish the update only after the delayed write commits. Other servers reload
+	// guild state from the database when they receive GUILD_UPDATE.
+	const int GuildID = m_pGuild->GetID();
+	const int WorldID = GS()->GetWorldID();
+	GuildDb::SaveDefaultRankAndMembers(GuildID, pDefaultRank->GetID(), MembersData.dump()).Then(
+		[GuildID, WorldID](Db::CResultSet&& Result)
+		{
+			if(!Result.Ok())
+			{
+				dbg_msg("guild", "failed to save members for guild %d", GuildID);
+				return;
+			}
+
+			Sync->Push(syncevents::GUILD_UPDATE, WorldID, GuildID);
+		});
 }
 
 CGuild::CMember* CGuild::CMembersManager::Get(int AccountID)

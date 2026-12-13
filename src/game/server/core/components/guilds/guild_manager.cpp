@@ -1283,6 +1283,21 @@ void CGuildManager::OnSyncEvent(std::string EventName, const CServerSync::SReque
 				return;
 
 			pGuild->InitFromRow(Result);
+
+			// Membership is shared across worlds. Refresh live accounts as well as the
+			// guild cache so joins/kicks immediately change their guild benefits.
+			for(int ClientID = 0; ClientID < MAX_PLAYERS; ++ClientID)
+			{
+				auto* pPlayer = GS()->GetPlayer(ClientID, true);
+				if(!pPlayer)
+					continue;
+
+				auto* pOldGuild = pPlayer->Account()->GetGuild();
+				pPlayer->Account()->ReinitializeGuild();
+				if(pOldGuild != pPlayer->Account()->GetGuild())
+					pPlayer->m_VotesData.UpdateVotes(MENU_MAIN);
+			}
+
 			dbg_msg("guild", "guild updated: %s", pGuild->GetName());
 		});
 	}

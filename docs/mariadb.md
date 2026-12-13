@@ -211,7 +211,9 @@ ALTER TABLE tw_guilds
 ```
 
 Run this once per shared schema, before deploying a build that reads these columns. New
-installations get them from `mrpg_shared.sql`.
+installations get them from `mrpg_shared.sql`. Guild progression level one costs 250,000 gold by
+default; costs scale by level (250,000, 500,000, 750,000, then 1,000,000). Servers can change the
+base with `sv_guild_progression_upgrade_price`.
 
 ## 4. Shared and local databases
 
