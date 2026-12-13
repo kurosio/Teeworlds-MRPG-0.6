@@ -4,6 +4,8 @@
 #define GAME_SERVER_CORE_COMPONENTS_GUILDS_GUILD_MANAGER_H
 #include <game/server/core/mmo_component.h>
 
+#include <memory>
+
 #include "guild_data.h"
 #include <components/houses/guild_house_data.h>
 
@@ -44,6 +46,30 @@ class CGuildManager : public MmoComponent
 	};
 	std::vector<SPendingGuildLoad> m_vPendingGuildLoads;
 
+	// A disband removes the guild from memory at once. The row deletes run as a
+	// chain that retries, and GUILD_DISBAND goes out when the chain is done even
+	// if a step could not be confirmed.
+	struct SPendingGuildDisband
+	{
+		GuildIdentifier m_ID {};
+		int m_WorldID {};
+		int m_Attempts {};
+		int64_t m_NextTryTick {};
+		bool m_Running {};
+	};
+	mutable std::vector<SPendingGuildDisband> m_vPendingGuildDisbands;
+
+	// One guild creation in flight: the ticket is refunded if any write fails.
+	struct SGuildCreate
+	{
+		int m_ClientID {};
+		int m_AccountID {};
+		std::string m_Name {};
+		std::string m_Members {};
+		int m_GuildID {};
+		int m_Attempts {};
+	};
+
 	void LoadInitialGuilds();
 	void LoadGuildHouses(int WorldID);
 	void UpdatePendingGuildHouseLinks();
@@ -51,6 +77,14 @@ class CGuildManager : public MmoComponent
 	void QueueGuildLoad(GuildIdentifier ID, bool ForceReload = false, bool Announce = false);
 	void CompletePendingGuildLoad(GuildIdentifier ID, bool ClearForceReload, uint64_t UpdateGeneration = 0);
 	void UpdatePendingGuildLoads();
+	void UpdatePendingGuildDisbands() const;
+	void RunGuildDisbandChain(GuildIdentifier ID) const;
+	void RetryGuildDisband(GuildIdentifier ID) const;
+	void PublishGuildDisband(GuildIdentifier ID) const;
+	void CreateGuildRow(std::shared_ptr<SGuildCreate> pState);
+	void CreateGuildRank(std::shared_ptr<SGuildCreate> pState);
+	void AbortGuildCreate(const std::shared_ptr<SGuildCreate>& pState, const char* pReason);
+	void RefundGuildTicket(const SGuildCreate& State, const char* pReason) const;
 
 	~CGuildManager() override
 	{

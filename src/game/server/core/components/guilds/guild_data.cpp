@@ -95,7 +95,8 @@ void CGuild::InitFromRowAsync(const Db::CResultSet& Result, std::function<void()
 void CGuild::ReloadFromRowAsync(const Db::CResultSet& Result, std::function<void(bool)> OnComplete)
 {
 	// Keep the last complete member/rank cache usable until the replacement ranks
-	// have loaded. On failure, the manager can discard and reload this object.
+	// have loaded. A failed refresh leaves the old data in place.
+	const bool WasReady = m_Ready;
 	m_LoadFailed = false;
 	m_Name = Result.GetString("Name");
 	m_LeaderUID = Result.GetInt("LeaderUID");
@@ -110,17 +111,20 @@ void CGuild::ReloadFromRowAsync(const Db::CResultSet& Result, std::function<void
 	const std::string Members = Result.GetString("Members");
 	const GuildRankIdentifier DefaultRankID = Result.GetInt("DefaultRankID");
 	m_pRanks->ReloadFromDatabaseAsync(DefaultRankID, Members,
-		[this, OnComplete = std::move(OnComplete)](bool Success) mutable
+		[this, OnComplete = std::move(OnComplete), WasReady](bool Success) mutable
 		{
 			if(!Success)
 			{
-				m_LoadFailed = true;
-				m_Ready = false;
+				// The old ranks and members were not replaced. Keep serving them
+				// and let the manager retry the read.
+				m_LoadFailed = !WasReady;
+				m_Ready = WasReady;
 				dbg_msg("guild", "failed to refresh ranks for guild %d", m_ID);
 				if(OnComplete)
 					OnComplete(false);
 				return;
 			}
+			m_LoadFailed = false;
 			m_Ready = true;
 			if(OnComplete)
 				OnComplete(true);
@@ -426,7 +430,7 @@ void CGuild::CLogEntry::SetActivityFlag(int64_t Flag)
 		m_Logflag |= Flag;
 
 	// update the parent database before notifying the other game servers
-	PublishGuildUpdateAfter(GuildDb::SaveLogFlag(m_pGuild->GetID(), m_Logflag), GS()->GetWorldID(), m_pGuild->GetID());
+	PublishGuildUpdateAfter(GuildDb::SaveLogFlag(m_pGuild->GetID(), m_Logflag), m_pGuild->GS()->GetWorldID(), m_pGuild->GetID());
 }
 
 bool CGuild::CLogEntry::IsActivityFlagSet(int64_t Flag) const { return (Flag & m_Logflag); }
@@ -736,12 +740,24 @@ CGuild::CMember::CMember(CGuild* pGuild, int AccountID, CRank* pRank, const BigI
 
 CGuild::CMember::~CMember()
 {
+	// A reload replaces the member objects while the account already points at the
+	// guild; resetting it there would close the open guild menu.
+	const auto* pMembers = m_pGuild->GetMembers();
+	if(pMembers && pMembers->IsUpdatingMembers())
+		return;
+
 	// reinitialize player guild data
 	if(CPlayer* pPlayer = GS()->GetPlayerByUserID(m_AccountID))
 	{
 		pPlayer->Account()->ReinitializeGuild(true);
 		pPlayer->m_VotesData.UpdateVotes(MENU_MAIN);
 	}
+}
+
+void CGuild::CMember::ReloadData(CRank* pRank, const BigInt& Deposit)
+{
+	m_pRank = pRank ? pRank : m_pGuild->GetRanks()->GetDefaultRank();
+	m_Deposit = Deposit;
 }
 
 bool CGuild::CMember::IsOnline() const
@@ -845,6 +861,10 @@ CGuild::CMembersManager::CMembersManager(CGuild* pGuild, const std::string& Json
 
 CGuild::CMembersManager::~CMembersManager()
 {
+	// Deleting the manager is not a member change. The guild removal detaches the
+	// online accounts before this point.
+	m_UpdatingMembers = true;
+
 	// Delete all member data objects
 	for(auto pIterMember : m_apMembers)
 	{
@@ -940,10 +960,59 @@ void CGuild::CMembersManager::ResetDeposits()
 
 void CGuild::CMembersManager::ReloadMembers(const std::string& JsonMembers)
 {
+	// Read the member set from the row first, so a malformed row cannot wipe the
+	// members that are already loaded.
+	std::map<int, std::pair<GuildRankIdentifier, BigInt>> FreshMembers;
+	mystd::json::parse(JsonMembers, [&FreshMembers](nlohmann::json& pJson)
+	{
+		for(auto& pMember : pJson["members"])
+		{
+			const int UID = pMember.value("id", -1);
+			if(UID <= 0 || FreshMembers.contains(UID))
+				continue;
+			const GuildRankIdentifier RankID = pMember.value("rank_id", -1);
+			const BigInt Deposit(pMember.value("deposit", BigInt(0)));
+			FreshMembers[UID] = { RankID, Deposit };
+		}
+	});
+
+	m_UpdatingMembers = true;
+
+	// Drop only the members that left. Their accounts are refreshed by the
+	// manager after the reload, so the event is not lost.
+	for(auto It = m_apMembers.begin(); It != m_apMembers.end();)
+	{
+		if(FreshMembers.contains(It->first))
+		{
+			++It;
+			continue;
+		}
+		delete It->second;
+		It = m_apMembers.erase(It);
+	}
+
+	// Update the members that stay in place; a reload must not reset their menus.
 	for(auto& [AccountID, pMember] : m_apMembers)
-		delete pMember;
-	m_apMembers.clear();
-	Init(JsonMembers);
+	{
+		const auto& [RankID, Deposit] = FreshMembers.at(AccountID);
+		CRank* pRank = m_pGuild->GetRanks()->Get(RankID);
+		if(!pRank)
+			pRank = m_pGuild->GetRanks()->GetDefaultRank();
+		pMember->ReloadData(pRank, Deposit);
+	}
+
+	// Add the members that joined since the last read.
+	for(const auto& [AccountID, Data] : FreshMembers)
+	{
+		if(m_apMembers.contains(AccountID))
+			continue;
+		CRank* pRank = m_pGuild->GetRanks()->Get(Data.first);
+		if(!pRank)
+			pRank = m_pGuild->GetRanks()->GetDefaultRank();
+		m_apMembers[AccountID] = new CMember(m_pGuild, AccountID, pRank, Data.second);
+	}
+
+	m_UpdatingMembers = false;
 }
 
 void CGuild::CMembersManager::Init(const std::string& JsonMembers)

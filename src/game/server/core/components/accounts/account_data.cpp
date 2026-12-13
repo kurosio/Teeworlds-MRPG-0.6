@@ -326,6 +326,15 @@ void CAccountData::ReinitializeGuild(bool SetNull)
 				return;
 			}
 		}
+
+		// A guild that is still loading is not a guild the account left. Keep the
+		// pointer until the load ends, so a slow read does not remove the guild.
+		if(m_pGuildData)
+		{
+			const auto& Guilds = CGuild::Data();
+			if(std::find(Guilds.begin(), Guilds.end(), m_pGuildData) != Guilds.end() && !m_pGuildData->IsReady())
+				return;
+		}
 	}
 
 	// If no matching group data object is found, set the group data pointer of the account to nullptr

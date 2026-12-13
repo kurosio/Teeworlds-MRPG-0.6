@@ -309,6 +309,9 @@ public:
 		[[nodiscard]] bool SetRank(CRank* pRank);
 		[[nodiscard]] bool DepositInBank(int Value);
 		[[nodiscard]] bool WithdrawFromBank(int Value);
+
+		// Replace the cached row data without saving, logging or resetting the menu.
+		void ReloadData(CRank* pRank, const BigInt& Deposit);
 	};
 
 	using MembersContainer = std::map<int, CMember*>;
@@ -318,11 +321,15 @@ public:
 		CGuild* m_pGuild {};
 		CRequestsManager* m_pRequests {};
 		MembersContainer m_apMembers {};
+		bool m_UpdatingMembers {};
 
 	public:
 		CMembersManager(CGuild* pGuild, const std::string& JsonMembers);
 		~CMembersManager();
 
+		// True while member objects are replaced from a reload; the accounts of
+		// unchanged members must not be reset then.
+		bool IsUpdatingMembers() const { return m_UpdatingMembers; }
 		CRequestsManager* GetRequests() const { return m_pRequests; }
 		CMember* Get(int AccountID);
 		MembersContainer& GetContainer() { return m_apMembers; }
