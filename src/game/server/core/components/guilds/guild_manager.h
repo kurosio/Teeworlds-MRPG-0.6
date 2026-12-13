@@ -11,6 +11,20 @@ class CGuildManager : public MmoComponent
 {
 	std::unordered_set<int64_t> m_LoadedHouseLinks;
 
+	// A sync event carries only the guild ID, and the row of a new guild may not be
+	// committed when GUILD_CREATE arrives. The ID is then read again a few times
+	// instead of being dropped. Reads only, one answer per try.
+	struct SPendingGuildLoad
+	{
+		GuildIdentifier m_ID {};
+		int m_Attempts {};
+		int64_t m_NextTryTick {};
+	};
+	std::vector<SPendingGuildLoad> m_vPendingGuildLoads;
+
+	void QueueGuildLoad(GuildIdentifier ID);
+	void UpdatePendingGuildLoads();
+
 	~CGuildManager() override
 	{
 		// free data
@@ -44,14 +58,13 @@ private:
 	void ShowProgressionTree(CPlayer* pPlayer) const;
 	void ShowDisband(CPlayer* pPlayer) const;
 	void ShowHouseSell(CPlayer* pPlayer) const;
-	void ShowRanksList(CPlayer* pPlayer) const;
 	void ShowRankEdit(CPlayer* pPlayer, GuildRankIdentifier ID) const;
 	void ShowFinder(CPlayer* pPlayer) const;
 	void ShowFinderDetail(CPlayer* pPlayer, GuildIdentifier ID) const;
 	void ShowLogsMenu(CPlayer* pPlayer) const;
-	void ShowMembershipList(CPlayer* pPlayer) const;
+	void ShowMembershipSettings(CPlayer* pPlayer) const;
+	void ShowSettings(CPlayer* pPlayer) const;
 	void ShowMembershipEdit(CPlayer* pPlayer, int AccountID) const;
-	void ShowRequests(CPlayer* pPlayer) const;
 	void ShowDetail(CPlayer* pPlayer, CGuildHouse* pHouse) const;
 	void ShowDoorsControl(CPlayer* pPlayer) const;
 	void ShowHouseMembers(CPlayer* pPlayer) const;

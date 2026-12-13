@@ -3374,7 +3374,7 @@ $skill_boost1
 You loaded '{} products'. Got '{$} gold'.
 == Вы загрузили '{} продуктов'. Получили '{$} золота'.
 
-Logs of activity
+Activity Logs
 == Логи активности
 
 $item_name51

@@ -17,6 +17,11 @@
 
 static constexpr float s_GuildChancePlanting = 0.025f;
 
+// How often the row of a guild named by a sync event is read again before the event
+// is given up. A create event can arrive before its INSERT is committed.
+static constexpr int s_GuildLoadRetryCount = 5;
+static constexpr int s_GuildLoadRetryIntervalSeconds = 1;
+
 void CGuildManager::OnPreInit()
 {
 	auto Guilds = GuildDb::ListGuilds();
@@ -103,6 +108,8 @@ void CGuildManager::OnLinksLoaded()
 
 void CGuildManager::OnTick()
 {
+	UpdatePendingGuildLoads();
+
 	// update guilds only from main world its will call on guilds world
 	if(GS()->GetWorldID() == INITIALIZER_WORLD_ID)
 	{
@@ -127,6 +134,63 @@ void CGuildManager::OnTick()
 			for(const auto& p : CGuildHouse::Data())
 				p->UpdateText(g_Config.m_SvUpdateEntityTextNames);
 		}
+	}
+}
+
+void CGuildManager::QueueGuildLoad(GuildIdentifier ID)
+{
+	// one pending entry per guild: an update event may arrive many times
+	for(const auto& Pending : m_vPendingGuildLoads)
+	{
+		if(Pending.m_ID == ID)
+			return;
+	}
+
+	m_vPendingGuildLoads.push_back(SPendingGuildLoad{ID, 0, Server()->Tick()});
+}
+
+void CGuildManager::UpdatePendingGuildLoads()
+{
+	const int64_t Tick = Server()->Tick();
+	for(auto It = m_vPendingGuildLoads.begin(); It != m_vPendingGuildLoads.end();)
+	{
+		const GuildIdentifier GuildID = It->m_ID;
+
+		// the guild arrived with an earlier answer
+		if(GetGuildByID(GuildID))
+		{
+			It = m_vPendingGuildLoads.erase(It);
+			continue;
+		}
+
+		if(Tick < It->m_NextTryTick)
+		{
+			++It;
+			continue;
+		}
+
+		// a bounded number of tries, then the event is dropped like before
+		if(It->m_Attempts >= s_GuildLoadRetryCount)
+		{
+			dbg_msg("guild", "guild %d of a sync event is still not readable", GuildID);
+			It = m_vPendingGuildLoads.erase(It);
+			continue;
+		}
+
+		++It->m_Attempts;
+		It->m_NextTryTick = Tick + (int64_t)Server()->TickSpeed() * s_GuildLoadRetryIntervalSeconds;
+
+		GuildDb::ReadGuild(GuildID)
+			.Then([this, GuildID](Db::CResultSet&& Result)
+			{
+				if(GetGuildByID(GuildID) || !Result.HasRows())
+					return;
+
+				CGuild::CreateElement(GuildID)->InitFromRow(Result);
+				GS()->Chat(-1, "New guilds '{~}' have been created!", Result.GetString("Name").c_str());
+			});
+
+		++It;
 	}
 }
 
@@ -282,7 +346,7 @@ bool CGuildManager::OnPlayerVoteCommand(CPlayer* pPlayer, const char* pCmd, cons
 			case GuildResult::SET_LEADER_NON_GUILD_PLAYER: GS()->Chat(ClientID, "The player is not a member of your guild"); break;
 			case GuildResult::SET_LEADER_PLAYER_ALREADY_LEADER: GS()->Chat(ClientID, "The player is already a leader"); break;
 			case GuildResult::SUCCESSFUL:
-				GS()->UpdateVotesIfForAll(MENU_GUILD_MEMBER_LIST);
+				GS()->UpdateVotesIfForAll(MENU_GUILD_MEMBERSHIP);
 				pPlayer->m_VotesData.UpdateCurrentVotes();
 			break;
 		}
@@ -313,7 +377,7 @@ bool CGuildManager::OnPlayerVoteCommand(CPlayer* pPlayer, const char* pCmd, cons
 		}
 
 		// succesful
-		GS()->UpdateVotesIfForAll(MENU_GUILD_MEMBER_LIST);
+		GS()->UpdateVotesIfForAll(MENU_GUILD_MEMBERSHIP);
 		pPlayer->m_VotesData.UpdateCurrentVotes();
 		return true;
 	}
@@ -368,8 +432,8 @@ bool CGuildManager::OnPlayerVoteCommand(CPlayer* pPlayer, const char* pCmd, cons
 			case GuildResult::MEMBER_KICK_IS_OWNER: GS()->Chat(ClientID, "You can't kick a leader"); break;
 			case GuildResult::MEMBER_KICK_DOES_NOT_EXIST: GS()->Chat(ClientID, "The player is no longer on the guild membership lists"); break;
 			case GuildResult::MEMBER_SUCCESSFUL:
-				GS()->UpdateVotesIfForAll(MENU_GUILD_MEMBER_LIST);
-				pPlayer->m_VotesData.UpdateVotes(MENU_GUILD_MEMBER_LIST);
+				GS()->UpdateVotesIfForAll(MENU_GUILD_MEMBERSHIP);
+				pPlayer->m_VotesData.UpdateVotes(MENU_GUILD_MEMBERSHIP);
 			break;
 		}
 		return true;
@@ -539,7 +603,10 @@ bool CGuildManager::OnPlayerVoteCommand(CPlayer* pPlayer, const char* pCmd, cons
 			default: GS()->Chat(ClientID, "Unforeseen error."); break;
 			case GuildResult::RANK_RENAME_ALREADY_NAME_EXISTS: GS()->Chat(ClientID, "The name is already in use by another rank"); break;
 			case GuildResult::RANK_WRONG_NUMBER_OF_CHAR_IN_NAME: GS()->Chat(ClientID, "Minimum number of 'characters 2, maximum 16'."); break;
-			case GuildResult::RANK_SUCCESSFUL: GS()->UpdateVotesIfForAll(MENU_GUILD_RANK_SELECT); break;
+			case GuildResult::RANK_SUCCESSFUL:
+				GS()->UpdateVotesIfForAll(MENU_GUILD_RANK_SELECT);
+				GS()->UpdateVotesIfForAll(MENU_GUILD_SETTINGS);
+			break;
 		}
 		return true;
 	}
@@ -573,8 +640,9 @@ bool CGuildManager::OnPlayerVoteCommand(CPlayer* pPlayer, const char* pCmd, cons
 			case GuildResult::RANK_REMOVE_IS_DEFAULT: GS()->Chat(ClientID, "You can't remove default rank"); break;
 			case GuildResult::RANK_REMOVE_DOES_NOT_EXIST: GS()->Chat(ClientID, "There is no such rank"); break;
 			case GuildResult::RANK_SUCCESSFUL:
-				pPlayer->m_VotesData.UpdateVotes(MENU_GUILD_RANK_LIST);
+				pPlayer->m_VotesData.UpdateVotes(MENU_GUILD_SETTINGS);
 				GS()->UpdateVotesIfForAll(MENU_GUILD_RANK_SELECT);
+				GS()->UpdateVotesIfForAll(MENU_GUILD_SETTINGS);
 			break;
 		}
 		return true;
@@ -601,6 +669,7 @@ bool CGuildManager::OnPlayerVoteCommand(CPlayer* pPlayer, const char* pCmd, cons
 
 		pRank->ToggleRight(GetIfExists<int64_t>(Extras, 1, 0));
 		GS()->UpdateVotesIfForAll(MENU_GUILD_RANK_SELECT);
+		GS()->UpdateVotesIfForAll(MENU_GUILD_SETTINGS);
 		return true;
 	}
 
@@ -624,8 +693,7 @@ bool CGuildManager::OnPlayerVoteCommand(CPlayer* pPlayer, const char* pCmd, cons
 			case GuildResult::MEMBER_JOIN_ALREADY_IN_GUILD: GS()->Chat(ClientID, "The player is already in a guild"); break;
 			case GuildResult::MEMBER_NO_AVAILABLE_SLOTS: GS()->Chat(ClientID, "No guild slots available."); break;
 			case GuildResult::MEMBER_SUCCESSFUL:
-				GS()->UpdateVotesIfForAll(MENU_GUILD_MEMBER_LIST);
-				GS()->UpdateVotesIfForAll(MENU_GUILD_INVITATIONS);
+				GS()->UpdateVotesIfForAll(MENU_GUILD_MEMBERSHIP);
 			break;
 		}
 		return true;
@@ -646,8 +714,7 @@ bool CGuildManager::OnPlayerVoteCommand(CPlayer* pPlayer, const char* pCmd, cons
 
 		// deny the request
 		pGuild->GetMembers()->GetRequests()->Deny(UserID, pPlayer->Account()->GetGuildMember());
-		GS()->UpdateVotesIfForAll(MENU_GUILD_MEMBER_LIST);
-		GS()->UpdateVotesIfForAll(MENU_GUILD_INVITATIONS);
+		GS()->UpdateVotesIfForAll(MENU_GUILD_MEMBERSHIP);
 		return true;
 	}
 
@@ -906,6 +973,23 @@ bool CGuildManager::OnPlayerVoteCommand(CPlayer* pPlayer, const char* pCmd, cons
 		return true;
 	}
 
+	// toggle guild PvP
+	if(PPSTR(pCmd, "GUILD_PVP_TOGGLE") == 0)
+	{
+		// check guild valid and access rights
+		auto* pGuild = pPlayer->Account()->GetGuild();
+		if(!pGuild || !IsGuildLeader(pPlayer))
+		{
+			GS()->Chat(ClientID, "You have no access, or you are not a member of the guild.");
+			return true;
+		}
+
+		// result
+		pGuild->TogglePvP();
+		GS()->UpdateVotesIfForAll(MENU_GUILD_SETTINGS);
+		return true;
+	}
+
 	return false;
 }
 
@@ -1024,15 +1108,6 @@ bool CGuildManager::OnSendMenuVotes(CPlayer* pPlayer, int Menulist)
 		return true;
 	}
 
-	// menu guild invites
-	if(Menulist == MENU_GUILD_INVITATIONS)
-	{
-		pPlayer->m_VotesData.SetLastMenuID(MENU_GUILD);
-		ShowRequests(pPlayer);
-		VoteWrapper::AddBackpage(ClientID);
-		return true;
-	}
-
 	// menu guild house members
 	if(Menulist == MENU_GUILD_HOUSE_MEMBERS)
 	{
@@ -1051,17 +1126,17 @@ bool CGuildManager::OnSendMenuVotes(CPlayer* pPlayer, int Menulist)
 		return true;
 	}
 
-	// menu guild membership
-	if(Menulist == MENU_GUILD_MEMBER_LIST)
+	// menu guild membership settings
+	if(Menulist == MENU_GUILD_MEMBERSHIP)
 	{
 		pPlayer->m_VotesData.SetLastMenuID(MENU_GUILD);
-		ShowMembershipList(pPlayer);
+		ShowMembershipSettings(pPlayer);
 		VoteWrapper::AddBackpage(ClientID);
 		return true;
 	}
 	if(Menulist == MENU_GUILD_MEMBER_SELECT)
 	{
-		pPlayer->m_VotesData.SetLastMenuID(MENU_GUILD_MEMBER_LIST);
+		pPlayer->m_VotesData.SetLastMenuID(MENU_GUILD_MEMBERSHIP);
 
 		if(const auto AccountID = pPlayer->m_VotesData.GetExtraID())
 		{
@@ -1072,17 +1147,17 @@ bool CGuildManager::OnSendMenuVotes(CPlayer* pPlayer, int Menulist)
 		return true;
 	}
 
-	// menu guild ranks
-	if(Menulist == MENU_GUILD_RANK_LIST)
+	// menu guild settings
+	if(Menulist == MENU_GUILD_SETTINGS)
 	{
 		pPlayer->m_VotesData.SetLastMenuID(MENU_GUILD);
-		ShowRanksList(pPlayer);
+		ShowSettings(pPlayer);
 		VoteWrapper::AddBackpage(ClientID);
 		return true;
 	}
 	if(Menulist == MENU_GUILD_RANK_SELECT)
 	{
-		pPlayer->m_VotesData.SetLastMenuID(MENU_GUILD_RANK_LIST);
+		pPlayer->m_VotesData.SetLastMenuID(MENU_GUILD_SETTINGS);
 
 		if(const auto RankID = pPlayer->m_VotesData.GetExtraID())
 		{
@@ -1148,22 +1223,35 @@ void CGuildManager::OnSyncEvent(std::string EventName, const CServerSync::SReque
 		if(GetGuildByID(Req.Value))
 			return;
 
-		GuildDb::ReadGuild(Req.Value)
+				GuildDb::ReadGuild(Req.Value)
 			.Then([this, GuildID = Req.Value](Db::CResultSet&& Result)
-		{
-			if(GetGuildByID(GuildID) || !Result.HasRows())
-				return;
+			{
+				// The row of a new guild may not be committed yet: read it again a few
+				// times in OnTick() instead of dropping the guild of this server.
+				if(!Result.HasRows())
+				{
+					QueueGuildLoad(GuildID);
+					return;
+				}
 
-			CGuild::CreateElement(GuildID)->InitFromRow(Result);
-			GS()->Chat(-1, "New guilds '{~}' have been created!", Result.GetString("Name").c_str());
-		});
+				if(GetGuildByID(GuildID))
+					return;
+
+				CGuild::CreateElement(GuildID)->InitFromRow(Result);
+				GS()->Chat(-1, "New guilds '{~}' have been created!", Result.GetString("Name").c_str());
+			});
 	}
 
 	// sync event guild update
 	else if (EventName == syncevents::GUILD_UPDATE)
 	{
+		// The create event was missed or arrived too early: load the guild first, the
+		// row that is read carries the updated state as well.
 		if(!GetGuildByID(Req.Value))
+		{
+			QueueGuildLoad(Req.Value);
 			return;
+		}
 
 		GuildDb::ReadGuild(Req.Value)
 			.Then([this, GuildID = Req.Value](Db::CResultSet&& Result)
@@ -1349,15 +1437,11 @@ void CGuildManager::ShowMenu(int ClientID) const
 	if(HasAccess(pPlayer, RANKFLAG_RIGHT_HOUSE_UPGRADES))
 		VManagement.AddMenu(MENU_GUILD_UPGRADES, "Improvements & Upgrades");
 	VManagement.AddMenu(MENU_GUILD_PROGRESSION_TREE, "Progression tree");
-	VManagement.AddMenu(MENU_GUILD_MEMBER_LIST, "Membership list");
-	if(HasAccess(pPlayer, RANKFLAG_RIGHT_ACCEPT_DENY_MEMBERS))
-		VManagement.AddMenu(MENU_GUILD_INVITATIONS, "Membership requests");
-	VManagement.AddMenu(MENU_GUILD_LOGS, "Logs of activity");
+	VManagement.AddMenu(MENU_GUILD_MEMBERSHIP, "Membership settings");
+	VManagement.AddMenu(MENU_GUILD_LOGS, "Activity Logs");
+	VManagement.AddMenu(MENU_GUILD_SETTINGS, "Settings");
 	if(IsGuildLeader(pPlayer))
-	{
-		VManagement.AddMenu(MENU_GUILD_RANK_LIST, "Rank management");
 		VManagement.AddMenu(MENU_GUILD_DISBAND, "Disband");
-	}
 
 	// Guild append house menu
 	if(HasHouse)
@@ -1484,14 +1568,14 @@ void CGuildManager::ShowHouseSell(CPlayer* pPlayer) const
 	VoteWrapper::AddEmptyline(ClientID);
 }
 
-void CGuildManager::ShowMembershipList(CPlayer* pPlayer) const
+void CGuildManager::ShowMembershipSettings(CPlayer* pPlayer) const
 {
 	auto* pGuild = pPlayer->Account()->GetGuild();
 	if(!pGuild)
 		return;
 
 	// initialize variables
-	int ClientID = pPlayer->GetCID();
+	const int ClientID = pPlayer->GetCID();
 	auto CurrentSlots = pGuild->GetMembers()->GetCurrentSlots();
 
 	// information
@@ -1500,17 +1584,40 @@ void CGuildManager::ShowMembershipList(CPlayer* pPlayer) const
 	VInfo.Add("Leader: {~}", Server()->GetAccountNickname(pGuild->GetLeaderUID()));
 	VoteWrapper::AddEmptyline(ClientID);
 
-	// list
-	VoteWrapper VList(ClientID, VWF_OPEN | VWF_STYLE_SIMPLE, "List of membership ({} of {})", CurrentSlots.first, CurrentSlots.second);
+	// membership list panel (closed by default)
+	VoteWrapper VList(ClientID, VWF_CLOSED | VWF_STYLE_SIMPLE, "Membership list");
+	VList.Add("List of membership ({} of {})", CurrentSlots.first, CurrentSlots.second);
+	int MemberNumber = 1;
 	for(auto& pIterMember : pGuild->GetMembers()->GetContainer())
 	{
 		auto pMember = pIterMember.second;
 		const int& UID = pMember->GetAccountID();
 		const char* pNickname = Server()->GetAccountNickname(UID);
 		VList.AddMenu(MENU_GUILD_MEMBER_SELECT, UID, "{}. {~} {~} Deposit: {}",
-			VList.NextPos(), pMember->GetRank()->GetName(), pNickname, pMember->GetDeposit());
+			MemberNumber++, pMember->GetRank()->GetName(), pNickname, pMember->GetDeposit());
 	}
 	VoteWrapper::AddEmptyline(ClientID);
+
+	// membership request panel (closed by default)
+	if(HasAccess(pPlayer, RANKFLAG_RIGHT_ACCEPT_DENY_MEMBERS))
+	{
+		VoteWrapper VRequests(ClientID, VWF_CLOSED | VWF_STYLE_SIMPLE, "Membership request");
+		auto& vRequests = pGuild->GetMembers()->GetRequests()->GetContainer();
+		if(vRequests.empty())
+		{
+			VRequests.Add("Requests is empty");
+		}
+		else
+		{
+			for(const auto& pRequest : vRequests)
+			{
+				VRequests.Add("Request from {~}", Server()->GetAccountNickname(pRequest->GetFromUID()));
+				VRequests.AddOption("GUILD_REQUESTS_ACCEPT", pRequest->GetFromUID(), "Accept");
+				VRequests.AddOption("GUILD_REQUESTS_DENY", pRequest->GetFromUID(), "Deny");
+			}
+		}
+		VoteWrapper::AddEmptyline(ClientID);
+	}
 }
 
 void CGuildManager::ShowMembershipEdit(CPlayer* pPlayer, int AccountID) const
@@ -1559,39 +1666,47 @@ void CGuildManager::ShowMembershipEdit(CPlayer* pPlayer, int AccountID) const
 	}
 }
 
-void CGuildManager::ShowRanksList(CPlayer* pPlayer) const
+void CGuildManager::ShowSettings(CPlayer* pPlayer) const
 {
 	auto* pGuild = pPlayer->Account()->GetGuild();
 	if(!pGuild)
 		return;
 
+	// initialize variables
 	const int ClientID = pPlayer->GetCID();
-	const int MaxRanksNum = (int)GUILD_RANKS_MAX_COUNT;
-	const int CurrentRanksNum = (int)pGuild->GetRanks()->GetContainer().size();
 
 	// information
-	VoteWrapper VInfo(ClientID, VWF_STYLE_STRICT_BOLD|VWF_SEPARATE, "\u2324 Rank management (Information)");
-	VInfo.Add("Maximal {} ranks for one guild", MaxRanksNum);
-	VInfo.Add("Guild leader ignores rank rights");
-	VInfo.Add("Use the reason as a text field.");
+	VoteWrapper VInfo(ClientID, VWF_STYLE_STRICT_BOLD | VWF_SEPARATE, "\u2324 Guild settings (Information)");
+	VInfo.Add("Settings of the guild are shared by all members.");
 	VoteWrapper::AddEmptyline(ClientID);
 
-	// top-middle
-	VoteWrapper VTop(ClientID, VWF_ALIGN_TITLE|VWF_SEPARATE|VWF_STYLE_SIMPLE, "Management");
+	// rank management panel (closed by default)
+	const int CurrentRanksNum = (int)pGuild->GetRanks()->GetContainer().size();
+	VoteWrapper VRanks(ClientID, VWF_CLOSED | VWF_STYLE_SIMPLE, "Rank management");
+	VRanks.Add("Maximal {} ranks for one guild", (int)GUILD_RANKS_MAX_COUNT);
+	VRanks.Add("Guild leader ignores rank rights");
+	VRanks.Add("Use the reason as a text field.");
+	VRanks.Add("Current ranks: {} of {}", CurrentRanksNum, (int)GUILD_RANKS_MAX_COUNT);
 	if(IsGuildLeader(pPlayer))
-		VTop.AddOption("GUILD_RANK_CREATE", "New rank (by reason field)");
-	VoteWrapper::AddEmptyline(ClientID);
-
-	// ranks list
-	VoteWrapper VList(ClientID, VWF_OPEN|VWF_STYLE_SIMPLE, "List of ranks ({} of {})", CurrentRanksNum, MaxRanksNum);
-	VList.ReinitNumeralDepthStyles({ {DEPTH_LVL1, DEPTH_LIST_STYLE_BOLD} });
+		VRanks.AddOption("GUILD_RANK_CREATE", "New rank (by reason field)");
+	VRanks.ReinitNumeralDepthStyles({ {DEPTH_LVL1, DEPTH_LIST_STYLE_BOLD} });
 	for(auto* pRank : pGuild->GetRanks()->GetContainer())
 	{
 		const auto RightsCount = std::popcount(static_cast<uint64_t>(pRank->GetRights()));
-		VList.MarkList().AddMenu(MENU_GUILD_RANK_SELECT, pRank->GetID(), "{~} - {} of {} rights",
+		VRanks.MarkList().AddMenu(MENU_GUILD_RANK_SELECT, pRank->GetID(), "{~} - {} of {} rights",
 			pRank->GetName(), RightsCount, s_aGuildRankRights.size());
 	}
 	VoteWrapper::AddEmptyline(ClientID);
+
+	// guild PvP panel (closed by default) — only the leader can see it
+	if(IsGuildLeader(pPlayer))
+	{
+		VoteWrapper VPvP(ClientID, VWF_CLOSED | VWF_STYLE_SIMPLE, "Guild PvP");
+		VPvP.Add("Damage between members of the same guild: {}", pGuild->IsPvPEnabled() ? "Allowed" : "Blocked");
+		VPvP.AddOption("GUILD_PVP_TOGGLE", "[{}] {}", pGuild->IsPvPEnabled() ? "\u2714" : "\u2715",
+			pGuild->IsPvPEnabled() ? "Disable PvP" : "Enable PvP");
+		VoteWrapper::AddEmptyline(ClientID);
+	}
 }
 
 void CGuildManager::ShowRankEdit(CPlayer* pPlayer, GuildRankIdentifier ID) const
@@ -1641,44 +1756,6 @@ void CGuildManager::ShowRankEdit(CPlayer* pPlayer, GuildRankIdentifier ID) const
 
 	VoteWrapper VHouse(ClientID, VWF_ALIGN_TITLE|VWF_SEPARATE|VWF_STYLE_SIMPLE, "\u2302 House rights");
 	AddRights(VHouse, true);
-	VoteWrapper::AddEmptyline(ClientID);
-}
-
-void CGuildManager::ShowRequests(CPlayer* pPlayer) const
-{
-	auto* pGuild = pPlayer->Account()->GetGuild();
-	if(!pGuild)
-		return;
-
-	const int ClientID = pPlayer->GetCID();
-	const bool CanInvite = HasAccess(pPlayer, RANKFLAG_RIGHT_ACCEPT_DENY_MEMBERS);
-	
-	// information
-	VoteWrapper VInfo(ClientID, VWF_STYLE_STRICT_BOLD | VWF_SEPARATE, "\u2324 Membership requests (Information)");
-	VInfo.Add("Players can send requests to join the guild");
-	VInfo.Add("Guild members with the necessary rights,");
-	VInfo.Add("can (accept and reject) invitations.");
-	VoteWrapper::AddEmptyline(ClientID);
-
-	// If there are requests in the container
-	auto& vRequests = pGuild->GetMembers()->GetRequests()->GetContainer();
-	if(vRequests.empty())
-	{
-		VoteWrapper(ClientID).Add("Requests is empty");
-		VoteWrapper::AddEmptyline(ClientID);
-		return;
-	}
-
-	// request list
-	for(const auto& pRequest : vRequests)
-	{
-		VoteWrapper VRequest(ClientID, VWF_UNIQUE, "Request from {~}", Server()->GetAccountNickname(pRequest->GetFromUID()));
-		if(CanInvite)
-		{
-			VRequest.AddOption("GUILD_REQUESTS_ACCEPT", pRequest->GetFromUID(), "Accept");
-			VRequest.AddOption("GUILD_REQUESTS_DENY", pRequest->GetFromUID(), "Deny");
-		}
-	}
 	VoteWrapper::AddEmptyline(ClientID);
 }
 
