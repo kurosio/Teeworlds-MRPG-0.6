@@ -10,6 +10,24 @@
 class CGuildManager : public MmoComponent
 {
 	std::unordered_set<int64_t> m_LoadedHouseLinks;
+	struct SPendingGuildHouseLink
+	{
+		int64_t m_OwnerID {};
+		int64_t m_HouseID {};
+		std::string m_MetaJson {};
+	};
+	std::vector<SPendingGuildHouseLink> m_vPendingGuildHouseLinks;
+	Db::CRequest m_InitialGuildsRequest {};
+	Db::CRequest m_HouseLoadRequest {};
+	int m_HouseLoadWorldID {};
+	bool m_HousesLoading {};
+	bool m_HousesLoaded {};
+	bool m_LinksLoaded {};
+	bool m_LinksFinalized {};
+	int64_t m_NextHouseLoadTryTick {};
+	bool m_InitialGuildsLoading {};
+	bool m_InitialGuildsLoaded {};
+	int64_t m_NextInitialGuildsTryTick {};
 
 	// A sync event carries only the guild ID, and the row of a new guild may not be
 	// committed when GUILD_CREATE arrives. The ID is then read again a few times
@@ -19,14 +37,25 @@ class CGuildManager : public MmoComponent
 		GuildIdentifier m_ID {};
 		int m_Attempts {};
 		int64_t m_NextTryTick {};
+		bool m_Loading {};
+		bool m_ForceReload {};
+		bool m_Announce {};
+		uint64_t m_UpdateGeneration {};
 	};
 	std::vector<SPendingGuildLoad> m_vPendingGuildLoads;
 
-	void QueueGuildLoad(GuildIdentifier ID);
+	void LoadInitialGuilds();
+	void LoadGuildHouses(int WorldID);
+	void UpdatePendingGuildHouseLinks();
+	void EnsureGuildHouseLinks();
+	void QueueGuildLoad(GuildIdentifier ID, bool ForceReload = false, bool Announce = false);
+	void CompletePendingGuildLoad(GuildIdentifier ID, bool ClearForceReload, uint64_t UpdateGeneration = 0);
 	void UpdatePendingGuildLoads();
 
 	~CGuildManager() override
 	{
+		m_InitialGuildsRequest.Cancel();
+		m_HouseLoadRequest.Cancel();
 		// free data
 		mystd::freeContainer(CGuild::Data());
 		mystd::freeContainer(CGuildHouse::Data());
@@ -46,10 +75,12 @@ class CGuildManager : public MmoComponent
 	void OnSyncEvent(std::string EventName, const CServerSync::SRequest& Req) override;
 
 public:
-	void Create(CPlayer *pPlayer, const char *pGuildName) const;
+	void Create(CPlayer *pPlayer, const char *pGuildName);
 	void Disband(GuildIdentifier GuildID) const;
 
 private:
+	CGuild* FindGuildByID(GuildIdentifier ID) const;
+	void RefreshOnlineGuildMembership() const;
 	bool HasAccess(CPlayer* pPlayer, int64_t Rights) const;
 	bool IsGuildLeader(CPlayer* pPlayer) const;
 

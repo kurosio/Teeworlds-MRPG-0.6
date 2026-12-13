@@ -36,6 +36,97 @@ CGuild::~CGuild()
 	delete m_pBankManager;
 }
 
+void CGuild::InitAsync(const std::string& Name, const std::string& JsonMembers, GuildRankIdentifier DefaultRankID,
+	int Level, uint64_t Experience, int Score, int LeaderUID, const BigInt& Bank, int64_t Logflag,
+	const Db::CResultSet* pResult, std::function<void()> OnReady)
+{
+	m_Ready = false;
+	m_LoadFailed = false;
+	m_Name = Name;
+	m_LeaderUID = LeaderUID;
+	m_Level = Level;
+	m_Experience = Experience;
+	m_Score = Score;
+	m_PvPEnabled = pResult ? pResult->GetBoolean("PvPEnabled") : false;
+	if(pResult)
+		m_UpgradesData.initFields(*pResult);
+
+	delete m_pLogger;
+	delete m_pBankManager;
+	delete m_pRanks;
+	delete m_pMembers;
+	m_pLogger = new CLogEntry(this, Logflag);
+	m_pBankManager = new CBank(Bank, this);
+	m_pRanks = new CRanksManager(this);
+	m_pMembers = new CMembersManager(this, R"({"members":[]})");
+	m_pLogger->LoadFromDatabaseAsync();
+	m_pMembers->GetRequests()->LoadFromDatabaseAsync();
+
+	m_pRanks->ReloadFromDatabaseAsync(DefaultRankID, JsonMembers,
+		[this, OnReady = std::move(OnReady)](bool Success) mutable
+		{
+			if(!Success)
+			{
+				m_LoadFailed = true;
+				dbg_msg("guild", "failed to load ranks for guild %d", m_ID);
+				return;
+			}
+			m_LoadFailed = false;
+			m_Ready = true;
+			if(OnReady)
+				OnReady();
+		});
+}
+
+void CGuild::InitFromRowAsync(const Db::CResultSet& Result, std::function<void()> OnReady)
+{
+	const std::string Name = Result.GetString("Name");
+	const std::string Members = Result.GetString("Members");
+	const int DefaultRankID = Result.GetInt("DefaultRankID");
+	const int Level = Result.GetInt("Level");
+	const uint64_t Experience = Result.GetUInt64("Exp");
+	const int Score = Result.GetInt("Score");
+	const int LeaderUID = Result.GetInt("LeaderUID");
+	const BigInt Bank = Result.GetBigInt("Bank");
+	const int64_t Logflag = Result.GetInt64("LogFlag");
+	InitAsync(Name, Members, DefaultRankID, Level, Experience, Score, LeaderUID, Bank, Logflag, &Result, std::move(OnReady));
+}
+
+void CGuild::ReloadFromRowAsync(const Db::CResultSet& Result, std::function<void(bool)> OnComplete)
+{
+	// Keep the last complete member/rank cache usable until the replacement ranks
+	// have loaded. On failure, the manager can discard and reload this object.
+	m_LoadFailed = false;
+	m_Name = Result.GetString("Name");
+	m_LeaderUID = Result.GetInt("LeaderUID");
+	m_Level = Result.GetInt("Level");
+	m_Experience = Result.GetUInt64("Exp");
+	m_Score = Result.GetInt("Score");
+	m_PvPEnabled = Result.GetBoolean("PvPEnabled");
+	m_UpgradesData.initFields(Result);
+	m_pBankManager->SetValue(Result.GetBigInt("Bank"));
+	m_pLogger->SetLogFlag(Result.GetInt64("LogFlag"));
+
+	const std::string Members = Result.GetString("Members");
+	const GuildRankIdentifier DefaultRankID = Result.GetInt("DefaultRankID");
+	m_pRanks->ReloadFromDatabaseAsync(DefaultRankID, Members,
+		[this, OnComplete = std::move(OnComplete)](bool Success) mutable
+		{
+			if(!Success)
+			{
+				m_LoadFailed = true;
+				m_Ready = false;
+				dbg_msg("guild", "failed to refresh ranks for guild %d", m_ID);
+				if(OnComplete)
+					OnComplete(false);
+				return;
+			}
+			m_Ready = true;
+			if(OnComplete)
+				OnComplete(true);
+		});
+}
+
 bool CGuild::Upgrade(GuildUpgrade Type)
 {
 	if(Type != GuildUpgrade::AvailableSlots && Type != GuildUpgrade::ChairLevel && Type != GuildUpgrade::DecorationSlots)
@@ -251,7 +342,7 @@ bool CGuild::IsAccountMemberGuild(int AccountID)
 {
 	return std::any_of(CGuild::Data().begin(), CGuild::Data().end(), [&AccountID](const CGuild* p)
 	{
-		return p->GetMembers()->Get(AccountID) != nullptr;
+		return p->IsReady() && p->GetMembers()->Get(AccountID) != nullptr;
 	});
 }
 
@@ -295,9 +386,36 @@ bool CGuild::CBank::Spend(const BigInt& Value)
  * ------------------------------------- */
 CGuild::CLogEntry::CLogEntry(CGuild* pGuild, int64_t Logflag) : m_pGuild(pGuild)
 {
-	m_Logflag = Logflag < 0 ? (int64_t)LOGFLAG_GUILD_FULL : Logflag;
+	SetLogFlag(Logflag);
+}
 
-	CGuild::CLogEntry::InitLogs();
+CGuild::CLogEntry::~CLogEntry()
+{
+	m_LoadRequest.Cancel();
+}
+
+void CGuild::CLogEntry::LoadFromDatabaseAsync()
+{
+	m_LoadRequest.Cancel();
+	m_LoadRequest = GuildDb::ReadHistory(m_pGuild->GetID(), (int)GUILD_LOGS_MAX_COUNT);
+	m_LoadRequest.Then([this](Db::CResultSet&& Logs)
+	{
+		if(!Logs.Ok())
+			return;
+		while(Logs.Next())
+		{
+			const std::string Text = Logs.GetString("Text").c_str();
+			const std::string Time = Logs.GetString("Time").c_str();
+			const auto Duplicate = std::find_if(m_aLogs.begin(), m_aLogs.end(), [&Text, &Time](const LogData& Entry)
+			{
+				return Entry.m_Text == Text && Entry.m_Time == Time;
+			});
+			if(Duplicate == m_aLogs.end())
+				m_aLogs.push_back({Text, Time});
+			if(m_aLogs.size() > GUILD_LOGS_MAX_COUNT)
+				m_aLogs.pop_front();
+		}
+	});
 }
 
 void CGuild::CLogEntry::SetActivityFlag(int64_t Flag)
@@ -307,8 +425,8 @@ void CGuild::CLogEntry::SetActivityFlag(int64_t Flag)
 	else
 		m_Logflag |= Flag;
 
-	// update the database
-	GuildDb::SaveLogFlag(m_pGuild->GetID(), m_Logflag);
+	// update the parent database before notifying the other game servers
+	PublishGuildUpdateAfter(GuildDb::SaveLogFlag(m_pGuild->GetID(), m_Logflag), GS()->GetWorldID(), m_pGuild->GetID());
 }
 
 bool CGuild::CLogEntry::IsActivityFlagSet(int64_t Flag) const { return (Flag & m_Logflag); }
@@ -340,14 +458,6 @@ void CGuild::CLogEntry::Add(int64_t LogFlag, const char* pBuffer, ...)
 		m_aLogs.push_back({ aBuf, aBufTimeStamp });
 		GuildDb::AddHistoryEntry(m_pGuild->GetID(), aBuf, aBufTimeStamp);
 	}
-}
-
-void CGuild::CLogEntry::InitLogs()
-{
-	// initialize the logs list
-	auto Logs = GuildDb::ListHistory(m_pGuild->GetID(), (int)GUILD_LOGS_MAX_COUNT);
-	while(Logs.Next())
-		m_aLogs.push_back({ Logs.GetString("Text").c_str(), Logs.GetString("Time").c_str() });
 }
 
 /* -------------------------------------
@@ -396,39 +506,62 @@ void CGuild::CRank::ToggleRight(int64_t Right)
  * Ranks manager impl
  * ------------------------------------- */
 CGS* CGuild::CRanksManager::GS() const { return m_pGuild->GS(); }
-CGuild::CRanksManager::CRanksManager(CGuild* pGuild, GuildRankIdentifier DefaultID)
+CGuild::CRanksManager::CRanksManager(CGuild* pGuild)
 	: m_pGuild(pGuild)
 {
-	// initialize ranks
-	CGuild::CRanksManager::Init(DefaultID);
 }
 
 CGuild::CRanksManager::~CRanksManager()
 {
-	// delete all guild ranks
-	for(auto p : m_aRanks)
-		delete p;
-
-	// clear the default rank pointer and the ranks vector
-	m_pDefaultRank = nullptr;
-	m_aRanks.clear();
+	m_LoadRequest.Cancel();
+	ClearRanks();
 }
 
-void CGuild::CRanksManager::Init(GuildRankIdentifier DefaultID)
+void CGuild::CRanksManager::ClearRanks()
 {
-	// execute a database query to get the rank data for the guild
-	auto Ranks = GuildDb::ListRanks(m_pGuild->GetID());
-	while(Ranks.Next())
-	{
-		const GuildRankIdentifier RID = Ranks.GetInt("ID");
-		std::string Rank = Ranks.GetString("Name").c_str();
-		const int64_t Rights = Ranks.GetInt64("Rights");
-		auto* pRank = m_aRanks.emplace_back(new CRank(RID, std::move(Rank), Rights, m_pGuild));
+	for(auto* pRank : m_aRanks)
+		delete pRank;
+	m_aRanks.clear();
+	m_pDefaultRank = nullptr;
+}
 
-		// check is default rank and set the default rank pointer
+void CGuild::CRanksManager::LoadRanks(Db::CResultSet& Result, GuildRankIdentifier DefaultID)
+{
+	while(Result.Next())
+	{
+		const GuildRankIdentifier RID = Result.GetInt("ID");
+		std::string Rank = Result.GetString("Name").c_str();
+		const int64_t Rights = Result.GetInt64("Rights");
+		auto* pRank = m_aRanks.emplace_back(new CRank(RID, std::move(Rank), Rights, m_pGuild));
 		if(DefaultID == RID)
 			m_pDefaultRank = pRank;
 	}
+}
+
+void CGuild::CRanksManager::ReloadFromDatabaseAsync(GuildRankIdentifier DefaultID, std::string MembersJson,
+	std::function<void(bool)> Callback)
+{
+	m_LoadRequest.Cancel();
+	m_LoadRequest = GuildDb::ReadRanks(m_pGuild->GetID());
+	m_LoadRequest.Then([this, DefaultID, MembersJson = std::move(MembersJson), Callback = std::move(Callback)](Db::CResultSet&& Ranks) mutable
+	{
+		if(!Ranks.Ok())
+		{
+			if(Callback)
+				Callback(false);
+			return;
+		}
+
+		ClearRanks();
+		LoadRanks(Ranks, DefaultID);
+		if(!m_pDefaultRank && !m_aRanks.empty())
+			m_pDefaultRank = m_aRanks.front();
+
+		m_pGuild->GetMembers()->ReloadMembers(MembersJson);
+		UpdateDefaultRank();
+		if(Callback)
+			Callback(true);
+	});
 }
 
 void CGuild::CRanksManager::UpdateDefaultRank()
@@ -516,7 +649,8 @@ void CGuild::CRanksManager::Add(const std::string& Rank, int ClientID)
 		// implement the new rank
 		PublishGuildUpdateAfter(GuildDb::CreateRank(InitID, static_cast<int64_t>(RANKFLAG_RIGHT_DEFAULT), GuildID, Rank), pGS->GetWorldID(), GuildID);
 
-		auto* pGuild = pGS->Core()->GuildManager()->GetGuildByID(GuildID);
+		auto GuildIt = std::ranges::find_if(CGuild::Data(), [GuildID](const CGuild* pGuild) { return pGuild->GetID() == GuildID; });
+		auto* pGuild = GuildIt != CGuild::Data().end() ? *GuildIt : nullptr;
 		if(!pGuild)
 			return;
 
@@ -704,11 +838,9 @@ bool CGuild::CMember::CheckAccess(int64_t RequiredRights) const
 CGS* CGuild::CMembersManager::GS() const { return m_pGuild->GS(); }
 CGuild::CMembersManager::CMembersManager(CGuild* pGuild, const std::string& JsonMembers) : m_pGuild(pGuild)
 {
-	// Create a new instance of CRequestsManager with pGuild as the parameter
 	m_pRequests = new CRequestsManager(pGuild);
-
-	// Initialize CGuildMembersManager with JsonMembers using std::move to transfer ownership
-	CGuild::CMembersManager::Init(JsonMembers);
+	if(!JsonMembers.empty())
+		CGuild::CMembersManager::Init(JsonMembers);
 }
 
 CGuild::CMembersManager::~CMembersManager()
@@ -806,6 +938,14 @@ void CGuild::CMembersManager::ResetDeposits()
 	Save();
 }
 
+void CGuild::CMembersManager::ReloadMembers(const std::string& JsonMembers)
+{
+	for(auto& [AccountID, pMember] : m_apMembers)
+		delete pMember;
+	m_apMembers.clear();
+	Init(JsonMembers);
+}
+
 void CGuild::CMembersManager::Init(const std::string& JsonMembers)
 {
 	// Assert by empty
@@ -884,27 +1024,31 @@ CGuild::CMember* CGuild::CMembersManager::Get(int AccountID)
 CGS* CGuild::CRequestsManager::GS() const { return m_pGuild->GS(); }
 CGuild::CRequestsManager::CRequestsManager(CGuild* pGuild) : m_pGuild(pGuild)
 {
-	CRequestsManager::Init();
 }
 
 CGuild::CRequestsManager::~CRequestsManager()
 {
-	for(auto p : m_aRequestsJoin)
+	m_LoadRequest.Cancel();
+	for(auto* p : m_aRequestsJoin)
 		delete p;
-
 	m_aRequestsJoin.clear();
 }
 
-void CGuild::CRequestsManager::Init()
+void CGuild::CRequestsManager::LoadFromDatabaseAsync()
 {
-	// Execute a database query to get the rank data for the guild
-	auto Requests = GuildDb::ListInvites(m_pGuild->GetID());
-	while(Requests.Next())
+	m_LoadRequest.Cancel();
+	m_LoadRequest = GuildDb::ReadInvites(m_pGuild->GetID());
+	m_LoadRequest.Then([this](Db::CResultSet&& Requests)
 	{
-		// Load the account that sent the request
-		int AccountID = Requests.GetInt("UserID");
-		m_aRequestsJoin.push_back(new RequestData(AccountID));
-	}
+		if(!Requests.Ok())
+			return;
+		while(Requests.Next())
+		{
+			const int UserID = Requests.GetInt("UserID");
+			if(FindRequest(UserID) == m_aRequestsJoin.end())
+				m_aRequestsJoin.push_back(new RequestData(UserID));
+		}
+	});
 }
 
 CGuild::RequestsContainer::iterator CGuild::CRequestsManager::FindRequest(int AccountID)

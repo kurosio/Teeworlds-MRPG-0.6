@@ -3,6 +3,10 @@
 #ifndef GAME_SERVER_CORE_COMPONENTS_GUILDS_GUILD_DATA_H
 #define GAME_SERVER_CORE_COMPONENTS_GUILDS_GUILD_DATA_H
 
+#include <engine/server/db/db_async.h>
+
+#include <functional>
+
 class CGS;
 class CGuildHouse;
 
@@ -182,6 +186,7 @@ public:
 			: m_pGuild(pGuild), m_Value(Value) {}
 
 		const BigInt& Get() const { return m_Value; }
+		void SetValue(const BigInt& Value) { m_Value = Value; }
 
 		void Add(const BigInt& Value);
 		[[nodiscard]] bool Spend(const BigInt& Value);
@@ -205,19 +210,21 @@ public:
 		CGuild* m_pGuild {};
 		int64_t m_Logflag {};
 		LogContainer m_aLogs {};
+		Db::CRequest m_LoadRequest {};
 
 	public:
 		CLogEntry() = delete;
 		CLogEntry(CGuild* pGuild, int64_t Logflag);
+		~CLogEntry();
 
+		void LoadFromDatabaseAsync();
+		void SetLogFlag(int64_t Logflag) { m_Logflag = Logflag < 0 ? (int64_t)LOGFLAG_GUILD_FULL : Logflag; }
 		const LogContainer& GetContainer() const { return m_aLogs; }
 		bool IsActivityFlagSet(int64_t Flag) const;
 
 		void SetActivityFlag(int64_t Flag);
 		void Add(int64_t LogFlag, const char* pBuffer, ...);
 
-	private:
-		void InitLogs();
 	};
 
 	/* -------------------------------------
@@ -251,10 +258,11 @@ public:
 		CRank* m_pDefaultRank {};
 		std::deque<class CRank*> m_aRanks {};
 		CGuild* m_pGuild {};
+		Db::CRequest m_LoadRequest {};
 
 	public:
 		CRanksManager() = delete;
-		CRanksManager(CGuild* pGuild, GuildRankIdentifier DefaultID);
+		CRanksManager(CGuild* pGuild);
 		~CRanksManager();
 
 		std::deque<class CRank*>& GetContainer() { return m_aRanks; }
@@ -265,9 +273,11 @@ public:
 		void Add(const std::string& Rank, int ClientID = -1);
 		[[nodiscard]] GuildResult Remove(const std::string& Rank);
 		void UpdateDefaultRank();
+		void ReloadFromDatabaseAsync(GuildRankIdentifier DefaultID, std::string MembersJson, std::function<void(bool)> Callback);
 
 	private:
-		void Init(GuildRankIdentifier DefaultID);
+		void ClearRanks();
+		void LoadRanks(Db::CResultSet& Result, GuildRankIdentifier DefaultID);
 	};
 
 	/* -------------------------------------
@@ -324,6 +334,8 @@ public:
 		void ResetDeposits();
 		void Save() const;
 
+		void ReloadMembers(const std::string& JsonMembers);
+
 	private:
 		void Init(const std::string& JsonMembers);
 	};
@@ -348,12 +360,14 @@ public:
 		CGS* GS() const;
 		CGuild* m_pGuild {};
 		RequestsContainer m_aRequestsJoin {};
+		Db::CRequest m_LoadRequest {};
 
 	public:
 		CRequestsManager() = delete;
 		CRequestsManager(CGuild* pGuild);
 		~CRequestsManager();
 
+		void LoadFromDatabaseAsync();
 		const RequestsContainer& GetContainer() const { return m_aRequestsJoin; }
 
 		[[nodiscard]] GuildResult Request(int FromUID);
@@ -361,7 +375,6 @@ public:
 		void Deny(int UserID, const CMember* pFromMember = nullptr);
 
 	private:
-		void Init();
 		RequestsContainer::iterator FindRequest(int AccountID);
 	};
 
@@ -391,6 +404,8 @@ private:
 	CMembersManager* m_pMembers {};
 	CGuildHouse* m_pHouse {};
 	bool m_PvPEnabled {};
+	bool m_Ready {};
+	bool m_LoadFailed {};
 
 public:
 	CGuild() = default;
@@ -403,39 +418,13 @@ public:
 		return m_pData.emplace_back(pData);
 	}
 
-	void Init(const std::string& Name, const std::string& JsonMembers, GuildRankIdentifier DefaultRankID, int Level,
-		uint64_t Experience, int Score, int LeaderUID, const BigInt& Bank, int64_t Logflag, const Db::CResultSet* pResult)
-	{
-		m_Name = Name;
-		m_LeaderUID = LeaderUID;
-		m_Level = Level;
-		m_Experience = Experience;
-		m_Score = Score;
-		m_PvPEnabled = false;
-		if(pResult)
-		{
-			m_UpgradesData.initFields(*pResult);
-			m_PvPEnabled = pResult->GetBoolean("PvPEnabled");
-		}
-
-		// components init
-		delete m_pLogger;
-		delete m_pBankManager;
-		delete m_pRanks;
-		delete m_pMembers;
-		m_pLogger = new CLogEntry(this, Logflag);
-		m_pBankManager = new CBank(Bank, this);
-		m_pRanks = new CRanksManager(this, DefaultRankID);
-		m_pMembers = new CMembersManager(this, JsonMembers);
-		m_pRanks->UpdateDefaultRank();
-	}
-
-	void InitFromRow(const Db::CResultSet& Result)
-	{
-		Init(Result.GetString("Name"), Result.GetString("Members"), Result.GetInt("DefaultRankID"), Result.GetInt("Level"),
-			Result.GetUInt64("Exp"), Result.GetInt("Score"), Result.GetInt("LeaderUID"), Result.GetBigInt("Bank"),
-			Result.GetInt64("LogFlag"), &Result);
-	}
+	void InitAsync(const std::string& Name, const std::string& JsonMembers, GuildRankIdentifier DefaultRankID, int Level,
+		uint64_t Experience, int Score, int LeaderUID, const BigInt& Bank, int64_t Logflag, const Db::CResultSet* pResult,
+		std::function<void()> OnReady);
+	void InitFromRowAsync(const Db::CResultSet& Result, std::function<void()> OnReady);
+	void ReloadFromRowAsync(const Db::CResultSet& Result, std::function<void(bool)> OnComplete);
+	bool IsReady() const { return m_Ready; }
+	bool LoadFailed() const { return m_LoadFailed; }
 
 	// Get guild ID
 	GuildIdentifier GetID() const

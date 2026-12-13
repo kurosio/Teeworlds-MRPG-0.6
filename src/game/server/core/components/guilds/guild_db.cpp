@@ -22,9 +22,9 @@ namespace GuildDb
 	// ---------------------------------------------------------------------------
 	// tw_guilds
 	// ---------------------------------------------------------------------------
-	Db::CResultSet ListGuilds()
+	Db::CRequest ReadGuilds()
 	{
-		return Db::Query(KIND_GUILDS, "SELECT * FROM tw_guilds").Result();
+		return Db::Query(KIND_GUILDS, "SELECT * FROM tw_guilds");
 	}
 
 	Db::CRequest ReadGuild(int GuildID)
@@ -115,10 +115,10 @@ namespace GuildDb
 	// ---------------------------------------------------------------------------
 	// tw_guilds_ranks
 	// ---------------------------------------------------------------------------
-	Db::CResultSet ListRanks(int GuildID)
+	Db::CRequest ReadRanks(int GuildID)
 	{
 		return Db::Query(KIND_GUILDS_RANKS, "SELECT * FROM tw_guilds_ranks WHERE GuildID = ? ORDER BY ID",
-			Db::Bind(GuildID)).Result();
+			Db::Bind(GuildID));
 	}
 
 	Db::CRequest ReadNextRankID()
@@ -161,10 +161,10 @@ namespace GuildDb
 			Db::Bind(GuildID, Text, Timestamp));
 	}
 
-	Db::CResultSet ListHistory(int GuildID, int Limit)
+	Db::CRequest ReadHistory(int GuildID, int Limit)
 	{
 		return Db::Query(KIND_GUILDS_HISTORY,
-			"SELECT * FROM tw_guilds_history WHERE GuildID = ? ORDER BY ID DESC LIMIT ?", Db::Bind(GuildID, Limit)).Result();
+			"SELECT * FROM tw_guilds_history WHERE GuildID = ? ORDER BY ID DESC LIMIT ?", Db::Bind(GuildID, Limit));
 	}
 
 	Db::CRequest DeleteHistoryOfGuild(int GuildID)
@@ -175,10 +175,10 @@ namespace GuildDb
 	// ---------------------------------------------------------------------------
 	// tw_guilds_invites
 	// ---------------------------------------------------------------------------
-	Db::CResultSet ListInvites(int GuildID)
+	Db::CRequest ReadInvites(int GuildID)
 	{
 		return Db::Query(KIND_GUILDS_INVITES, "SELECT * FROM tw_guilds_invites WHERE GuildID = ?",
-			Db::Bind(GuildID)).Result();
+			Db::Bind(GuildID));
 	}
 
 	Db::CRequest CreateInvite(int GuildID, int UserID)
@@ -201,9 +201,9 @@ namespace GuildDb
 	// ---------------------------------------------------------------------------
 	// tw_guilds_houses
 	// ---------------------------------------------------------------------------
-	Db::CResultSet ListHouses(int WorldID)
+	Db::CRequest ReadHouses(int WorldID)
 	{
-		return Db::Query(KIND_GUILDS_HOUSES, "SELECT * FROM tw_guilds_houses WHERE WorldID = ?", Db::Bind(WorldID)).Result();
+		return Db::Query(KIND_GUILDS_HOUSES, "SELECT * FROM tw_guilds_houses WHERE WorldID = ?", Db::Bind(WorldID));
 	}
 
 	Db::CRequest SaveHouseRentDays(int64_t RentEndTimestamp, int HouseID)

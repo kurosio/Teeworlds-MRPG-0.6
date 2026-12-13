@@ -316,6 +316,8 @@ void CAccountData::ReinitializeGuild(bool SetNull)
 		// Iterate through all the group data objects
 		for(auto pGuild : CGuild::Data())
 		{
+			if(!pGuild->IsReady())
+				continue;
 			// Check if the account ID of the group data object matches the account ID of the current account
 			auto& pMembers = pGuild->GetMembers()->GetContainer();
 			if(pMembers.find(m_ID) != pMembers.end() && pMembers.at(m_ID) != nullptr)

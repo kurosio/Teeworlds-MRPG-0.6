@@ -5,8 +5,9 @@
 
 namespace GuildDb
 {
+	// Runtime reads return requests so callers never block the game thread.
 	// --- tw_guilds ----------------------------------------------------------
-	Db::CResultSet ListGuilds();
+	Db::CRequest ReadGuilds();
 	Db::CRequest ReadGuild(int GuildID);
 	Db::CRequest FindGuildByName(std::string_view Name);
 	Db::CRequest ReadNextGuildID();
@@ -23,7 +24,7 @@ namespace GuildDb
 	Db::CRequest SaveDefaultRankAndMembers(int GuildID, int DefaultRankID, std::string_view Members);
 
 	// --- tw_guilds_ranks ----------------------------------------------------
-	Db::CResultSet ListRanks(int GuildID);
+	Db::CRequest ReadRanks(int GuildID);
 	Db::CRequest ReadNextRankID();
 	Db::CRequest CreateRank(int RankID, int64_t Rights, int GuildID, std::string_view Name);
 	Db::CRequest SaveRankName(int RankID, std::string_view Name);
@@ -33,17 +34,17 @@ namespace GuildDb
 
 	// --- tw_guilds_history --------------------------------------------------
 	Db::CRequest AddHistoryEntry(int GuildID, std::string_view Text, std::string_view Timestamp);
-	Db::CResultSet ListHistory(int GuildID, int Limit);
+	Db::CRequest ReadHistory(int GuildID, int Limit);
 	Db::CRequest DeleteHistoryOfGuild(int GuildID);
 
 	// --- tw_guilds_invites --------------------------------------------------
-	Db::CResultSet ListInvites(int GuildID);
+	Db::CRequest ReadInvites(int GuildID);
 	Db::CRequest CreateInvite(int GuildID, int UserID);
 	Db::CRequest DeleteInvite(int GuildID, int UserID);
 	Db::CRequest DeleteInvitesOfGuild(int GuildID);
 
 	// --- tw_guilds_houses ---------------------------------------------------
-	Db::CResultSet ListHouses(int WorldID);
+	Db::CRequest ReadHouses(int WorldID);
 	Db::CRequest SaveHouseRentDays(int64_t RentEndTimestamp, int HouseID);
 }
 
