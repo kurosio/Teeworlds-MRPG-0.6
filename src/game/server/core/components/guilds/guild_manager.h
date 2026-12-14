@@ -43,12 +43,14 @@ class CGuildManager : public MmoComponent
 		bool m_ForceReload {};
 		bool m_Announce {};
 		uint64_t m_UpdateGeneration {};
+		Db::CRequest m_Request {};
 	};
 	mutable std::vector<SPendingGuildLoad> m_vPendingGuildLoads;
 
 	// A disband removes the guild from memory at once. The row deletes run as a
-	// chain that retries, and GUILD_DISBAND goes out when the chain is done even
-	// if a step could not be confirmed.
+	// chain that retries until the guild row is confirmed deleted; only then does
+	// GUILD_DISBAND go out. Publishing a failed cleanup would let the still
+	// present row recreate the guild on another server.
 	struct SPendingGuildDisband
 	{
 		GuildIdentifier m_ID {};
@@ -56,10 +58,12 @@ class CGuildManager : public MmoComponent
 		int m_Attempts {};
 		int64_t m_NextTryTick {};
 		bool m_Running {};
+		Db::CRequest m_Request {};
 	};
 	mutable std::vector<SPendingGuildDisband> m_vPendingGuildDisbands;
 
-	// One guild creation in flight: the ticket is refunded if any write fails.
+	// One guild creation in flight. A failed creation is cleaned up first; the
+	// ticket is refunded only after both shared rows are confirmed deleted.
 	struct SGuildCreate
 	{
 		int m_ClientID {};
@@ -68,7 +72,18 @@ class CGuildManager : public MmoComponent
 		std::string m_Members {};
 		int m_GuildID {};
 		int m_Attempts {};
+		Db::CRequest m_Request {};
+		std::string m_Reason {};
+		int m_CleanupAttempts {};
+		int64_t m_NextCleanupTryTick {};
+		bool m_CleanupQueued {};
+		bool m_CleanupRunning {};
 	};
+	mutable std::vector<std::shared_ptr<SGuildCreate>> m_vGuildCreates;
+
+	// The callbacks of every chain check this node before they use the manager.
+	// It is marked dead before the destructor cancels the requests and frees data.
+	std::shared_ptr<SGuildAsyncLifetime> m_pLifetime { std::make_shared<SGuildAsyncLifetime>() };
 
 	void LoadInitialGuilds();
 	void LoadGuildHouses(int WorldID);
@@ -84,12 +99,25 @@ class CGuildManager : public MmoComponent
 	void CreateGuildRow(std::shared_ptr<SGuildCreate> pState);
 	void CreateGuildRank(std::shared_ptr<SGuildCreate> pState);
 	void AbortGuildCreate(const std::shared_ptr<SGuildCreate>& pState, const char* pReason);
+	void UpdatePendingGuildCleanups();
+	void RunGuildCleanup(const std::shared_ptr<SGuildCreate>& pState);
+	void RetryGuildCleanup(const std::shared_ptr<SGuildCreate>& pState);
 	void RefundGuildTicket(const SGuildCreate& State, const char* pReason) const;
 
 	~CGuildManager() override
 	{
+		// A cancelled request still answers with an error, and that answer may
+		// arrive after this point. Mark the node dead before anything is freed,
+		// then cancel every chain this manager started.
+		m_pLifetime->m_Alive = false;
 		m_InitialGuildsRequest.Cancel();
 		m_HouseLoadRequest.Cancel();
+		for(auto& Pending : m_vPendingGuildLoads)
+			Pending.m_Request.Cancel();
+		for(auto& Pending : m_vPendingGuildDisbands)
+			Pending.m_Request.Cancel();
+		for(const auto& pState : m_vGuildCreates)
+			pState->m_Request.Cancel();
 		// free data
 		mystd::freeContainer(CGuild::Data());
 		mystd::freeContainer(CGuildHouse::Data());

@@ -17,6 +17,29 @@ namespace GuildDb
 		constexpr Db::EKind KIND_GUILDS_HISTORY = Db::KindOfTable(TW_GUILDS_HISTORY_TABLE);
 		constexpr Db::EKind KIND_GUILDS_RANKS = Db::KindOfTable(TW_GUILDS_RANKS_TABLE);
 		constexpr Db::EKind KIND_GUILDS_INVITES = Db::KindOfTable(TW_GUILDS_INVITES_TABLE);
+
+		// Identifiers cannot be parameterized. Restrict the column to the schema's
+		// fixed upgrade fields rather than trusting a caller-provided string.
+		const char* UpgradeFieldName(std::string_view FieldName)
+		{
+			if(FieldName == "AvailableSlots")
+				return "AvailableSlots";
+			if(FieldName == "ChairLevel")
+				return "ChairLevel";
+			if(FieldName == "DecorationSlots")
+				return "DecorationSlots";
+			if(FieldName == "QuestExperienceLevel")
+				return "QuestExperienceLevel";
+			if(FieldName == "QuestGoldLevel")
+				return "QuestGoldLevel";
+			if(FieldName == "MobDropChanceLevel")
+				return "MobDropChanceLevel";
+			if(FieldName == "FarmGrowthLevel")
+				return "FarmGrowthLevel";
+			if(FieldName == "GuildExperienceLevel")
+				return "GuildExperienceLevel";
+			return "__invalid_upgrade_field__";
+		}
 	}
 
 	// ---------------------------------------------------------------------------
@@ -55,27 +78,41 @@ namespace GuildDb
 
 	Db::CRequest SaveUpgradeField(int GuildID, std::string_view FieldName, int Value)
 	{
-		// Identifiers cannot be parameterized. Restrict the column to the schema's
-		// fixed upgrade fields rather than trusting a caller-provided string.
-		const char* pField = "__invalid_upgrade_field__";
-		if(FieldName == "AvailableSlots")
-			pField = "AvailableSlots";
-		else if(FieldName == "ChairLevel")
-			pField = "ChairLevel";
-		else if(FieldName == "DecorationSlots")
-			pField = "DecorationSlots";
-		else if(FieldName == "QuestExperienceLevel")
-			pField = "QuestExperienceLevel";
-		else if(FieldName == "QuestGoldLevel")
-			pField = "QuestGoldLevel";
-		else if(FieldName == "MobDropChanceLevel")
-			pField = "MobDropChanceLevel";
-		else if(FieldName == "FarmGrowthLevel")
-			pField = "FarmGrowthLevel";
-		else if(FieldName == "GuildExperienceLevel")
-			pField = "GuildExperienceLevel";
+		const char* pField = UpgradeFieldName(FieldName);
 		return Db::Query(KIND_GUILDS, fmt_default("UPDATE tw_guilds SET {} = ? WHERE ID = ?", pField),
 			Db::Bind(Value, GuildID));
+	}
+
+	Db::CRequest UpgradeProgression(int GuildID, std::string_view FieldName, int ExpectedLevel, std::string_view Price,
+		std::shared_ptr<std::string> pNewBank)
+	{
+		const char* pField = UpgradeFieldName(FieldName);
+		const std::string PriceText(Price);
+		return Db::Transaction(KIND_GUILDS, [GuildID, ExpectedLevel, PriceText, pNewBank, pField](Db::CTransaction& Tx)
+		{
+			// The row lock serializes two servers that try to sell the same level,
+			// and the read gives the bank value the charge is based on.
+			auto Row = Tx.Execute(fmt_default("SELECT Bank, {} FROM tw_guilds WHERE ID = ? FOR UPDATE", pField),
+				Db::Bind(GuildID));
+			if(!Row.Ok() || !Row.HasRows())
+				return false;
+
+			BigInt Bank = Row.GetBigInt("Bank");
+			const BigInt Cost(PriceText);
+			if(Bank < Cost)
+				return false;
+
+			Bank -= Cost;
+			auto Updated = Tx.Execute(fmt_default("UPDATE tw_guilds SET {} = {} + 1, Bank = ? WHERE ID = ? AND {} = ?",
+				pField, pField, pField),
+				Db::Bind(Bank.to_string(), GuildID, ExpectedLevel));
+			if(!Updated.Changed())
+				return false;
+
+			if(pNewBank)
+				*pNewBank = Bank.to_string();
+			return true;
+		});
 	}
 
 	Db::CRequest SaveLevelAndExp(int GuildID, int Level, int Experience)

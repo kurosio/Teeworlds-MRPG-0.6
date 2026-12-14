@@ -16,6 +16,13 @@ namespace GuildDb
 
 	// The implementation maps the requested upgrade name to a fixed column allowlist.
 	Db::CRequest SaveUpgradeField(int GuildID, std::string_view FieldName, int Value);
+
+	// Charges the guild bank and raises one progression level in one transaction.
+	// It commits only while the level is still the expected one and the bank
+	// covers the price, so two servers cannot sell the same level twice. The new
+	// bank value is written to pNewBank when the transaction commits.
+	Db::CRequest UpgradeProgression(int GuildID, std::string_view FieldName, int ExpectedLevel, std::string_view Price,
+		std::shared_ptr<std::string> pNewBank);
 	Db::CRequest SaveLevelAndExp(int GuildID, int Level, int Experience);
 	Db::CRequest SaveLeaderUID(int GuildID, int LeaderUID);
 	Db::CRequest SaveBank(int GuildID, std::string_view Bank);

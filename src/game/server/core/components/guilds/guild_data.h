@@ -15,6 +15,14 @@ class CGuildHouse;
 #define TW_GUILDS_HISTORY_TABLE "tw_guilds_history"
 #define TW_GUILDS_INVITES_TABLE "tw_guilds_invites"
 
+// An asynchronous answer runs on the game thread after its owner may already be
+// gone. Every owner keeps one lifetime node; a callback holds a weak reference
+// and stops when the node was released, or when its owner marked it dead.
+struct SGuildAsyncLifetime
+{
+	bool m_Alive { true };
+};
+
 // Forward declaration and alias
 using GuildIdentifier = int;
 using GuildRankIdentifier = int;
@@ -211,6 +219,10 @@ public:
 		int64_t m_Logflag {};
 		LogContainer m_aLogs {};
 		Db::CRequest m_LoadRequest {};
+		bool m_LoadPending {};
+		int m_LoadAttempts {};
+		uint64_t m_LoadGeneration {};
+		int64_t m_NextLoadTryTick {};
 
 	public:
 		CLogEntry() = delete;
@@ -218,6 +230,7 @@ public:
 		~CLogEntry();
 
 		void LoadFromDatabaseAsync();
+		void TickLoadRetry();
 		void SetLogFlag(int64_t Logflag) { m_Logflag = Logflag < 0 ? (int64_t)LOGFLAG_GUILD_FULL : Logflag; }
 		const LogContainer& GetContainer() const { return m_aLogs; }
 		bool IsActivityFlagSet(int64_t Flag) const;
@@ -225,6 +238,8 @@ public:
 		void SetActivityFlag(int64_t Flag);
 		void Add(int64_t LogFlag, const char* pBuffer, ...);
 
+	private:
+		void StartLoad();
 	};
 
 	/* -------------------------------------
@@ -368,6 +383,10 @@ public:
 		CGuild* m_pGuild {};
 		RequestsContainer m_aRequestsJoin {};
 		Db::CRequest m_LoadRequest {};
+		bool m_LoadPending {};
+		int m_LoadAttempts {};
+		uint64_t m_LoadGeneration {};
+		int64_t m_NextLoadTryTick {};
 
 	public:
 		CRequestsManager() = delete;
@@ -375,6 +394,7 @@ public:
 		~CRequestsManager();
 
 		void LoadFromDatabaseAsync();
+		void TickLoadRetry();
 		const RequestsContainer& GetContainer() const { return m_aRequestsJoin; }
 
 		[[nodiscard]] GuildResult Request(int FromUID);
@@ -383,6 +403,7 @@ public:
 
 	private:
 		RequestsContainer::iterator FindRequest(int AccountID);
+		void StartLoad();
 	};
 
 private:
@@ -413,10 +434,16 @@ private:
 	bool m_PvPEnabled {};
 	bool m_Ready {};
 	bool m_LoadFailed {};
+	std::shared_ptr<SGuildAsyncLifetime> m_pLifetime { std::make_shared<SGuildAsyncLifetime>() };
 
 public:
 	CGuild() = default;
 	~CGuild();
+
+	// Every asynchronous callback of this guild and its sub-objects checks this
+	// node, so an answer delivered after the guild was deleted stops first.
+	std::weak_ptr<SGuildAsyncLifetime> GetLifetime() const { return m_pLifetime; }
+	void TickBackgroundLoads();
 
 	static CGuild* CreateElement(const GuildIdentifier& ID)
 	{
