@@ -964,6 +964,26 @@ int net_udp_recv(NETSOCKET sock, NETADDR *addr, unsigned char **data);
 int net_udp_close(NETSOCKET sock);
 
 /**
+ * @ingroup Network-UDP
+ *
+ * Tunes the kernel UDP send/receive buffer sizes of a socket created with
+ * net_udp_create. Larger receive buffers let the kernel absorb traffic bursts
+ * (connect floods, snapshot storms) without silently dropping datagrams, which
+ * is one of the cheapest and safest stability wins for a game server.
+ *
+ * A zero value for either argument leaves that buffer at its current (engine
+ * default or OS) size, so callers can override just one direction.
+ *
+ * @param sock Socket to tune.
+ * @param rcvbuf Receive buffer size in bytes (0 = keep current).
+ * @param sndbuf Send buffer size in bytes (0 = keep current).
+ *
+ * @return 0 on success, -1 if the socket is invalid. Individual setsockopt
+ *         failures are logged and ignored so the call never fails fatally.
+ */
+int net_udp_set_buffer_sizes(NETSOCKET sock, int rcvbuf, int sndbuf);
+
+/**
  * @defgroup Network-TCP
  * @ingroup Network-General
  */

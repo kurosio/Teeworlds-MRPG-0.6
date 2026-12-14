@@ -52,10 +52,28 @@ bool CNetServer::Open(NETADDR BindAddr, CNetBan *pNetBan, int MaxClients, int Ma
 	this->~CNetServer();
 	new(this) CNetServer{};
 
+	// invalidate lookup caches (the implicit initialization leaves m_Slot == 0,
+	// which is a valid slot, so reset to the empty sentinel explicitly)
+	for(auto &Entry : m_aSlotCache)
+		Entry.m_Slot = -1;
+	for(auto &Entry : m_aTokenCache)
+		Entry.m_Token = 0;
+	m_TokenCacheCursor = 0;
+	m_SlotCacheCursor = 0;
+
 	// open socket
 	m_Socket = net_udp_create(BindAddr);
 	if(!m_Socket)
 		return false;
+
+	// Apply operator-tunable kernel socket buffer sizes. 0 means "keep the
+	// engine default" so an admin can override just one direction.
+	if(g_Config.m_SvNetRcvbuf > 0 || g_Config.m_SvNetSndbuf > 0)
+	{
+		const int Rcv = g_Config.m_SvNetRcvbuf > 0 ? g_Config.m_SvNetRcvbuf * 1024 : 0;
+		const int Snd = g_Config.m_SvNetSndbuf > 0 ? g_Config.m_SvNetSndbuf * 1024 : 0;
+		net_udp_set_buffer_sizes(m_Socket, Rcv, Snd);
+	}
 
 	m_Address = BindAddr;
 	m_pNetBan = pNetBan;
@@ -143,6 +161,15 @@ SECURITY_TOKEN CNetServer::GetGlobalToken()
 }
 SECURITY_TOKEN CNetServer::GetToken(const NETADDR &Addr)
 {
+	// Memoized: the token seed is fixed for the lifetime of the server, so the
+	// token is a pure function of the address. The plain SHA256-per-call cost
+	// is paid once per distinct address instead of on every packet.
+	for(int i = 0; i < 8; ++i)
+	{
+		if(m_aTokenCache[i].m_Token != 0 && mem_comp(m_aTokenCache[i].m_Addr, &Addr, 20) == 0)
+			return m_aTokenCache[i].m_Token;
+	}
+
 	SHA256_CTX Sha256;
 	sha256_init(&Sha256);
 	sha256_update(&Sha256, (unsigned char *)m_aSecurityTokenSeed, sizeof(m_aSecurityTokenSeed));
@@ -154,6 +181,26 @@ SECURITY_TOKEN CNetServer::GetToken(const NETADDR &Addr)
 		SecurityToken == NET_SECURITY_TOKEN_UNSUPPORTED)
 		SecurityToken = 1;
 
+	// Insert into the cache: use the first invalid slot, else round-robin overwrite.
+	{
+		bool done = false;
+		for(int i = 0; i < 8; ++i)
+		{
+			if(m_aTokenCache[i].m_Token == 0)
+			{
+				mem_copy(m_aTokenCache[i].m_Addr, &Addr, 20);
+				m_aTokenCache[i].m_Token = SecurityToken;
+				done = true;
+				break;
+			}
+		}
+		if(!done)
+		{
+			m_TokenCacheCursor = (m_TokenCacheCursor + 1) & 7;
+			mem_copy(m_aTokenCache[m_TokenCacheCursor].m_Addr, &Addr, 20);
+			m_aTokenCache[m_TokenCacheCursor].m_Token = SecurityToken;
+		}
+	}
 	return SecurityToken;
 }
 
@@ -247,7 +294,7 @@ bool CNetServer::Connlimit(NETADDR Addr)
 	return false;
 }
 
-int CNetServer::TryAcceptClient(NETADDR &Addr, SECURITY_TOKEN SecurityToken, bool VanillaAuth, SECURITY_TOKEN Token)
+int CNetServer::TryAcceptClient(NETADDR &Addr, SECURITY_TOKEN SecurityToken, bool VanillaAuth, SECURITY_TOKEN Token, bool FloodCheckPassed)
 {
 	if(Connlimit(Addr))
 	{
@@ -281,7 +328,7 @@ int CNetServer::TryAcceptClient(NETADDR &Addr, SECURITY_TOKEN SecurityToken, boo
 		return -1;
 	}
 
-	if(!VanillaAuth)
+	if(!VanillaAuth && !FloodCheckPassed)
 	{
 		const auto FloodDecision = m_ConnectionFloodProtection.OnConnectionAttempt(Addr, NumOccupiedClientSlots(), MaxClients());
 		if(FloodDecision != CConnectionFloodProtection::DECISION_ALLOW)
@@ -473,7 +520,10 @@ void CNetServer::OnPreConnMsg(NETADDR &Addr, CNetPacketConstruct &Packet)
 			// accept client directly
 			SendControl(Addr, NET_CTRLMSG_CONNECTACCEPT, NULL, 0, NET_SECURITY_TOKEN_UNSUPPORTED);
 
-			TryAcceptClient(Addr, NET_SECURITY_TOKEN_UNSUPPORTED);
+			// The flood limiter was already checked above for this vanilla
+			// pre-connect message, so pass FloodCheckPassed to avoid charging
+			// the same connection attempt twice and starving legitimate joins.
+			TryAcceptClient(Addr, NET_SECURITY_TOKEN_UNSUPPORTED, false, 0, true);
 		}
 	}
 	else if(!IsCtrl && g_Config.m_SvVanillaAntiSpoof && g_Config.m_Password[0] == '\0')
@@ -597,6 +647,20 @@ void CNetServer::OnTokenCtrlMsg(NETADDR &Addr, int ControlMsg, const CNetPacketC
 
 int CNetServer::GetClientSlot(const NETADDR &Addr)
 {
+	// Memoized lookup: verify the cached entry (state + full address) before
+	// trusting it, so a stale entry can never pin a wrong slot.
+	for(int i = 0; i < 6; ++i)
+	{
+		if(m_aSlotCache[i].m_Slot < 0)
+			continue;
+		const auto &Connection = m_aSlots[m_aSlotCache[i].m_Slot].m_Connection;
+		const auto State = Connection.State();
+		if(State == NET_CONNSTATE_OFFLINE || State == NET_CONNSTATE_ERROR)
+			continue; // stale: slot is gone, fall through to the full scan
+		if(net_addr_comp(Connection.PeerAddress(), &Addr) == 0)
+			return m_aSlotCache[i].m_Slot;
+	}
+
 	int Slot = -1;
 
 	for(int i = 0; i < MaxClients(); i++)
@@ -610,6 +674,27 @@ int CNetServer::GetClientSlot(const NETADDR &Addr)
 		}
 	}
 
+	// cache the result (including "not found" is intentionally NOT stored:
+	// the address space is large and most lookups miss)
+	if(Slot != -1)
+	{
+		// use the first empty slot, else round-robin overwrite
+		bool done = false;
+		for(int i = 0; i < 6; ++i)
+		{
+			if(m_aSlotCache[i].m_Slot < 0)
+			{
+				m_aSlotCache[i].m_Slot = Slot;
+				done = true;
+				break;
+			}
+		}
+		if(!done)
+		{
+			m_SlotCacheCursor = (m_SlotCacheCursor + 1) % 6;
+			m_aSlotCache[m_SlotCacheCursor].m_Slot = Slot;
+		}
+	}
 	return Slot;
 }
 

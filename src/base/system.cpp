@@ -36,6 +36,7 @@
 #include <cerrno>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h> // TCP_NODELAY / IPPROTO_TCP
 #include <pthread.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
@@ -143,6 +144,14 @@ static NETSTATS network_stats = {0};
 
 #define VLEN 128
 #define PACKETSIZE 1400
+
+// Default kernel UDP buffer sizes applied to every game/query socket. These are
+// generous but safe: the kernel typically doubles the value for bookkeeping and
+// clamps to net.core.{r,w}mem_max. A bigger receive buffer absorbs connect
+// floods and snapshot bursts without dropping datagrams; a bigger send buffer
+// avoids EAGAIN-driven packet loss when the link briefly can't keep up.
+#define NET_UDP_DEFAULT_RCVBUF (2 * 1024 * 1024)
+#define NET_UDP_DEFAULT_SNDBUF (512 * 1024)
 typedef struct
 {
 #ifdef CONF_PLATFORM_LINUX
@@ -1468,7 +1477,10 @@ static int priv_net_create_socket(int domain, int type, struct sockaddr *addr, i
 
 #if defined(CONF_FAMILY_UNIX)
 	/* on tcp sockets set SO_REUSEADDR
-		to fix port rebind on restart */
+		to fix port rebind on restart. NOTE: deliberately NOT applied to UDP
+		sockets - UDP has no TIME_WAIT state, so it rebinds cleanly on its own,
+		and SO_REUSEADDR would allow any other process to claim the same port and
+		silently receive the game traffic. */
 	if(domain == AF_INET && type == SOCK_STREAM)
 	{
 		int option = 1;
@@ -1582,11 +1594,16 @@ NETSOCKET net_udp_create(NETADDR bindaddr)
 				dbg_msg("socket", "Setting BROADCAST on ipv6 failed: %d", errno);
 
 			{
-				/* set DSCP/TOS */
+				/* set DSCP/TOS (low-delay) for the IPv6 game traffic */
 				int iptos = 0x10 /* IPTOS_LOWDELAY */;
 				//int iptos = 46; /* High Priority */
+#if defined(IPV6_TCLASS)
+				if(setsockopt(socket, IPPROTO_IPV6, IPV6_TCLASS, (const char *)&iptos, sizeof(iptos)) != 0)
+					dbg_msg("socket", "Setting IPV6_TCLASS on ipv6 failed: %d", errno);
+#else
 				if(setsockopt(socket, IPPROTO_IP, IP_TOS, (char *)&iptos, sizeof(iptos)) != 0)
 					dbg_msg("socket", "Setting TOS on ipv6 failed: %d", errno);
+#endif
 			}
 		}
 	}
@@ -1600,6 +1617,12 @@ NETSOCKET net_udp_create(NETADDR bindaddr)
 	{
 		/* set non-blocking */
 		net_set_non_blocking(sock);
+
+		/* Enlarge the kernel UDP buffers so traffic bursts (connect floods,
+		   snapshot storms) are absorbed instead of dropped at the OS level.
+		   Best-effort: ignored if the OS caps it. Admins can override per
+		   direction with sv_net_rcvbuf / sv_net_sndbuf. */
+		net_udp_set_buffer_sizes(sock, NET_UDP_DEFAULT_RCVBUF, NET_UDP_DEFAULT_SNDBUF);
 
 		net_buffer_init(&sock->buffer);
 	}
@@ -1744,7 +1767,10 @@ int net_udp_recv(NETSOCKET sock, NETADDR *addr, unsigned char **data)
 		if(sock->buffer.pos >= sock->buffer.size)
 		{
 			net_buffer_reinit(&sock->buffer);
-			sock->buffer.size = recvmmsg(sock->ipv4sock, sock->buffer.msgs, VLEN, 0, NULL);
+			// MSG_DONTWAIT keeps the batched receive explicitly non-blocking,
+			// matching the socket mode and avoiding any chance of the game
+			// thread stalling on the socket.
+			sock->buffer.size = recvmmsg(sock->ipv4sock, sock->buffer.msgs, VLEN, MSG_DONTWAIT, NULL);
 			sock->buffer.pos = 0;
 		}
 	}
@@ -1754,7 +1780,7 @@ int net_udp_recv(NETSOCKET sock, NETADDR *addr, unsigned char **data)
 		if(sock->buffer.pos >= sock->buffer.size)
 		{
 			net_buffer_reinit(&sock->buffer);
-			sock->buffer.size = recvmmsg(sock->ipv6sock, sock->buffer.msgs, VLEN, 0, NULL);
+			sock->buffer.size = recvmmsg(sock->ipv6sock, sock->buffer.msgs, VLEN, MSG_DONTWAIT, NULL);
 			sock->buffer.pos = 0;
 		}
 	}
@@ -1816,6 +1842,36 @@ int net_udp_close(NETSOCKET sock)
 	return priv_net_close_all_sockets(sock);
 }
 
+int net_udp_set_buffer_sizes(NETSOCKET sock, int rcvbuf, int sndbuf)
+{
+	if(!sock)
+		return -1;
+
+	int sockets[] = {sock->ipv4sock, sock->ipv6sock};
+	for(size_t i = 0; i < std::size(sockets); ++i)
+	{
+		if(sockets[i] < 0)
+			continue;
+
+		if(rcvbuf > 0)
+		{
+			// Best-effort: the kernel may cap this at net.core.rmem_max and
+			// typically doubles the requested value for internal bookkeeping.
+			if(setsockopt(sockets[i], SOL_SOCKET, SO_RCVBUF, (const char *)&rcvbuf, sizeof(rcvbuf)) != 0)
+				dbg_msg("socket", "Setting SO_RCVBUF (%d bytes) on socket %d failed: %d", rcvbuf, sockets[i], errno);
+		}
+		if(sndbuf > 0)
+		{
+			if(setsockopt(sockets[i], SOL_SOCKET, SO_SNDBUF, (const char *)&sndbuf, sizeof(sndbuf)) != 0)
+				dbg_msg("socket", "Setting SO_SNDBUF (%d bytes) on socket %d failed: %d", sndbuf, sockets[i], errno);
+		}
+	}
+	return 0;
+}
+
+// Forward declaration: defined next to net_tcp_listen below.
+static void net_tcp_set_nodelay(int fd);
+
 NETSOCKET net_tcp_create(NETADDR bindaddr)
 {
 	NETSOCKET sock = (NETSOCKET_INTERNAL *)malloc(sizeof(*sock));
@@ -1861,6 +1917,13 @@ NETSOCKET net_tcp_create(NETADDR bindaddr)
 	{
 		free(sock);
 		sock = nullptr;
+	}
+	else
+	{
+		// Disable Nagle on the control channel (econ, sync, relay) so small
+		// protocol messages are sent immediately instead of being coalesced.
+		net_tcp_set_nodelay(sock->ipv4sock);
+		net_tcp_set_nodelay(sock->ipv6sock);
 	}
 
 	/* return */
@@ -1912,6 +1975,15 @@ int net_tcp_listen(NETSOCKET sock, int backlog)
 	return err;
 }
 
+static void net_tcp_set_nodelay(int fd)
+{
+	if(fd < 0)
+		return;
+	int nodelay = 1;
+	if(setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, (const char *)&nodelay, sizeof(nodelay)) != 0)
+		dbg_msg("socket", "Setting TCP_NODELAY failed: %d", errno);
+}
+
 int net_tcp_accept(NETSOCKET sock, NETSOCKET *new_sock, NETADDR *a)
 {
 	int s;
@@ -1934,6 +2006,7 @@ int net_tcp_accept(NETSOCKET sock, NETSOCKET *new_sock, NETADDR *a)
 			**new_sock = invalid_socket;
 			(*new_sock)->type = NETTYPE_IPV4;
 			(*new_sock)->ipv4sock = s;
+			net_tcp_set_nodelay(s);
 			return s;
 		}
 	}
@@ -1952,6 +2025,7 @@ int net_tcp_accept(NETSOCKET sock, NETSOCKET *new_sock, NETADDR *a)
 			sockaddr_to_netaddr((const struct sockaddr *)&addr, a);
 			(*new_sock)->type = NETTYPE_IPV6;
 			(*new_sock)->ipv6sock = s;
+			net_tcp_set_nodelay(s);
 			return s;
 		}
 	}
