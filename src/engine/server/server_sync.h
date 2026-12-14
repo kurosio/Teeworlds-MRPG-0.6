@@ -87,7 +87,8 @@ public:
 	void SetLocalizationHashProvider(LocalizationHashProvider Fn) { m_LocalizationHashProvider = std::move(Fn); }
 
 	// Sends a best-effort event to the other game servers and returns its ID, or
-	// 0 when it cannot be sent (disabled, invalid name or relay not online).
+	// 0 when it cannot be sent (disabled, invalid name, relay not online or its
+	// queue full).
 	int Push(const char* pEvent, int WorldID, int Value);
 
 	// Connects, sends and receives the pending messages once.
@@ -135,8 +136,9 @@ private:
 	void HandleEvent(const std::string& Payload);
 	void AnnounceLocalizationHashes();
 
-	// Outgoing messages and the deduplication of the incoming ones.
-	void Queue(relay::EMsg Type, std::string Payload, int ID = 0);
+	// Outgoing messages and the deduplication of the incoming ones. Queue keeps
+	// its message only when there is room, and says so.
+	bool Queue(relay::EMsg Type, std::string Payload, int ID = 0);
 	void QueueJson(relay::EMsg Type, const nlohmann::json& Json);
 	int NextMessageID();
 	// Returns true when the message was already handled. Otherwise it is added

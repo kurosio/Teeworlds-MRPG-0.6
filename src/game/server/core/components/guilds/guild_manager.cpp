@@ -1612,16 +1612,51 @@ void CGuildManager::CreateGuildRow(std::shared_ptr<SGuildCreate> pState)
 				return;
 			}
 
-			// Two creations can read the same next id. Read it again and retry,
-			// so one of them does not lose its ticket.
-			if(CreatedGuild.Error().m_Code == s_MySqlDuplicateKeyError && ++pState->m_Attempts < s_GuildCreateIdAttempts)
+			// The duplicate key can be the id of another creation, or a name or
+			// leader that the unique indexes already hold. Look which one it is.
+			if(CreatedGuild.Error().m_Code == s_MySqlDuplicateKeyError)
 			{
-				CreateGuildRow(pState);
+				ResolveGuildCreateConflict(pState);
 				return;
 			}
 
 			AbortGuildCreate(pState, "The guild could not be created, try again later.");
 		});
+	});
+}
+
+void CGuildManager::ResolveGuildCreateConflict(std::shared_ptr<SGuildCreate> pState)
+{
+	// A unique index rejected the row. Two creations can read the same next id,
+	// so an id collision gets another try; a taken name or leader stays taken.
+	pState->m_Request = GuildDb::FindCreateConflict(pState->m_Name, pState->m_AccountID);
+	pState->m_Request.Then([this, pState, Lifetime = m_pLifetime](Db::CResultSet&& Conflict)
+	{
+		if(!SGuildAsyncLifetime::Alive(Lifetime))
+			return;
+
+		if(++pState->m_Attempts >= s_GuildCreateIdAttempts)
+		{
+			AbortGuildCreate(pState, "The guild could not be created, try again later.");
+			return;
+		}
+
+		if(Conflict.Ok())
+		{
+			if(Conflict.GetBoolean("LeaderTaken"))
+			{
+				AbortGuildCreate(pState, "You already in guild group!");
+				return;
+			}
+			if(Conflict.GetBoolean("NameTaken"))
+			{
+				AbortGuildCreate(pState, "This guild name already useds!");
+				return;
+			}
+		}
+
+		// The id was taken, or the check failed; another insert can only tell.
+		CreateGuildRow(pState);
 	});
 }
 

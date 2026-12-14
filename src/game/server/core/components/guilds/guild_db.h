@@ -10,6 +10,8 @@ namespace GuildDb
 	Db::CRequest ReadGuilds();
 	Db::CRequest ReadGuild(int GuildID);
 	Db::CRequest FindGuildByName(std::string_view Name);
+	// Says which unique index an insert can hit: the name or the leader.
+	Db::CRequest FindCreateConflict(std::string_view Name, int LeaderUID);
 	Db::CRequest ReadNextGuildID();
 	Db::CRequest CreateGuild(int GuildID, std::string_view Name, int LeaderUID, std::string_view Members);
 	Db::CRequest DeleteGuild(int GuildID);

@@ -30,8 +30,9 @@ namespace
 			mem_zero(&Addr, sizeof(Addr));
 			if(net_host_lookup(g_Config.m_SvSyncRelayHost, &Addr, NETTYPE_ALL) != 0)
 			{
+				// Do not cache the name: the next attempt has to look it up again,
+				// or a temporary failure would stick until the name changes.
 				dbg_msg("server_sync", "the relay host '%s' cannot be resolved", g_Config.m_SvSyncRelayHost);
-				str_copy(s_aHost, g_Config.m_SvSyncRelayHost);
 				return false;
 			}
 
@@ -103,24 +104,26 @@ int CServerSync::Push(const char* pEvent, int WorldID, int Value)
 	if(Payload.empty())
 		return 0;
 
-	Queue(relay::EMsg::EVENT, Payload, ID);
-	return ID;
+	// A full queue drops the event, and an ID for a dropped event would tell the
+	// caller it was sent.
+	return Queue(relay::EMsg::EVENT, Payload, ID) ? ID : 0;
 }
 
-void CServerSync::Queue(relay::EMsg Type, std::string Payload, int ID)
+bool CServerSync::Queue(relay::EMsg Type, std::string Payload, int ID)
 {
 	// Bound the backlog: the relay is expected to be reachable, an endless queue
 	// would only grow the memory of the server.
 	if(m_Pending.size() >= MAX_PENDING)
 	{
 		dbg_msg("server_sync", "the relay queue is full (%d messages), dropping the message %d", (int)MAX_PENDING, ID);
-		return;
+		return false;
 	}
 
 	m_Pending.push_back({ID, Type, std::move(Payload)});
 	// The queue is only moved to the socket by FlushSocket() from OnTick(), which
 	// owns the error handling. Sending from inside a receive callback would let a
 	// send failure close the connection under the reader.
+	return true;
 }
 
 void CServerSync::QueueJson(relay::EMsg Type, const nlohmann::json& Json)
@@ -157,7 +160,9 @@ void CServerSync::EnsureConnection()
 	// connect fail. Let the system pick the local address and port.
 	NETADDR BindAddr;
 	mem_zero(&BindAddr, sizeof(BindAddr));
-	BindAddr.type = NETTYPE_IPV4;
+	// The socket must have the family of the resolved relay address, or the
+	// connect uses a socket that was never created.
+	BindAddr.type = Addr.type;
 
 	NETSOCKET Socket = net_tcp_create(BindAddr);
 	if(!Socket)

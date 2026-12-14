@@ -103,6 +103,7 @@ class CGuildManager : public MmoComponent
 	void RunGuildDeleteChain(const std::shared_ptr<SGuildDeleteChain>& pChain, GuildIdentifier GuildID,
 		std::span<const GuildDeleteFn> Deletes) const;
 	void CreateGuildRow(std::shared_ptr<SGuildCreate> pState);
+	void ResolveGuildCreateConflict(std::shared_ptr<SGuildCreate> pState);
 	void CreateGuildRank(std::shared_ptr<SGuildCreate> pState);
 	void AbortGuildCreate(const std::shared_ptr<SGuildCreate>& pState, const char* pReason);
 	void UpdatePendingGuildCleanups();

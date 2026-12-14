@@ -54,6 +54,14 @@ namespace GuildDb
 		return Db::Query(KIND_GUILDS, "SELECT ID FROM tw_guilds WHERE Name = ?", Db::Bind(Name));
 	}
 
+	Db::CRequest FindCreateConflict(std::string_view Name, int LeaderUID)
+	{
+		return Db::Query(KIND_GUILDS,
+			"SELECT EXISTS(SELECT 1 FROM tw_guilds WHERE Name = ?) AS NameTaken,"
+			" EXISTS(SELECT 1 FROM tw_guilds WHERE LeaderUID = ?) AS LeaderTaken",
+			Db::Bind(Name, LeaderUID));
+	}
+
 	Db::CRequest ReadNextGuildID()
 	{
 		return Db::Query(KIND_GUILDS, "SELECT COALESCE(MAX(ID), 0) + 1 AS NextID FROM tw_guilds", {});

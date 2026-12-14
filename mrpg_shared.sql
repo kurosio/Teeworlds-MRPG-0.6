@@ -1214,7 +1214,9 @@ CREATE TABLE `tw_guilds` (
   `FarmGrowthLevel` tinyint(3) unsigned NOT NULL DEFAULT 0,
   `GuildExperienceLevel` tinyint(3) unsigned NOT NULL DEFAULT 0,
   `PvPEnabled` tinyint(1) NOT NULL DEFAULT 0,
-  PRIMARY KEY (`ID`)
+  PRIMARY KEY (`ID`),
+  UNIQUE KEY `UQ_GuildName` (`Name`),
+  UNIQUE KEY `UQ_GuildLeader` (`LeaderUID`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 --
