@@ -390,6 +390,29 @@ class CNetServer
 
 	CNetRecvUnpacker m_RecvUnpacker;
 
+	// Memoization cache. GetToken() hashes the address and the fixed seed
+	// with SHA256 on every call; the addresses seen repeatedly are few, so a
+	// small fully-associative cache removes the per-packet/per-connect SHA256.
+	// The key is the same 20-byte prefix the hash uses (type+ip; the port is
+	// deliberately omitted, kept for compatibility with the wire security
+	// design), never the full struct - that would include padding bytes.
+	struct CTokenCacheEntry
+	{
+		unsigned char m_Addr[20];
+		SECURITY_TOKEN m_Token;
+	};
+	CTokenCacheEntry m_aTokenCache[8];
+	int m_TokenCacheCursor;   // round-robin eviction cursor for the token cache
+	// GetClientSlot() does an O(MaxClients) scan per call on the hot receive
+	// path. Cache the last few slot lookups; entries are verified on hit
+	// (address + state), so a stale entry simply falls back to the full scan.
+	struct CSlotCacheEntry
+	{
+		int m_Slot; // -1 = empty; verified against the live address on every hit
+	};
+	CSlotCacheEntry m_aSlotCache[6];
+	int m_SlotCacheCursor;   // round-robin eviction cursor for the slot cache
+
 	void OnTokenCtrlMsg(NETADDR &Addr, int ControlMsg, const CNetPacketConstruct &Packet);
 	void OnPreConnMsg(NETADDR &Addr, CNetPacketConstruct &Packet);
 	void OnConnCtrlMsg(NETADDR &Addr, int ClientID, int ControlMsg, const CNetPacketConstruct &Packet);
@@ -397,7 +420,7 @@ class CNetServer
 	int GetClientSlot(const NETADDR &Addr);
 	void SendControl(NETADDR &Addr, int ControlMsg, const void *pExtra, int ExtraSize, SECURITY_TOKEN SecurityToken);
 
-	int TryAcceptClient(NETADDR &Addr, SECURITY_TOKEN SecurityToken, bool VanillaAuth = false, SECURITY_TOKEN Token = 0);
+		int TryAcceptClient(NETADDR &Addr, SECURITY_TOKEN SecurityToken, bool VanillaAuth = false, SECURITY_TOKEN Token = 0, bool FloodCheckPassed = false);
 	int NumClientsWithAddr(NETADDR Addr);
 	bool HasTimedOutClientWithAddr(NETADDR Addr) const;
 	int NumOccupiedClientSlots() const;

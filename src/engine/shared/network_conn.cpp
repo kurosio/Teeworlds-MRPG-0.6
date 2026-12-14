@@ -525,9 +525,24 @@ void CNetConnection::SetTimedOut(const NETADDR *pAddr, int Sequence, int Ack, SE
 	while(pResendBuffer->First())
 	{
 		CNetChunkResend *pFirst = pResendBuffer->First();
+		const int TotalSize = sizeof(CNetChunkResend) + pFirst->m_DataSize;
 
-		CNetChunkResend *pResend = m_Buffer.Allocate(sizeof(CNetChunkResend) + pFirst->m_DataSize);
-		mem_copy(pResend, pFirst, sizeof(CNetChunkResend) + pFirst->m_DataSize);
+		CNetChunkResend *pResend = m_Buffer.Allocate(TotalSize);
+		if(pResend)
+		{
+			mem_copy(pResend, pFirst, TotalSize);
+			// fix the data pointer: the copied struct still holds the SOURCE's
+			// pointer, but the copied data lives in this (destination) buffer.
+			// Without this the resend path re-reads the source slot's memory,
+			// which becomes garbage as soon as that slot is reused.
+			pResend->m_pData = (unsigned char *)(pResend + 1);
+		}
+		else if(g_Config.m_Debug)
+		{
+			// resend buffer full: drop this chunk rather than crash; the
+			// client will notice the gap and request a resend anyway
+			dbg_msg("conn", "SetTimedOut: resend buffer full, dropping chunk seq %d", pFirst->m_Sequence);
+		}
 
 		pResendBuffer->PopFirst();
 	}

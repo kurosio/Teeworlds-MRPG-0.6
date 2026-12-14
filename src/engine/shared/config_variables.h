@@ -292,6 +292,10 @@ MACRO_CONFIG_INT(SvConnFloodPressure, sv_conn_flood_pressure, 80, 0, 100, CFGFLA
 MACRO_CONFIG_INT(SvVanillaAntiSpoof, sv_vanilla_antispoof, 1, 0, 1, CFGFLAG_SERVER, "Admission: vanilla antispoof handshake handling (only with empty server password)")
 MACRO_CONFIG_INT(SvVanConnPerSecond, sv_van_conn_per_second, 10, 0, 10000, CFGFLAG_SERVER, "Admission: vanilla handshake attempts per second before fallback map data is served (0 = no limit)")
 
+// low level UDP socket tuning for stability under load (0 = engine default)
+MACRO_CONFIG_INT(SvNetRcvbuf, sv_net_rcvbuf, 0, 0, 65536, CFGFLAG_SERVER, "Network: UDP receive buffer size in KiB (0 = engine default of 2 MiB; raise on high-load servers so connect floods and snapshot bursts are not dropped by the kernel)")
+MACRO_CONFIG_INT(SvNetSndbuf, sv_net_sndbuf, 0, 0, 65536, CFGFLAG_SERVER, "Network: UDP send buffer size in KiB (0 = engine default of 512 KiB; raise if net_send() fails with EAGAIN under load)")
+
 // join flood: players who actually reached the game (failed attempts never count)
 MACRO_CONFIG_INT(SvJoinFloodTime, sv_join_flood_time, 8, 0, 60, CFGFLAG_SERVER, "Join flood: window in seconds for joins that reached the game (0 = off)")
 MACRO_CONFIG_INT(SvJoinFloodSubnetLimit, sv_join_flood_subnet_limit, 6, 0, 64, CFGFLAG_SERVER, "Join flood: joins per address within the window before they are dropped, a subnet may have four times as many (0 = off)")
