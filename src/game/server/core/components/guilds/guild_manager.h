@@ -5,9 +5,13 @@
 #include <game/server/core/mmo_component.h>
 
 #include <memory>
+#include <span>
 
 #include "guild_data.h"
 #include <components/houses/guild_house_data.h>
+
+// A guild's rows are deleted by a fixed list of queries, one request at a time.
+using GuildDeleteFn = Db::CRequest (*)(int GuildID);
 
 class CGuildManager : public MmoComponent
 {
@@ -37,8 +41,7 @@ class CGuildManager : public MmoComponent
 	struct SPendingGuildLoad
 	{
 		GuildIdentifier m_ID {};
-		int m_Attempts {};
-		int64_t m_NextTryTick {};
+		SGuildRetry m_Retry {};
 		bool m_Loading {};
 		bool m_ForceReload {};
 		bool m_Announce {};
@@ -46,6 +49,16 @@ class CGuildManager : public MmoComponent
 		Db::CRequest m_Request {};
 	};
 	mutable std::vector<SPendingGuildLoad> m_vPendingGuildLoads;
+
+	// A chain deletes the rows in the order it gets. A failed step is retried and
+	// the steps behind it wait, so a guild is never finished while a row exists.
+	struct SGuildDeleteChain
+	{
+		int m_Step {};
+		SGuildRetry m_Retry {};
+		bool m_Running {};
+		Db::CRequest m_Request {};
+	};
 
 	// A disband removes the guild from memory at once. The row deletes run as a
 	// chain that retries until the guild row is confirmed deleted; only then does
@@ -55,10 +68,7 @@ class CGuildManager : public MmoComponent
 	{
 		GuildIdentifier m_ID {};
 		int m_WorldID {};
-		int m_Attempts {};
-		int64_t m_NextTryTick {};
-		bool m_Running {};
-		Db::CRequest m_Request {};
+		std::shared_ptr<SGuildDeleteChain> m_pChain {};
 	};
 	mutable std::vector<SPendingGuildDisband> m_vPendingGuildDisbands;
 
@@ -74,10 +84,7 @@ class CGuildManager : public MmoComponent
 		int m_Attempts {};
 		Db::CRequest m_Request {};
 		std::string m_Reason {};
-		int m_CleanupAttempts {};
-		int64_t m_NextCleanupTryTick {};
-		bool m_CleanupQueued {};
-		bool m_CleanupRunning {};
+		std::shared_ptr<SGuildDeleteChain> m_pCleanup {};
 	};
 	mutable std::vector<std::shared_ptr<SGuildCreate>> m_vGuildCreates;
 
@@ -93,15 +100,12 @@ class CGuildManager : public MmoComponent
 	void CompletePendingGuildLoad(GuildIdentifier ID, bool ClearForceReload, uint64_t UpdateGeneration = 0);
 	void UpdatePendingGuildLoads();
 	void UpdatePendingGuildDisbands() const;
-	void RunGuildDisbandChain(GuildIdentifier ID) const;
-	void RetryGuildDisband(GuildIdentifier ID) const;
-	void PublishGuildDisband(GuildIdentifier ID) const;
+	void RunGuildDeleteChain(const std::shared_ptr<SGuildDeleteChain>& pChain, GuildIdentifier GuildID,
+		std::span<const GuildDeleteFn> Deletes) const;
 	void CreateGuildRow(std::shared_ptr<SGuildCreate> pState);
 	void CreateGuildRank(std::shared_ptr<SGuildCreate> pState);
 	void AbortGuildCreate(const std::shared_ptr<SGuildCreate>& pState, const char* pReason);
 	void UpdatePendingGuildCleanups();
-	void RunGuildCleanup(const std::shared_ptr<SGuildCreate>& pState);
-	void RetryGuildCleanup(const std::shared_ptr<SGuildCreate>& pState);
 	void RefundGuildTicket(const SGuildCreate& State, const char* pReason) const;
 
 	~CGuildManager() override
@@ -114,10 +118,14 @@ class CGuildManager : public MmoComponent
 		m_HouseLoadRequest.Cancel();
 		for(auto& Pending : m_vPendingGuildLoads)
 			Pending.m_Request.Cancel();
-		for(auto& Pending : m_vPendingGuildDisbands)
-			Pending.m_Request.Cancel();
+		for(const auto& Pending : m_vPendingGuildDisbands)
+			Pending.m_pChain->m_Request.Cancel();
 		for(const auto& pState : m_vGuildCreates)
+		{
 			pState->m_Request.Cancel();
+			if(pState->m_pCleanup)
+				pState->m_pCleanup->m_Request.Cancel();
+		}
 		// free data
 		mystd::freeContainer(CGuild::Data());
 		mystd::freeContainer(CGuildHouse::Data());

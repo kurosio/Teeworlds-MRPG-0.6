@@ -22,22 +22,16 @@ namespace GuildDb
 		// fixed upgrade fields rather than trusting a caller-provided string.
 		const char* UpgradeFieldName(std::string_view FieldName)
 		{
-			if(FieldName == "AvailableSlots")
-				return "AvailableSlots";
-			if(FieldName == "ChairLevel")
-				return "ChairLevel";
-			if(FieldName == "DecorationSlots")
-				return "DecorationSlots";
-			if(FieldName == "QuestExperienceLevel")
-				return "QuestExperienceLevel";
-			if(FieldName == "QuestGoldLevel")
-				return "QuestGoldLevel";
-			if(FieldName == "MobDropChanceLevel")
-				return "MobDropChanceLevel";
-			if(FieldName == "FarmGrowthLevel")
-				return "FarmGrowthLevel";
-			if(FieldName == "GuildExperienceLevel")
-				return "GuildExperienceLevel";
+			static constexpr std::array<std::string_view, 8> s_aFields
+			{
+				"AvailableSlots", "ChairLevel", "DecorationSlots", "QuestExperienceLevel",
+				"QuestGoldLevel", "MobDropChanceLevel", "FarmGrowthLevel", "GuildExperienceLevel",
+			};
+			for(const auto Field : s_aFields)
+			{
+				if(Field == FieldName)
+					return Field.data();
+			}
 			return "__invalid_upgrade_field__";
 		}
 	}

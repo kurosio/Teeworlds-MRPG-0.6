@@ -17,30 +17,24 @@
 
 static constexpr float s_GuildChancePlanting = 0.025f;
 
-// How often the row of a guild named by a sync event is read again quickly. A
-// create event can arrive before its INSERT is committed; after these tries the
-// read continues slowly instead of dropping the guild.
-static constexpr int s_GuildLoadRetryCount = 5;
-static constexpr int s_GuildLoadRetryIntervalSeconds = 1;
-// After the fast retries a guild is never dropped; the read just runs slower.
-static constexpr int s_GuildLoadSlowRetryIntervalSeconds = 30;
+// Two creations can read the same next id; each reads it again this many times
+// before it gives up.
 static constexpr int s_GuildCreateIdAttempts = 10;
-static constexpr int s_GuildDisbandMaxAttempts = 5;
-static constexpr int s_GuildDisbandRetryIntervalSeconds = 2;
-// After the fast tries the disband chain keeps retrying slowly. It is never
-// published while the guild row may still exist.
-static constexpr int s_GuildDisbandSlowRetryIntervalSeconds = 30;
-static constexpr int s_GuildCleanupFastRetryCount = 5;
-static constexpr int s_GuildCleanupRetryIntervalSeconds = 2;
-static constexpr int s_GuildCleanupSlowRetryIntervalSeconds = 30;
 static constexpr int s_MySqlDuplicateKeyError = 1062;
 static std::unordered_set<int> gs_GuildHouseWorldsLoaded;
 static bool gs_InitialGuildListLoaded = false;
 
-static bool s_GuildAsyncAlive(const std::shared_ptr<SGuildAsyncLifetime>& Lifetime)
+// The rows a disband deletes, in order. The guild row goes last.
+static constexpr std::array<GuildDeleteFn, 4> s_aGuildDisbandDeletes
 {
-	return Lifetime && Lifetime->m_Alive;
-}
+	GuildDb::DeleteInvitesOfGuild, GuildDb::DeleteHistoryOfGuild,
+	GuildDb::DeleteRanksOfGuild, GuildDb::DeleteGuild,
+};
+// A failed creation left the guild row and its default rank behind.
+static constexpr std::array<GuildDeleteFn, 2> s_aGuildCleanupDeletes
+{
+	GuildDb::DeleteRanksOfGuild, GuildDb::DeleteGuild,
+};
 
 void CGuildManager::LoadInitialGuilds()
 {
@@ -51,7 +45,7 @@ void CGuildManager::LoadInitialGuilds()
 	m_InitialGuildsRequest = GuildDb::ReadGuilds();
 	m_InitialGuildsRequest.Then([this, Lifetime = m_pLifetime](Db::CResultSet&& Guilds)
 	{
-		if(!s_GuildAsyncAlive(Lifetime))
+		if(!SGuildAsyncLifetime::Alive(Lifetime))
 			return;
 		m_InitialGuildsLoading = false;
 		if(!Guilds.Ok())
@@ -102,7 +96,7 @@ void CGuildManager::LoadGuildHouses(int WorldID)
 	m_HouseLoadRequest = GuildDb::ReadHouses(WorldID);
 	m_HouseLoadRequest.Then([this, WorldID, Lifetime = m_pLifetime](Db::CResultSet&& Houses)
 	{
-		if(!s_GuildAsyncAlive(Lifetime))
+		if(!SGuildAsyncLifetime::Alive(Lifetime))
 			return;
 		m_HousesLoading = false;
 		if(!Houses.Ok())
@@ -282,7 +276,12 @@ void CGuildManager::QueueGuildLoad(GuildIdentifier ID, bool ForceReload, bool An
 		return;
 	}
 
-	m_vPendingGuildLoads.push_back(SPendingGuildLoad{ID, 0, Server()->Tick(), false, ForceReload, Announce, ForceReload ? 1u : 0u});
+	SPendingGuildLoad Pending;
+	Pending.m_ID = ID;
+	Pending.m_ForceReload = ForceReload;
+	Pending.m_Announce = Announce;
+	Pending.m_UpdateGeneration = ForceReload ? 1u : 0u;
+	m_vPendingGuildLoads.push_back(Pending);
 }
 
 void CGuildManager::CompletePendingGuildLoad(GuildIdentifier ID, bool ClearForceReload, uint64_t UpdateGeneration)
@@ -293,7 +292,7 @@ void CGuildManager::CompletePendingGuildLoad(GuildIdentifier ID, bool ClearForce
 
 	Entry->m_Loading = false;
 	// A good read starts the fast retry budget again.
-	Entry->m_Attempts = 0;
+	Entry->m_Retry.Start(Server()->Tick());
 	if(ClearForceReload && Entry->m_UpdateGeneration == UpdateGeneration)
 		Entry->m_ForceReload = false;
 	const bool Announce = Entry->m_Announce;
@@ -336,31 +335,27 @@ void CGuildManager::UpdatePendingGuildLoads()
 			DetachAccounts = pGuild->LoadFailed() && !pGuild->IsReady();
 		}
 
-		if(It->m_Loading || Tick < It->m_NextTryTick)
+		if(It->m_Loading || !It->m_Retry.Due(Tick))
 		{
 			++It;
 			continue;
 		}
 
-		// Never erase a guild object because a read failed. Fast retries catch a
-		// row that is still committing; after that the read continues slowly.
-		const bool SlowRetry = It->m_Attempts >= s_GuildLoadRetryCount;
-		if(SlowRetry && It->m_Attempts == s_GuildLoadRetryCount)
-			dbg_msg("guild", "guild %d of a sync event is still not readable; will retry slowly", GuildID);
-
+		// Never erase a guild object because a read failed. Fast tries catch a row
+		// that is still committing; after that the read keeps trying slowly.
 		if(DetachAccounts)
 			RefreshOnlineGuildMembership();
 
 		const uint64_t UpdateGeneration = It->m_UpdateGeneration;
-		++It->m_Attempts;
 		It->m_Loading = true;
-		It->m_NextTryTick = Tick + (int64_t)Server()->TickSpeed() *
-			(SlowRetry ? s_GuildLoadSlowRetryIntervalSeconds : s_GuildLoadRetryIntervalSeconds);
+		It->m_Retry.Fail(Tick, Server()->TickSpeed());
+		if(It->m_Retry.ShouldLog())
+			dbg_msg("guild", "guild %d of a sync event is still not readable; will retry asynchronously", GuildID);
 
 		It->m_Request = GuildDb::ReadGuild(GuildID);
 		It->m_Request.Then([this, GuildID, UpdateGeneration, Lifetime = m_pLifetime](Db::CResultSet&& Result)
 			{
-				if(!s_GuildAsyncAlive(Lifetime))
+				if(!SGuildAsyncLifetime::Alive(Lifetime))
 					return;
 				auto Pending = std::find_if(m_vPendingGuildLoads.begin(), m_vPendingGuildLoads.end(), [GuildID](const SPendingGuildLoad& Entry) { return Entry.m_ID == GuildID; });
 				if(Pending == m_vPendingGuildLoads.end())
@@ -378,7 +373,7 @@ void CGuildManager::UpdatePendingGuildLoads()
 					{
 						pGuild->InitFromRowAsync(Result, [this, GuildID, UpdateGeneration, Lifetime = m_pLifetime](bool Success)
 						{
-							if(!s_GuildAsyncAlive(Lifetime))
+							if(!SGuildAsyncLifetime::Alive(Lifetime))
 								return;
 							if(Success)
 							{
@@ -394,7 +389,7 @@ void CGuildManager::UpdatePendingGuildLoads()
 
 					pGuild->ReloadFromRowAsync(Result, [this, GuildID, UpdateGeneration, Lifetime = m_pLifetime](bool Success)
 					{
-						if(!s_GuildAsyncAlive(Lifetime))
+						if(!SGuildAsyncLifetime::Alive(Lifetime))
 							return;
 						if(Success)
 							CompletePendingGuildLoad(GuildID, true, UpdateGeneration);
@@ -413,7 +408,7 @@ void CGuildManager::UpdatePendingGuildLoads()
 				auto* pGuild = CGuild::CreateElement(GuildID);
 				pGuild->InitFromRowAsync(Result, [this, GuildID, UpdateGeneration, Lifetime = m_pLifetime](bool Success)
 				{
-					if(!s_GuildAsyncAlive(Lifetime))
+					if(!SGuildAsyncLifetime::Alive(Lifetime))
 						return;
 					if(Success)
 					{
@@ -1595,7 +1590,7 @@ void CGuildManager::CreateGuildRow(std::shared_ptr<SGuildCreate> pState)
 	pState->m_Request = GuildDb::ReadNextGuildID();
 	pState->m_Request.Then([this, pState, Lifetime = m_pLifetime](Db::CResultSet&& NextGuild)
 	{
-		if(!s_GuildAsyncAlive(Lifetime))
+		if(!SGuildAsyncLifetime::Alive(Lifetime))
 			return;
 
 		if(!NextGuild.Ok() || !NextGuild.HasRows())
@@ -1608,7 +1603,7 @@ void CGuildManager::CreateGuildRow(std::shared_ptr<SGuildCreate> pState)
 		pState->m_Request = GuildDb::CreateGuild(pState->m_GuildID, pState->m_Name, pState->m_AccountID, pState->m_Members);
 		pState->m_Request.Then([this, pState, Lifetime](Db::CResultSet&& CreatedGuild)
 		{
-			if(!s_GuildAsyncAlive(Lifetime))
+			if(!SGuildAsyncLifetime::Alive(Lifetime))
 				return;
 
 			if(CreatedGuild.Ok())
@@ -1635,7 +1630,7 @@ void CGuildManager::CreateGuildRank(std::shared_ptr<SGuildCreate> pState)
 	pState->m_Request = GuildDb::ReadNextRankID();
 	pState->m_Request.Then([this, pState, Lifetime = m_pLifetime](Db::CResultSet&& NextRank)
 	{
-		if(!s_GuildAsyncAlive(Lifetime))
+		if(!SGuildAsyncLifetime::Alive(Lifetime))
 			return;
 
 		if(!NextRank.Ok() || !NextRank.HasRows())
@@ -1648,7 +1643,7 @@ void CGuildManager::CreateGuildRank(std::shared_ptr<SGuildCreate> pState)
 		pState->m_Request = GuildDb::CreateRank(RankID, static_cast<int64_t>(RANKFLAG_RIGHT_DEFAULT), pState->m_GuildID, DEFAULT_GUILD_RANK_NAME);
 		pState->m_Request.Then([this, pState, RankID, Lifetime](Db::CResultSet&& CreatedRank)
 		{
-			if(!s_GuildAsyncAlive(Lifetime))
+			if(!SGuildAsyncLifetime::Alive(Lifetime))
 				return;
 
 			if(!CreatedRank.Ok())
@@ -1705,77 +1700,67 @@ void CGuildManager::CreateGuildRank(std::shared_ptr<SGuildCreate> pState)
 
 void CGuildManager::AbortGuildCreate(const std::shared_ptr<SGuildCreate>& pState, const char* pReason)
 {
-	// The ticket is refunded only after both rows are confirmed deleted. If the
-	// cleanup fails, the entry stays queued and retries until it succeeds, so a
-	// partial guild cannot survive a refund.
-	if(!pState || pState->m_CleanupQueued || pState->m_CleanupRunning)
+	// The ticket is refunded only after both rows are confirmed deleted, so a
+	// partial guild cannot survive a refund. A failed delete keeps trying.
+	if(!pState || pState->m_pCleanup)
 		return;
 
 	pState->m_Reason = pReason;
-	pState->m_CleanupQueued = true;
-	pState->m_NextCleanupTryTick = Server()->Tick();
+	pState->m_pCleanup = std::make_shared<SGuildDeleteChain>();
+	pState->m_pCleanup->m_Retry.Start(Server()->Tick());
 }
 
 void CGuildManager::UpdatePendingGuildCleanups()
 {
-	const int64_t Tick = Server()->Tick();
-	for(const auto& pState : m_vGuildCreates)
+	for(auto It = m_vGuildCreates.begin(); It != m_vGuildCreates.end();)
 	{
-		if(!pState->m_CleanupQueued || pState->m_CleanupRunning || Tick < pState->m_NextCleanupTryTick)
+		const auto& pState = *It;
+		if(!pState->m_pCleanup)
+		{
+			++It;
 			continue;
-		RunGuildCleanup(pState);
+		}
+
+		if(pState->m_pCleanup->m_Step >= (int)s_aGuildCleanupDeletes.size())
+		{
+			// Both rows are gone. Only now is the ticket returned.
+			RefundGuildTicket(*pState, pState->m_Reason.c_str());
+			It = m_vGuildCreates.erase(It);
+			continue;
+		}
+
+		RunGuildDeleteChain(pState->m_pCleanup, pState->m_GuildID, s_aGuildCleanupDeletes);
+		++It;
 	}
 }
 
-void CGuildManager::RunGuildCleanup(const std::shared_ptr<SGuildCreate>& pState)
+void CGuildManager::RunGuildDeleteChain(const std::shared_ptr<SGuildDeleteChain>& pChain, GuildIdentifier GuildID,
+	std::span<const GuildDeleteFn> Deletes) const
 {
-	if(!pState || !pState->m_CleanupQueued || pState->m_CleanupRunning)
+	// One delete per try. The chain keeps its step, so a retry runs the step that
+	// failed and never skips one.
+	if(pChain->m_Running || !pChain->m_Retry.Due(Server()->Tick()))
 		return;
-	pState->m_CleanupRunning = true;
 
-	pState->m_Request = GuildDb::DeleteRanksOfGuild(pState->m_GuildID);
-	pState->m_Request.Then([this, pState, Lifetime = m_pLifetime](Db::CResultSet&& Ranks)
+	pChain->m_Running = true;
+	pChain->m_Request = Deletes[pChain->m_Step](GuildID);
+	pChain->m_Request.Then([this, pChain, GuildID, Deletes, Lifetime = m_pLifetime](Db::CResultSet&& Result)
 	{
-		if(!s_GuildAsyncAlive(Lifetime))
+		if(!SGuildAsyncLifetime::Alive(Lifetime))
 			return;
-		if(!Ranks.Ok())
+
+		pChain->m_Running = false;
+		if(!Result.Ok())
 		{
-			RetryGuildCleanup(pState);
+			pChain->m_Retry.Fail(Server()->Tick(), Server()->TickSpeed());
+			if(pChain->m_Retry.ShouldLog())
+				dbg_msg("guild", "failed to delete a row of guild %d; will retry asynchronously", GuildID);
 			return;
 		}
 
-		pState->m_Request = GuildDb::DeleteGuild(pState->m_GuildID);
-		pState->m_Request.Then([this, pState, Lifetime](Db::CResultSet&& Guild)
-		{
-			if(!s_GuildAsyncAlive(Lifetime))
-				return;
-			if(!Guild.Ok())
-			{
-				RetryGuildCleanup(pState);
-				return;
-			}
-
-			pState->m_CleanupQueued = false;
-			pState->m_CleanupRunning = false;
-			RefundGuildTicket(*pState, pState->m_Reason.c_str());
-			m_vGuildCreates.erase(std::remove(m_vGuildCreates.begin(), m_vGuildCreates.end(), pState), m_vGuildCreates.end());
-		});
+		++pChain->m_Step;
+		pChain->m_Retry.Start(Server()->Tick());
 	});
-}
-
-void CGuildManager::RetryGuildCleanup(const std::shared_ptr<SGuildCreate>& pState)
-{
-	if(!pState)
-		return;
-
-	pState->m_CleanupRunning = false;
-	++pState->m_CleanupAttempts;
-	const bool Slow = pState->m_CleanupAttempts >= s_GuildCleanupFastRetryCount;
-	const int Seconds = Slow ? s_GuildCleanupSlowRetryIntervalSeconds : s_GuildCleanupRetryIntervalSeconds;
-	pState->m_NextCleanupTryTick = Server()->Tick() + (int64_t)Server()->TickSpeed() * Seconds;
-
-	if(pState->m_CleanupAttempts == 1 || (Slow && pState->m_CleanupAttempts == s_GuildCleanupFastRetryCount))
-		dbg_msg("guild", "failed to remove the rows of uncreated guild %d; the ticket stays unreturned until the cleanup succeeds", pState->m_GuildID);
 }
 
 void CGuildManager::RefundGuildTicket(const SGuildCreate& State, const char* pReason) const
@@ -1822,23 +1807,14 @@ void CGuildManager::Disband(GuildIdentifier ID) const
 	Mail.Send();
 	GS()->Chat(-1, "The '{~}' guild has been disbanded.", pGuild->GetName());
 
-	// Remove the shared rows in a chain that retries a failed step. The event is
-	// published when the chain is done, even if a step could not be confirmed.
+	// The shared rows are deleted in a chain that retries a failed step. The event
+	// goes out only after the guild row is confirmed deleted, so another server
+	// cannot reload the guild from a row that is still there.
 	const int GuildID = pGuild->GetID();
 	const int WorldID = GS()->GetWorldID();
-	bool Queued = false;
-	for(auto& Pending : m_vPendingGuildDisbands)
-	{
-		if(Pending.m_ID != GuildID)
-			continue;
-		Pending.m_Attempts = 0;
-		Pending.m_NextTryTick = Server()->Tick();
-		Pending.m_Running = false;
-		Queued = true;
-		break;
-	}
-	if(!Queued)
-		m_vPendingGuildDisbands.push_back(SPendingGuildDisband{GuildID, WorldID, 0, Server()->Tick(), false});
+	auto pChain = std::make_shared<SGuildDeleteChain>();
+	pChain->m_Retry.Start(Server()->Tick());
+	m_vPendingGuildDisbands.push_back({GuildID, WorldID, pChain});
 
 	// A read that is already running must not recreate the row we are deleting.
 	m_vPendingGuildLoads.erase(std::remove_if(m_vPendingGuildLoads.begin(), m_vPendingGuildLoads.end(),
@@ -1855,116 +1831,19 @@ void CGuildManager::Disband(GuildIdentifier ID) const
 
 void CGuildManager::UpdatePendingGuildDisbands() const
 {
-	const int64_t Tick = Server()->Tick();
-	for(const auto& Pending : m_vPendingGuildDisbands)
+	for(auto It = m_vPendingGuildDisbands.begin(); It != m_vPendingGuildDisbands.end();)
 	{
-		if(Pending.m_Running || Tick < Pending.m_NextTryTick)
-			continue;
-		RunGuildDisbandChain(Pending.m_ID);
-	}
-}
-
-void CGuildManager::RunGuildDisbandChain(GuildIdentifier ID) const
-{
-	auto Entry = std::find_if(m_vPendingGuildDisbands.begin(), m_vPendingGuildDisbands.end(),
-		[ID](const SPendingGuildDisband& Pending) { return Pending.m_ID == ID; });
-	if(Entry == m_vPendingGuildDisbands.end() || Entry->m_Running)
-		return;
-	Entry->m_Running = true;
-
-	Entry->m_Request = GuildDb::DeleteInvitesOfGuild(ID);
-	Entry->m_Request.Then([this, ID, Lifetime = m_pLifetime](Db::CResultSet&& Invites)
-	{
-		if(!s_GuildAsyncAlive(Lifetime))
-			return;
-		if(!Invites.Ok())
+		if(It->m_pChain->m_Step >= (int)s_aGuildDisbandDeletes.size())
 		{
-			RetryGuildDisband(ID);
-			return;
+			// The guild row is gone. Only now may the other servers drop it.
+			Sync->Push(syncevents::GUILD_DISBAND, It->m_WorldID, It->m_ID);
+			It = m_vPendingGuildDisbands.erase(It);
+			continue;
 		}
 
-		auto Entry = std::find_if(m_vPendingGuildDisbands.begin(), m_vPendingGuildDisbands.end(),
-			[ID](const SPendingGuildDisband& Pending) { return Pending.m_ID == ID; });
-		if(Entry == m_vPendingGuildDisbands.end())
-			return;
-		Entry->m_Request = GuildDb::DeleteHistoryOfGuild(ID);
-		Entry->m_Request.Then([this, ID, Lifetime](Db::CResultSet&& History)
-		{
-			if(!s_GuildAsyncAlive(Lifetime))
-				return;
-			if(!History.Ok())
-			{
-				RetryGuildDisband(ID);
-				return;
-			}
-
-			auto Entry = std::find_if(m_vPendingGuildDisbands.begin(), m_vPendingGuildDisbands.end(),
-				[ID](const SPendingGuildDisband& Pending) { return Pending.m_ID == ID; });
-			if(Entry == m_vPendingGuildDisbands.end())
-				return;
-			Entry->m_Request = GuildDb::DeleteRanksOfGuild(ID);
-			Entry->m_Request.Then([this, ID, Lifetime](Db::CResultSet&& Ranks)
-			{
-				if(!s_GuildAsyncAlive(Lifetime))
-					return;
-				if(!Ranks.Ok())
-				{
-					RetryGuildDisband(ID);
-					return;
-				}
-
-				auto Entry = std::find_if(m_vPendingGuildDisbands.begin(), m_vPendingGuildDisbands.end(),
-					[ID](const SPendingGuildDisband& Pending) { return Pending.m_ID == ID; });
-				if(Entry == m_vPendingGuildDisbands.end())
-					return;
-				Entry->m_Request = GuildDb::DeleteGuild(ID);
-				Entry->m_Request.Then([this, ID, Lifetime](Db::CResultSet&& Guild)
-				{
-					if(!s_GuildAsyncAlive(Lifetime))
-						return;
-					if(!Guild.Ok())
-					{
-						RetryGuildDisband(ID);
-						return;
-					}
-
-					// The guild row is gone. Only now may the other servers drop it.
-					PublishGuildDisband(ID);
-				});
-			});
-		});
-	});
-}
-
-void CGuildManager::RetryGuildDisband(GuildIdentifier ID) const
-{
-	auto Entry = std::find_if(m_vPendingGuildDisbands.begin(), m_vPendingGuildDisbands.end(),
-		[ID](const SPendingGuildDisband& Pending) { return Pending.m_ID == ID; });
-	if(Entry == m_vPendingGuildDisbands.end())
-		return;
-
-	Entry->m_Running = false;
-	++Entry->m_Attempts;
-	const bool Slow = Entry->m_Attempts >= s_GuildDisbandMaxAttempts;
-	const int Seconds = Slow ? s_GuildDisbandSlowRetryIntervalSeconds : s_GuildDisbandRetryIntervalSeconds;
-	Entry->m_NextTryTick = Server()->Tick() + (int64_t)Server()->TickSpeed() * Seconds;
-
-	// Never publish a disband whose guild row is still present: another server
-	// would drop it from memory and load it again later.
-	if(Entry->m_Attempts == 1 || (Slow && Entry->m_Attempts == s_GuildDisbandMaxAttempts))
-		dbg_msg("guild", "failed to delete the rows of guild %d; the disband stays unpublished and the chain retries", ID);
-}
-
-void CGuildManager::PublishGuildDisband(GuildIdentifier ID) const
-{
-	auto Entry = std::find_if(m_vPendingGuildDisbands.begin(), m_vPendingGuildDisbands.end(),
-		[ID](const SPendingGuildDisband& Pending) { return Pending.m_ID == ID; });
-	if(Entry == m_vPendingGuildDisbands.end())
-		return;
-
-	const int WorldID = Entry->m_WorldID;
-	m_vPendingGuildDisbands.erase(Entry);
-	Sync->Push(syncevents::GUILD_DISBAND, WorldID, ID);
+		RunGuildDeleteChain(It->m_pChain, It->m_ID, s_aGuildDisbandDeletes);
+		++It;
+	}
 }
 
 void CGuildManager::ShowMenu(int ClientID) const

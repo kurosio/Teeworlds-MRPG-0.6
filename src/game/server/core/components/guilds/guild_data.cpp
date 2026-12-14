@@ -12,12 +12,6 @@
 
 namespace
 {
-	// History and invite reads retry, so a transient error cannot leave the
-	// guild ready with an empty cache until it is reinitialized.
-	constexpr int s_GuildReadFastRetryCount = 5;
-	constexpr int s_GuildReadRetryIntervalSeconds = 1;
-	constexpr int s_GuildReadSlowRetryIntervalSeconds = 30;
-
 	void PublishGuildUpdateAfter(Db::CRequest Request, int WorldID, int GuildID)
 	{
 		Request.Then([WorldID, GuildID](Db::CResultSet&& Result)
@@ -30,6 +24,56 @@ namespace
 			Sync->Push(syncevents::GUILD_UPDATE, WorldID, GuildID);
 		});
 	}
+}
+
+void CGuildAsyncRead::Load(int GuildID, const char* pWhat, std::weak_ptr<SGuildAsyncLifetime> Lifetime,
+	std::function<Db::CRequest()> Query, std::function<void(Db::CResultSet&)> Consume)
+{
+	m_GuildID = GuildID;
+	m_pWhat = pWhat;
+	m_Lifetime = std::move(Lifetime);
+	m_Query = std::move(Query);
+	m_Consume = std::move(Consume);
+	m_Pending = true;
+	m_Retry.Start(Instance::Server()->Tick());
+	Start();
+}
+
+void CGuildAsyncRead::Tick()
+{
+	// One request at a time: a slow answer is waited for, not asked again.
+	if(m_Pending && !m_InFlight && m_Retry.Due(Instance::Server()->Tick()))
+		Start();
+}
+
+void CGuildAsyncRead::Start()
+{
+	// The answer must not read a member that is already freed, so the lifetime is
+	// copied into the callback and checked before anything else.
+	++m_Generation;
+	const uint64_t Generation = m_Generation;
+	const auto Lifetime = m_Lifetime;
+	m_InFlight = true;
+	m_Request.Cancel();
+	m_Request = m_Query();
+	m_Request.Then([this, Lifetime, Generation](Db::CResultSet&& Result)
+	{
+		if(!SGuildAsyncLifetime::Alive(Lifetime) || Generation != m_Generation)
+			return;
+
+		m_InFlight = false;
+		if(!Result.Ok())
+		{
+			m_Retry.Fail(Instance::Server()->Tick(), Instance::Server()->TickSpeed());
+			if(m_Retry.ShouldLog())
+				dbg_msg("guild", "failed to read the %s of guild %d; will retry asynchronously", m_pWhat, m_GuildID);
+			return;
+		}
+
+		m_Pending = false;
+		m_Retry.Start(Instance::Server()->Tick());
+		m_Consume(Result);
+	});
 }
 
 CGS* CGuild::GS() const { return (CGS*)Instance::GameServerPlayer(m_pHouse != nullptr ? m_pHouse->GetWorldID() : INITIALIZER_WORLD_ID); }
@@ -330,7 +374,7 @@ bool CGuild::UpgradeProgression(GuildProgression Type)
 	GuildDb::UpgradeProgression(m_ID, Field.getFieldName(), ExpectedLevel, std::to_string(Price), pNewBank)
 		.Then([this, Lifetime = m_pLifetime, Type, ExpectedLevel, pName, pNewBank](Db::CResultSet&& Result)
 		{
-			if(!Lifetime->m_Alive)
+			if(!SGuildAsyncLifetime::Alive(Lifetime))
 				return;
 			if(!Result.Changed())
 			{
@@ -439,68 +483,29 @@ CGuild::CLogEntry::CLogEntry(CGuild* pGuild, int64_t Logflag) : m_pGuild(pGuild)
 	SetLogFlag(Logflag);
 }
 
-CGuild::CLogEntry::~CLogEntry()
-{
-	m_LoadRequest.Cancel();
-}
-
 void CGuild::CLogEntry::LoadFromDatabaseAsync()
 {
-	m_LoadAttempts = 0;
-	m_LoadPending = true;
-	StartLoad();
-}
-
-void CGuild::CLogEntry::StartLoad()
-{
-	// Two servers (or two worlds of one server) may tick the same guild; the
-	// generation drops the answer of a request that a newer start replaced.
-	++m_LoadGeneration;
-	const uint64_t Generation = m_LoadGeneration;
-	m_NextLoadTryTick = Instance::Server()->Tick() + (int64_t)Instance::Server()->TickSpeed() * s_GuildReadRetryIntervalSeconds;
-	m_LoadRequest.Cancel();
-	m_LoadRequest = GuildDb::ReadHistory(m_pGuild->GetID(), (int)GUILD_LOGS_MAX_COUNT);
-	m_LoadRequest.Then([this, Lifetime = m_pGuild->GetLifetime(), Generation](Db::CResultSet&& Logs)
-	{
-		const auto pLifetime = Lifetime.lock();
-		if(!pLifetime || !pLifetime->m_Alive || Generation != m_LoadGeneration)
-			return;
-
-		if(!Logs.Ok())
+	m_Read.Load(m_pGuild->GetID(), "history", m_pGuild->GetLifetime(),
+		[this] { return GuildDb::ReadHistory(m_pGuild->GetID(), (int)GUILD_LOGS_MAX_COUNT); },
+		[this](Db::CResultSet& Logs)
 		{
-			++m_LoadAttempts;
-			const bool Slow = m_LoadAttempts >= s_GuildReadFastRetryCount;
-			const int Seconds = Slow ? s_GuildReadSlowRetryIntervalSeconds : s_GuildReadRetryIntervalSeconds;
-			m_NextLoadTryTick = Instance::Server()->Tick() + (int64_t)Instance::Server()->TickSpeed() * Seconds;
-			if(m_LoadAttempts == 1)
-				dbg_msg("guild", "failed to read the history of guild %d; will retry asynchronously", m_pGuild->GetID());
-			return;
-		}
-
-		m_LoadPending = false;
-		m_LoadAttempts = 0;
-		while(Logs.Next())
-		{
-			const std::string Text = Logs.GetString("Text").c_str();
-			const std::string Time = Logs.GetString("Time").c_str();
-			const auto Duplicate = std::find_if(m_aLogs.begin(), m_aLogs.end(), [&Text, &Time](const LogData& Entry)
+			while(Logs.Next())
 			{
-				return Entry.m_Text == Text && Entry.m_Time == Time;
-			});
-			if(Duplicate == m_aLogs.end())
-				m_aLogs.push_back({Text, Time});
-			if(m_aLogs.size() > GUILD_LOGS_MAX_COUNT)
-				m_aLogs.pop_front();
-		}
-	});
+				const std::string Text = Logs.GetString("Text").c_str();
+				const std::string Time = Logs.GetString("Time").c_str();
+				const auto Duplicate = std::find_if(m_aLogs.begin(), m_aLogs.end(), [&Text, &Time](const LogData& Entry)
+				{
+					return Entry.m_Text == Text && Entry.m_Time == Time;
+				});
+				if(Duplicate == m_aLogs.end())
+					m_aLogs.push_back({Text, Time});
+				if(m_aLogs.size() > GUILD_LOGS_MAX_COUNT)
+					m_aLogs.pop_front();
+			}
+		});
 }
 
-void CGuild::CLogEntry::TickLoadRetry()
-{
-	if(!m_LoadPending || Instance::Server()->Tick() < m_NextLoadTryTick)
-		return;
-	StartLoad();
-}
+void CGuild::CLogEntry::TickLoadRetry() { m_Read.Tick(); }
 
 void CGuild::CLogEntry::SetActivityFlag(int64_t Flag)
 {
@@ -630,8 +635,7 @@ void CGuild::CRanksManager::ReloadFromDatabaseAsync(GuildRankIdentifier DefaultI
 	m_LoadRequest.Then([this, DefaultID, MembersJson = std::move(MembersJson), Callback = std::move(Callback),
 		Lifetime = m_pGuild->GetLifetime()](Db::CResultSet&& Ranks) mutable
 	{
-		const auto pLifetime = Lifetime.lock();
-		if(!pLifetime || !pLifetime->m_Alive)
+		if(!SGuildAsyncLifetime::Alive(Lifetime))
 			return;
 
 		if(!Ranks.Ok())
@@ -1150,19 +1154,8 @@ void CGuild::CMembersManager::Save() const
 
 	// Publish the update only after the delayed write commits. Other servers reload
 	// guild state from the database when they receive GUILD_UPDATE.
-	const int GuildID = m_pGuild->GetID();
-	const int WorldID = GS()->GetWorldID();
-	GuildDb::SaveDefaultRankAndMembers(GuildID, pDefaultRank->GetID(), MembersData.dump()).Then(
-		[GuildID, WorldID](Db::CResultSet&& Result)
-		{
-			if(!Result.Ok())
-			{
-				dbg_msg("guild", "failed to save members for guild %d", GuildID);
-				return;
-			}
-
-			Sync->Push(syncevents::GUILD_UPDATE, WorldID, GuildID);
-		});
+	PublishGuildUpdateAfter(GuildDb::SaveDefaultRankAndMembers(m_pGuild->GetID(), pDefaultRank->GetID(), MembersData.dump()),
+		GS()->GetWorldID(), m_pGuild->GetID());
 }
 
 CGuild::CMember* CGuild::CMembersManager::Get(int AccountID)
@@ -1182,7 +1175,6 @@ CGuild::CRequestsManager::CRequestsManager(CGuild* pGuild) : m_pGuild(pGuild)
 
 CGuild::CRequestsManager::~CRequestsManager()
 {
-	m_LoadRequest.Cancel();
 	for(auto* p : m_aRequestsJoin)
 		delete p;
 	m_aRequestsJoin.clear();
@@ -1190,52 +1182,20 @@ CGuild::CRequestsManager::~CRequestsManager()
 
 void CGuild::CRequestsManager::LoadFromDatabaseAsync()
 {
-	m_LoadAttempts = 0;
-	m_LoadPending = true;
-	StartLoad();
-}
-
-void CGuild::CRequestsManager::StartLoad()
-{
-	++m_LoadGeneration;
-	const uint64_t Generation = m_LoadGeneration;
-	m_NextLoadTryTick = Instance::Server()->Tick() + (int64_t)Instance::Server()->TickSpeed() * s_GuildReadRetryIntervalSeconds;
-	m_LoadRequest.Cancel();
-	m_LoadRequest = GuildDb::ReadInvites(m_pGuild->GetID());
-	m_LoadRequest.Then([this, Lifetime = m_pGuild->GetLifetime(), Generation](Db::CResultSet&& Requests)
-	{
-		const auto pLifetime = Lifetime.lock();
-		if(!pLifetime || !pLifetime->m_Alive || Generation != m_LoadGeneration)
-			return;
-
-		if(!Requests.Ok())
+	m_Read.Load(m_pGuild->GetID(), "invites", m_pGuild->GetLifetime(),
+		[this] { return GuildDb::ReadInvites(m_pGuild->GetID()); },
+		[this](Db::CResultSet& Requests)
 		{
-			++m_LoadAttempts;
-			const bool Slow = m_LoadAttempts >= s_GuildReadFastRetryCount;
-			const int Seconds = Slow ? s_GuildReadSlowRetryIntervalSeconds : s_GuildReadRetryIntervalSeconds;
-			m_NextLoadTryTick = Instance::Server()->Tick() + (int64_t)Instance::Server()->TickSpeed() * Seconds;
-			if(m_LoadAttempts == 1)
-				dbg_msg("guild", "failed to read the invites of guild %d; will retry asynchronously", m_pGuild->GetID());
-			return;
-		}
-
-		m_LoadPending = false;
-		m_LoadAttempts = 0;
-		while(Requests.Next())
-		{
-			const int UserID = Requests.GetInt("UserID");
-			if(FindRequest(UserID) == m_aRequestsJoin.end())
-				m_aRequestsJoin.push_back(new RequestData(UserID));
-		}
-	});
+			while(Requests.Next())
+			{
+				const int UserID = Requests.GetInt("UserID");
+				if(FindRequest(UserID) == m_aRequestsJoin.end())
+					m_aRequestsJoin.push_back(new RequestData(UserID));
+			}
+		});
 }
 
-void CGuild::CRequestsManager::TickLoadRetry()
-{
-	if(!m_LoadPending || Instance::Server()->Tick() < m_NextLoadTryTick)
-		return;
-	StartLoad();
-}
+void CGuild::CRequestsManager::TickLoadRetry() { m_Read.Tick(); }
 
 CGuild::RequestsContainer::iterator CGuild::CRequestsManager::FindRequest(int AccountID)
 {

@@ -21,6 +21,67 @@ class CGuildHouse;
 struct SGuildAsyncLifetime
 {
 	bool m_Alive { true };
+
+	// True while the owner still exists and has not marked itself dead.
+	static bool Alive(const std::weak_ptr<SGuildAsyncLifetime>& Lifetime)
+	{
+		const auto pLifetime = Lifetime.lock();
+		return pLifetime && pLifetime->m_Alive;
+	}
+};
+
+// Every asynchronous retry in the guild code uses this one cadence: a few quick
+// tries catch a row that is still committing, then the same work keeps trying
+// slowly. Work is never dropped silently.
+struct SGuildRetry
+{
+	static constexpr int FAST_TRIES = 5;
+	static constexpr int FAST_SECONDS = 1;
+	static constexpr int SLOW_SECONDS = 30;
+
+	int m_Attempts {};
+	int64_t m_NextTryTick {};
+
+	bool Due(int64_t Tick) const { return Tick >= m_NextTryTick; }
+	void Start(int64_t Tick) { m_Attempts = 0; m_NextTryTick = Tick; }
+
+	void Fail(int64_t Tick, int64_t TickSpeed)
+	{
+		++m_Attempts;
+		const int Seconds = m_Attempts > FAST_TRIES ? SLOW_SECONDS : FAST_SECONDS;
+		m_NextTryTick = Tick + TickSpeed * Seconds;
+	}
+
+	// The first failure and the first slow try are the only ones worth a log line.
+	bool ShouldLog() const { return m_Attempts == 1 || m_Attempts == FAST_TRIES + 1; }
+};
+
+// A guild read that runs in the background. It retries a failed read, and drops
+// the answer of a guild that is gone or of a request that a newer start replaced.
+// Each owner (history, invites) has one and supplies the query and the rows.
+class CGuildAsyncRead
+{
+public:
+	CGuildAsyncRead() = default;
+	~CGuildAsyncRead() { m_Request.Cancel(); }
+
+	void Load(int GuildID, const char* pWhat, std::weak_ptr<SGuildAsyncLifetime> Lifetime,
+		std::function<Db::CRequest()> Query, std::function<void(Db::CResultSet&)> Consume);
+	void Tick();
+
+private:
+	void Start();
+
+	Db::CRequest m_Request {};
+	std::function<Db::CRequest()> m_Query {};
+	std::function<void(Db::CResultSet&)> m_Consume {};
+	std::weak_ptr<SGuildAsyncLifetime> m_Lifetime {};
+	SGuildRetry m_Retry {};
+	uint64_t m_Generation {};
+	int m_GuildID {};
+	const char* m_pWhat {};
+	bool m_Pending {};
+	bool m_InFlight {};
 };
 
 // Forward declaration and alias
@@ -218,16 +279,11 @@ public:
 		CGuild* m_pGuild {};
 		int64_t m_Logflag {};
 		LogContainer m_aLogs {};
-		Db::CRequest m_LoadRequest {};
-		bool m_LoadPending {};
-		int m_LoadAttempts {};
-		uint64_t m_LoadGeneration {};
-		int64_t m_NextLoadTryTick {};
+		CGuildAsyncRead m_Read {};
 
 	public:
 		CLogEntry() = delete;
 		CLogEntry(CGuild* pGuild, int64_t Logflag);
-		~CLogEntry();
 
 		void LoadFromDatabaseAsync();
 		void TickLoadRetry();
@@ -237,9 +293,6 @@ public:
 
 		void SetActivityFlag(int64_t Flag);
 		void Add(int64_t LogFlag, const char* pBuffer, ...);
-
-	private:
-		void StartLoad();
 	};
 
 	/* -------------------------------------
@@ -382,11 +435,7 @@ public:
 		CGS* GS() const;
 		CGuild* m_pGuild {};
 		RequestsContainer m_aRequestsJoin {};
-		Db::CRequest m_LoadRequest {};
-		bool m_LoadPending {};
-		int m_LoadAttempts {};
-		uint64_t m_LoadGeneration {};
-		int64_t m_NextLoadTryTick {};
+		CGuildAsyncRead m_Read {};
 
 	public:
 		CRequestsManager() = delete;
@@ -403,7 +452,6 @@ public:
 
 	private:
 		RequestsContainer::iterator FindRequest(int AccountID);
-		void StartLoad();
 	};
 
 private:
