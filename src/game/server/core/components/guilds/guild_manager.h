@@ -158,6 +158,7 @@ private:
 	void ShowMenu(int ClientID) const;
 	void ShowUpgrades(CPlayer* pPlayer) const;
 	void ShowProgressionTree(CPlayer* pPlayer) const;
+	void ShowProgressionEntry(CPlayer* pPlayer, GuildProgression Type) const;
 	void ShowDisband(CPlayer* pPlayer) const;
 	void ShowHouseSell(CPlayer* pPlayer) const;
 	void ShowRankEdit(CPlayer* pPlayer, GuildRankIdentifier ID) const;

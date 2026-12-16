@@ -353,11 +353,8 @@ int CGuild::GetProgressionPrice(GuildProgression Type) const
 
 bool CGuild::UpgradeProgression(GuildProgression Type)
 {
-	const auto It = std::ranges::find_if(s_aGuildProgressions, [Type](const GuildProgressionInfo& Info)
-	{
-		return Info.Type == Type;
-	});
-	if(It == s_aGuildProgressions.end())
+	const auto* pInfo = FindGuildProgression(Type);
+	if(!pInfo)
 		return false;
 
 	auto& Field = m_UpgradesData.getField<int>((size_t)Type);
@@ -369,10 +366,11 @@ bool CGuild::UpgradeProgression(GuildProgression Type)
 	// under a lock and only commits while the level is still this one, so a
 	// second server cannot sell the level twice.
 	const int ExpectedLevel = Field.m_Value;
-	const char* pName = It->Name;
+	const int NewLevel = ExpectedLevel + 1;
+	const char* pName = pInfo->Name;
 	auto pNewBank = std::make_shared<std::string>();
 	GuildDb::UpgradeProgression(m_ID, Field.getFieldName(), ExpectedLevel, std::to_string(Price), pNewBank)
-		.Then([this, Lifetime = m_pLifetime, Type, ExpectedLevel, pName, pNewBank](Db::CResultSet&& Result)
+		.Then([this, Lifetime = m_pLifetime, Type, ExpectedLevel, NewLevel, pName, pNewBank](Db::CResultSet&& Result)
 		{
 			if(!SGuildAsyncLifetime::Alive(Lifetime))
 				return;
@@ -388,12 +386,13 @@ bool CGuild::UpgradeProgression(GuildProgression Type)
 			if(Field.m_Value != ExpectedLevel)
 				return;
 
-			Field.m_Value = ExpectedLevel + 1;
+			Field.m_Value = NewLevel;
 			m_pBankManager->SetValue(BigInt(*pNewBank));
 			Sync->Push(syncevents::GUILD_UPDATE, GS()->GetWorldID(), m_ID);
-			m_pLogger->Add(LOGFLAG_UPGRADES_CHANGES, "guild progression '%s' upgraded to level %d", pName, Field.m_Value);
-			GS()->ChatGuild(m_ID, "Guild progression '{}' reached level {}!", pName, Field.m_Value);
+			m_pLogger->Add(LOGFLAG_UPGRADES_CHANGES, "guild progression '%s' upgraded to level %d", pName, NewLevel);
+			GS()->ChatGuild(m_ID, "Guild progression '{}' reached level {}!", pName, NewLevel);
 			GS()->UpdateVotesIfForAll(MENU_GUILD_PROGRESSION_TREE);
+			GS()->UpdateVotesIfForAll(MENU_GUILD_PROGRESSION_ENTRY);
 		});
 	return true;
 }

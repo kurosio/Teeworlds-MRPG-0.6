@@ -171,6 +171,16 @@ inline constexpr std::array<GuildProgressionInfo, 5> s_aGuildProgressions
 	{ GuildProgression::GuildExperience, "More guild experience gain", "Guild life" },
 } };
 
+inline const GuildProgressionInfo* FindGuildProgression(GuildProgression Type)
+{
+	for(const auto& Info : s_aGuildProgressions)
+	{
+		if(Info.Type == Type)
+			return &Info;
+	}
+	return nullptr;
+}
+
 // Flags for tracking guild activity logs
 enum GuildActivityLogFlags
 {
