@@ -6,6 +6,11 @@
 #include <components/houses/guild_house_data.h>
 
 #include <base/system.h>
+#include <teeother/tools/nlohmann_json.h>
+
+#include <chrono>
+#include <set>
+#include <thread>
 
 namespace GuildDb
 {
@@ -13,6 +18,10 @@ namespace GuildDb
 	{
 		// Endpoints of the tables this file writes (resolved once, see Db::KindOfTable).
 		constexpr Db::EKind KIND_GUILDS = Db::KindOfTable(TW_GUILDS_TABLE);
+		constexpr Db::EKind KIND_GUILDS_BANK_OPS = Db::KindOfTable(TW_GUILDS_BANK_OPS_TABLE);
+		constexpr int s_BankOpsPerGuild = 128;
+		constexpr int s_SchemaCreateAttempts = 3;
+		constexpr int s_MySqlTableExistsError = 1050;
 		constexpr Db::EKind KIND_GUILDS_HOUSES = Db::KindOfTable(TW_GUILDS_HOUSES);
 		constexpr Db::EKind KIND_GUILDS_HISTORY = Db::KindOfTable(TW_GUILDS_HISTORY_TABLE);
 		constexpr Db::EKind KIND_GUILDS_RANKS = Db::KindOfTable(TW_GUILDS_RANKS_TABLE);
@@ -34,6 +43,79 @@ namespace GuildDb
 			}
 			return "__invalid_upgrade_field__";
 		}
+
+		bool ApplyMemberChanges(const std::string& Current, const std::vector<SMemberUpdate>& Changes, std::string& Result)
+		{
+			try
+			{
+				nlohmann::json Json = Current.empty() ? nlohmann::json::object() : nlohmann::json::parse(Current);
+				if(!Json.is_object())
+					return false;
+				if(!Json.contains("members"))
+					Json["members"] = nlohmann::json::array();
+				else if(!Json["members"].is_array())
+					return false;
+
+				std::set<int> ChangedIDs;
+				for(const auto& Change : Changes)
+					ChangedIDs.insert(Change.m_AccountID);
+
+				nlohmann::json Merged = nlohmann::json::array();
+				for(const auto& Member : Json["members"])
+				{
+					if(!Member.is_object())
+						return false;
+					const int AccountID = Member.value("id", -1);
+					if(!ChangedIDs.contains(AccountID))
+						Merged.push_back(Member);
+				}
+				for(const auto& Change : Changes)
+				{
+					if(Change.m_Removed)
+						continue;
+					nlohmann::json Member;
+					Member["id"] = Change.m_AccountID;
+					Member["rank_id"] = Change.m_RankID;
+					Member["deposit"] = Change.m_Deposit;
+					Merged.push_back(std::move(Member));
+				}
+				Json["members"] = std::move(Merged);
+				Result = Json.dump();
+				return true;
+			}
+			catch(const std::exception&)
+			{
+				return false;
+			}
+		}
+	}
+
+	bool InitSchema()
+	{
+		const char* pCreateSql =
+			"CREATE TABLE IF NOT EXISTS `tw_guilds_bank_ops` ("
+			"`ID` bigint(20) NOT NULL AUTO_INCREMENT,"
+			"`GuildID` int(11) NOT NULL,"
+			"`OpID` varchar(64) NOT NULL,"
+			"PRIMARY KEY (`ID`),"
+			"UNIQUE KEY `UQ_GuildBankOp` (`GuildID`,`OpID`)"
+			") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci";
+		for(int Attempt = 0; Attempt < s_SchemaCreateAttempts; ++Attempt)
+		{
+			auto Result = Db::Query(KIND_GUILDS_BANK_OPS, pCreateSql).Result();
+			if(Result.Ok() || Result.Error().m_Code == s_MySqlTableExistsError)
+				return true;
+
+			const bool Retryable = Db::IsDeadlockError(Result.Error().m_Code, Result.Error().m_SqlState) ||
+				Db::IsLockWaitTimeoutError(Result.Error().m_Code, Result.Error().m_SqlState);
+			if(!Retryable || Attempt + 1 >= s_SchemaCreateAttempts)
+			{
+				dbg_msg("guild", "failed to initialize the guild bank operation table: %s", Result.Error().ToString().c_str());
+				return false;
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(100));
+		}
+		return false;
 	}
 
 	// ---------------------------------------------------------------------------
@@ -151,51 +233,34 @@ namespace GuildDb
 		return Db::Query(KIND_GUILDS, "UPDATE tw_guilds SET LeaderUID = ? WHERE ID = ?", Db::Bind(LeaderUID, GuildID));
 	}
 
-	Db::CRequest ChangeBank(int GuildID, std::string_view ExpectedBank, std::string_view Delta,
+	Db::CRequest ChangeBank(int GuildID, std::string_view OpID, std::string_view ExpectedBank, std::string_view Delta,
 		std::shared_ptr<std::string> pNewBank, std::shared_ptr<bool> pApplied)
 	{
+		const std::string OpIDText(OpID);
 		const std::string ExpectedText(ExpectedBank);
 		const std::string DeltaText(Delta);
-		return Db::Transaction(KIND_GUILDS, [GuildID, ExpectedText, DeltaText, pNewBank, pApplied](Db::CTransaction& Tx)
+		const std::string TrimSql = fmt_default(
+			"DELETE FROM tw_guilds_bank_ops WHERE GuildID = ? AND ID NOT IN ("
+			"SELECT ID FROM (SELECT ID FROM tw_guilds_bank_ops WHERE GuildID = ? ORDER BY ID DESC LIMIT {}) AS Recent)",
+			s_BankOpsPerGuild);
+		return Db::Transaction(KIND_GUILDS, [GuildID, OpIDText, ExpectedText, DeltaText, TrimSql, pNewBank, pApplied](Db::CTransaction& Tx)
 		{
-			// Lock the row and compare it with the value the caller saw. Two servers
-			// changing the bank at the same time therefore both apply: the second one
-			// gets the new value back and retries its delta on top of it.
+			// Lock the guild row first. Every bank change for this guild takes this
+			// lock before reading the operation table, so two servers serialize and
+			// the operation row commits together with the new balance.
 			auto Row = Tx.Execute("SELECT Bank FROM tw_guilds WHERE ID = ? FOR UPDATE", Db::Bind(GuildID));
 			if(!Row.Ok() || !Row.HasRows())
 				return false;
 
 			const BigInt Bank = Row.GetBigInt("Bank");
-			const BigInt Expected(ExpectedText);
-			const BigInt DeltaValue(DeltaText);
-			if(Bank == Expected)
-			{
-				const BigInt NewBank = Bank + DeltaValue;
-				if(NewBank < 0)
-				{
-					if(pNewBank)
-						*pNewBank = Bank.to_string();
-					if(pApplied)
-						*pApplied = false;
-					return true;
-				}
 
-				if(NewBank != Bank)
-				{
-					auto Updated = Tx.Execute("UPDATE tw_guilds SET Bank = ? WHERE ID = ? AND Bank = ?",
-						Db::Bind(NewBank.to_string(), GuildID, Bank.to_string()));
-					if(!Updated.Changed())
-						return false;
-				}
-				if(pNewBank)
-					*pNewBank = NewBank.to_string();
-				if(pApplied)
-					*pApplied = true;
-				return true;
-			}
-
-			// A timed-out attempt may already have committed this exact delta.
-			if(Bank == Expected + DeltaValue)
+			// A retry must not apply the same operation twice. The operation ID is
+			// independent of the current balance and of other servers' changes.
+			auto AppliedOp = Tx.Execute("SELECT ID FROM tw_guilds_bank_ops WHERE GuildID = ? AND OpID = ? FOR UPDATE",
+				Db::Bind(GuildID, OpIDText));
+			if(!AppliedOp.Ok())
+				return false;
+			if(AppliedOp.HasRows())
 			{
 				if(pNewBank)
 					*pNewBank = Bank.to_string();
@@ -204,12 +269,51 @@ namespace GuildDb
 				return true;
 			}
 
-			// Another server changed the row. Return its value so the caller can
-			// retry the same delta on top of the new bank.
+			const BigInt Expected(ExpectedText);
+			const BigInt DeltaValue(DeltaText);
+			if(Bank != Expected)
+			{
+				// Another server changed the row. Return its value so the caller
+				// retries this same operation on top of the new bank.
+				if(pNewBank)
+					*pNewBank = Bank.to_string();
+				if(pApplied)
+					*pApplied = false;
+				return true;
+			}
+
+			const BigInt NewBank = Bank + DeltaValue;
+			if(NewBank < 0)
+			{
+				if(pNewBank)
+					*pNewBank = Bank.to_string();
+				if(pApplied)
+					*pApplied = false;
+				return true;
+			}
+
+			if(NewBank != Bank)
+			{
+				auto Updated = Tx.Execute("UPDATE tw_guilds SET Bank = ? WHERE ID = ? AND Bank = ?",
+					Db::Bind(NewBank.to_string(), GuildID, Bank.to_string()));
+				if(!Updated.Changed())
+					return false;
+			}
+
+			auto RecordedOp = Tx.Execute("INSERT INTO tw_guilds_bank_ops (GuildID, OpID) VALUES (?, ?)",
+				Db::Bind(GuildID, OpIDText));
+			if(!RecordedOp.Ok())
+				return false;
+
+			// Keep the table small: only recent operations of this guild are kept.
+			auto Trimmed = Tx.Execute(TrimSql, Db::Bind(GuildID, GuildID));
+			if(!Trimmed.Ok())
+				return false;
+
 			if(pNewBank)
-				*pNewBank = Bank.to_string();
+				*pNewBank = NewBank.to_string();
 			if(pApplied)
-				*pApplied = false;
+				*pApplied = true;
 			return true;
 		});
 	}
@@ -224,12 +328,36 @@ namespace GuildDb
 		return Db::Query(KIND_GUILDS, "UPDATE tw_guilds SET PvPEnabled = ? WHERE ID = ?", Db::Bind(Enabled ? 1 : 0, GuildID));
 	}
 
-	Db::CRequest SaveDefaultRankAndMembers(int GuildID, int DefaultRankID, std::string_view Members)
+	Db::CRequest SaveMemberChanges(int GuildID, int DefaultRankID, std::vector<SMemberUpdate> Changes)
 	{
-		// A member list is rebuilt often; the delay keeps the last write instead of
-		// queueing every intermediate state.
-		return Db::Query(KIND_GUILDS, "UPDATE tw_guilds SET DefaultRankID = ?, Members = ? WHERE ID = ?",
-			Db::Bind(DefaultRankID, Members, GuildID), Db::SQueryOptions().Delay(300));
+		// The delay keeps the last write instead of queueing every intermediate state.
+		return Db::Transaction(KIND_GUILDS, [GuildID, DefaultRankID, Changes = std::move(Changes)](Db::CTransaction& Tx)
+		{
+			// Lock the guild row first. A change from another server is read back
+			// and preserved when only this server's changed members are applied.
+			auto Row = Tx.Execute("SELECT COALESCE(Members, '') AS Members FROM tw_guilds WHERE ID = ? FOR UPDATE",
+				Db::Bind(GuildID));
+			if(!Row.Ok())
+				return false;
+			if(!Row.HasRows())
+				return true;
+
+			std::string Merged;
+			if(!ApplyMemberChanges(Row.GetString("Members"), Changes, Merged))
+				return false;
+
+			auto Updated = Tx.Execute("UPDATE tw_guilds SET DefaultRankID = ?, Members = ? WHERE ID = ?",
+				Db::Bind(DefaultRankID, Merged, GuildID));
+			return Updated.Ok();
+		}, Db::SQueryOptions().Delay(300));
+	}
+
+	// ---------------------------------------------------------------------------
+	// tw_guilds_bank_ops
+	// ---------------------------------------------------------------------------
+	Db::CRequest DeleteBankOpsOfGuild(int GuildID)
+	{
+		return Db::Query(KIND_GUILDS_BANK_OPS, "DELETE FROM tw_guilds_bank_ops WHERE GuildID = ?", Db::Bind(GuildID));
 	}
 
 	// ---------------------------------------------------------------------------
@@ -239,6 +367,13 @@ namespace GuildDb
 	{
 		return Db::Query(KIND_GUILDS_RANKS, "SELECT * FROM tw_guilds_ranks WHERE GuildID = ? ORDER BY ID",
 			Db::Bind(GuildID));
+	}
+
+	Db::CRequest FindRank(int GuildID, int RankID, std::string_view Name)
+	{
+		return Db::Query(KIND_GUILDS_RANKS,
+			"SELECT ID, Name, Rights FROM tw_guilds_ranks WHERE GuildID = ? AND (ID = ? OR Name = ?)",
+			Db::Bind(GuildID, RankID, Name));
 	}
 
 	Db::CRequest ReadNextRankID()

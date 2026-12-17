@@ -156,6 +156,7 @@ class CGuildManager : public MmoComponent
 public:
 	void Create(CPlayer *pPlayer, const char *pGuildName);
 	void Disband(GuildIdentifier GuildID) const;
+	void RefreshGuild(GuildIdentifier ID) { QueueGuildLoad(ID, true); }
 
 private:
 	CGuild* FindGuildByID(GuildIdentifier ID) const;

@@ -27,11 +27,12 @@ static constexpr int s_MySqlDuplicateKeyError = 1062;
 static std::unordered_set<int> gs_GuildHouseWorldsLoaded;
 static bool gs_InitialGuildListLoaded = false;
 
-// The rows a disband deletes, in order. The guild row goes last.
-static constexpr std::array<GuildDeleteFn, 4> s_aGuildDisbandDeletes
+// The rows a disband deletes, in order. The guild row goes before its bank
+// operation rows, so no late bank change can record an operation after cleanup.
+static constexpr std::array<GuildDeleteFn, 5> s_aGuildDisbandDeletes
 {
 	GuildDb::DeleteInvitesOfGuild, GuildDb::DeleteHistoryOfGuild,
-	GuildDb::DeleteRanksOfGuild, GuildDb::DeleteGuild,
+	GuildDb::DeleteRanksOfGuild, GuildDb::DeleteGuild, GuildDb::DeleteBankOpsOfGuild,
 };
 
 void CGuildManager::LoadInitialGuilds()
@@ -72,6 +73,8 @@ void CGuildManager::LoadInitialGuilds()
 
 void CGuildManager::OnPreInit()
 {
+	if(!GuildDb::InitSchema())
+		dbg_msg("guild", "guild bank operation table is not ready; bank changes will retry");
 	LoadInitialGuilds();
 }
 

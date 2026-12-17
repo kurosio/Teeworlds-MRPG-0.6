@@ -5,6 +5,18 @@
 
 namespace GuildDb
 {
+	struct SMemberUpdate
+	{
+		int m_AccountID {};
+		int m_RankID {};
+		std::string m_Deposit {};
+		bool m_Removed {};
+	};
+
+	// Creates the shared guild tables that may be missing on an older database.
+	// Runs once at startup on the game thread; safe when two servers start together.
+	bool InitSchema();
+
 	// Runtime reads return requests so callers never block the game thread.
 	// --- tw_guilds ----------------------------------------------------------
 	Db::CRequest ReadGuilds();
@@ -31,19 +43,30 @@ namespace GuildDb
 	Db::CRequest SaveLevelAndExp(int GuildID, int Level, int Experience);
 	Db::CRequest SaveLeaderUID(int GuildID, int LeaderUID);
 	// Adds a signed amount to the stored bank under the same row lock as the
-	// progression transaction. ExpectedBank makes a retry safe: the write only
-	// applies while the row still holds that value. pNewBank receives the row's
-	// bank value and pApplied says whether Delta is now part of it. A different
-	// bank value means another server changed the row; the caller can retry with
-	// the returned value. A negative result is reported as not applied.
-	Db::CRequest ChangeBank(int GuildID, std::string_view ExpectedBank, std::string_view Delta,
+	// progression transaction. OpID identifies one logical operation: it is
+	// stored with the new balance in the same transaction, so a retry or
+	// readback with the same OpID never applies Delta twice, independent of the
+	// current balance. ExpectedBank only makes the first application wait for a
+	// settled row: a different bank value means another server changed the row,
+	// and the caller retries the same operation with the returned value.
+	// pNewBank receives the row's bank value and pApplied says whether Delta is
+	// part of it. A negative result is reported as not applied.
+	Db::CRequest ChangeBank(int GuildID, std::string_view OpID, std::string_view ExpectedBank, std::string_view Delta,
 		std::shared_ptr<std::string> pNewBank, std::shared_ptr<bool> pApplied);
 	Db::CRequest SaveLogFlag(int GuildID, int LogFlag);
 	Db::CRequest SavePvPEnabled(int GuildID, bool Enabled);
-	Db::CRequest SaveDefaultRankAndMembers(int GuildID, int DefaultRankID, std::string_view Members);
+	// Applies only the changed member entries inside one locked guild row, so
+	// two servers changing different members keep both changes.
+	Db::CRequest SaveMemberChanges(int GuildID, int DefaultRankID, std::vector<SMemberUpdate> Changes);
+
+	// --- tw_guilds_bank_ops -------------------------------------------------
+	Db::CRequest DeleteBankOpsOfGuild(int GuildID);
 
 	// --- tw_guilds_ranks ----------------------------------------------------
 	Db::CRequest ReadRanks(int GuildID);
+	// Finds the ranks of this guild whose id or name matches the insert that
+	// may have committed before its error arrived.
+	Db::CRequest FindRank(int GuildID, int RankID, std::string_view Name);
 	Db::CRequest ReadNextRankID();
 	Db::CRequest CreateRank(int RankID, int64_t Rights, int GuildID, std::string_view Name);
 	Db::CRequest SaveRankName(int RankID, std::string_view Name);

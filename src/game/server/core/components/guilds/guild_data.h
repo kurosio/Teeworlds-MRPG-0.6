@@ -13,6 +13,7 @@ class CGS;
 class CGuildHouse;
 
 #define TW_GUILDS_TABLE "tw_guilds"
+#define TW_GUILDS_BANK_OPS_TABLE "tw_guilds_bank_ops"
 #define TW_GUILDS_RANKS_TABLE "tw_guilds_ranks"
 #define TW_GUILDS_HISTORY_TABLE "tw_guilds_history"
 #define TW_GUILDS_INVITES_TABLE "tw_guilds_invites"
@@ -258,14 +259,18 @@ public:
 	 * ------------------------------------- */
 	class CBank
 	{
+		struct SDelta
+		{
+			BigInt m_Delta {};
+			std::string m_OpID {};
+		};
+
 		CGS* GS() const;
 		CGuild* m_pGuild {};
 		BigInt m_Value {};
 		BigInt m_Confirmed {};
 		BigInt m_ProgressionCost {};
-		BigInt m_UncertainDelta {};
-		BigInt m_UncertainExpected {};
-		std::deque<BigInt> m_PendingDeltas {};
+		std::deque<SDelta> m_PendingDeltas {};
 		std::deque<std::function<void()>> m_PendingProgressions {};
 		Db::CRequest m_ChangeRequest {};
 		SGuildRetry m_ChangeRetry {};
@@ -275,7 +280,6 @@ public:
 		bool m_ChangeRetryPending {};
 		bool m_ProgressionInFlight {};
 		bool m_NeedsReconcile {};
-		bool m_HasUncertainDelta {};
 
 	public:
 		CBank(const BigInt& Value, CGuild* pGuild)
@@ -360,6 +364,15 @@ public:
 	using RankContainer = std::deque<class CRank*>;
 	class CRanksManager
 	{
+		struct SRankCheck
+		{
+			std::string m_Rank {};
+			GuildRankIdentifier m_RankID {};
+			int m_ClientID {};
+			SGuildRetry m_Retry {};
+			Db::CRequest m_Request {};
+			bool m_InFlight {};
+		};
 		CGS* GS() const;
 		CRank* m_pDefaultRank {};
 		std::deque<class CRank*> m_aRanks {};
@@ -367,6 +380,7 @@ public:
 		Db::CRequest m_LoadRequest {};
 		uint64_t m_LoadGeneration {};
 		std::set<std::string> m_PendingRankNames {};
+		std::deque<std::shared_ptr<SRankCheck>> m_PendingRankChecks {};
 
 	public:
 		CRanksManager() = delete;
@@ -381,12 +395,17 @@ public:
 		void Add(const std::string& Rank, int ClientID = -1);
 		[[nodiscard]] GuildResult Remove(const std::string& Rank);
 		void UpdateDefaultRank();
+		void TickRankCheckRetry();
 		void ReloadFromDatabaseAsync(GuildRankIdentifier DefaultID, std::string MembersJson,
 			std::function<void(bool)> Callback);
 
 	private:
 		void AddRank(const std::string& Rank, int ClientID, int Attempts);
-		void FinishRankAdd(const std::string& Rank, int ClientID, GuildResult Result);
+		void FinishRankAdd(const std::string& Rank, int ClientID, GuildResult Result, const char* pDisplayRank = nullptr);
+		void StartRankCheck(const std::string& Rank, int ClientID, int RankID);
+		void CheckRankCreated(const std::shared_ptr<SRankCheck>& pCheck);
+		void CompleteRankAdd(GuildIdentifier GuildID, GuildRankIdentifier RankID, const std::string& Rank,
+			int64_t Rights, const std::string& PendingRank, int ClientID, bool DeleteCreatedRank);
 		void ClearRanks();
 		void LoadRanks(Db::CResultSet& Result, GuildRankIdentifier DefaultID);
 	};
@@ -428,6 +447,14 @@ public:
 	using MembersContainer = std::map<int, CMember*>;
 	class CMembersManager
 	{
+		struct SPendingMember
+		{
+			GuildRankIdentifier m_RankID {};
+			std::string m_Deposit {};
+			uint64_t m_Sequence {};
+			bool m_Removed {};
+		};
+		friend class CMember;
 		CGS* GS() const;
 		CGuild* m_pGuild {};
 		CRequestsManager* m_pRequests {};
@@ -435,6 +462,8 @@ public:
 		bool m_UpdatingMembers {};
 		mutable Db::CRequest m_SaveRequest {};
 		mutable SGuildRetry m_SaveRetry {};
+		mutable std::map<int, SPendingMember> m_PendingMembers {};
+		mutable uint64_t m_ChangeSequence {};
 		mutable bool m_SaveInFlight {};
 		mutable bool m_SaveDirty {};
 
@@ -455,13 +484,14 @@ public:
 		[[nodiscard]] GuildResult Kick(int AccountID);
 		void ResetDeposits();
 		void Save() const;
-		bool IsSavePending() const { return m_SaveInFlight || m_SaveDirty; }
+		bool IsSavePending() const { return m_SaveInFlight || m_SaveDirty || !m_PendingMembers.empty(); }
 		void TickSaveRetry() const;
 
 		void ReloadMembers(const std::string& JsonMembers);
 
 	private:
 		void Init(const std::string& JsonMembers);
+		void MarkMemberChanged(int AccountID) const;
 		void StartSave() const;
 	};
 
