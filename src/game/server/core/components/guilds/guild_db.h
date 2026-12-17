@@ -15,6 +15,9 @@ namespace GuildDb
 	Db::CRequest ReadNextGuildID();
 	Db::CRequest CreateGuild(int GuildID, std::string_view Name, int LeaderUID, std::string_view Members);
 	Db::CRequest DeleteGuild(int GuildID);
+	// Deletes the guild row and its ranks only when the row still belongs to
+	// this creation. A missing row is a successful cleanup.
+	Db::CRequest DeleteCreatedGuild(int GuildID, std::string_view Name, int LeaderUID);
 
 	// The implementation maps the requested upgrade name to a fixed column allowlist.
 	Db::CRequest SaveUpgradeField(int GuildID, std::string_view FieldName, int Value);
@@ -27,7 +30,14 @@ namespace GuildDb
 		std::shared_ptr<std::string> pNewBank);
 	Db::CRequest SaveLevelAndExp(int GuildID, int Level, int Experience);
 	Db::CRequest SaveLeaderUID(int GuildID, int LeaderUID);
-	Db::CRequest SaveBank(int GuildID, std::string_view Bank);
+	// Adds a signed amount to the stored bank under the same row lock as the
+	// progression transaction. ExpectedBank makes a retry safe: the write only
+	// applies while the row still holds that value. pNewBank receives the row's
+	// bank value and pApplied says whether Delta is now part of it. A different
+	// bank value means another server changed the row; the caller can retry with
+	// the returned value. A negative result is reported as not applied.
+	Db::CRequest ChangeBank(int GuildID, std::string_view ExpectedBank, std::string_view Delta,
+		std::shared_ptr<std::string> pNewBank, std::shared_ptr<bool> pApplied);
 	Db::CRequest SaveLogFlag(int GuildID, int LogFlag);
 	Db::CRequest SavePvPEnabled(int GuildID, bool Enabled);
 	Db::CRequest SaveDefaultRankAndMembers(int GuildID, int DefaultRankID, std::string_view Members);

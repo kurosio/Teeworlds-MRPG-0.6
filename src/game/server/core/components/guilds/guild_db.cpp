@@ -78,6 +78,29 @@ namespace GuildDb
 		return Db::Query(KIND_GUILDS, "DELETE FROM tw_guilds WHERE ID = ?", Db::Bind(GuildID));
 	}
 
+	Db::CRequest DeleteCreatedGuild(int GuildID, std::string_view Name, int LeaderUID)
+	{
+		const std::string NameText(Name);
+		return Db::Transaction(KIND_GUILDS, [GuildID, NameText, LeaderUID](Db::CTransaction& Tx)
+		{
+			// Lock the row only when it still matches this request. A losing create
+			// with the same candidate id does not match the winner's name and leader.
+			auto Row = Tx.Execute("SELECT ID FROM tw_guilds WHERE ID = ? AND Name = ? AND LeaderUID = ? FOR UPDATE",
+				Db::Bind(GuildID, NameText, LeaderUID));
+			if(!Row.Ok())
+				return false;
+			if(!Row.HasRows())
+				return true;
+
+			auto Ranks = Tx.Execute("DELETE FROM tw_guilds_ranks WHERE GuildID = ?", Db::Bind(GuildID));
+			if(!Ranks.Ok())
+				return false;
+			auto Guild = Tx.Execute("DELETE FROM tw_guilds WHERE ID = ? AND Name = ? AND LeaderUID = ?",
+				Db::Bind(GuildID, NameText, LeaderUID));
+			return Guild.Changed();
+		});
+	}
+
 	Db::CRequest SaveUpgradeField(int GuildID, std::string_view FieldName, int Value)
 	{
 		const char* pField = UpgradeFieldName(FieldName);
@@ -128,9 +151,67 @@ namespace GuildDb
 		return Db::Query(KIND_GUILDS, "UPDATE tw_guilds SET LeaderUID = ? WHERE ID = ?", Db::Bind(LeaderUID, GuildID));
 	}
 
-	Db::CRequest SaveBank(int GuildID, std::string_view Bank)
+	Db::CRequest ChangeBank(int GuildID, std::string_view ExpectedBank, std::string_view Delta,
+		std::shared_ptr<std::string> pNewBank, std::shared_ptr<bool> pApplied)
 	{
-		return Db::Query(KIND_GUILDS, "UPDATE tw_guilds SET Bank = ? WHERE ID = ?", Db::Bind(Bank, GuildID));
+		const std::string ExpectedText(ExpectedBank);
+		const std::string DeltaText(Delta);
+		return Db::Transaction(KIND_GUILDS, [GuildID, ExpectedText, DeltaText, pNewBank, pApplied](Db::CTransaction& Tx)
+		{
+			// Lock the row and compare it with the value the caller saw. Two servers
+			// changing the bank at the same time therefore both apply: the second one
+			// gets the new value back and retries its delta on top of it.
+			auto Row = Tx.Execute("SELECT Bank FROM tw_guilds WHERE ID = ? FOR UPDATE", Db::Bind(GuildID));
+			if(!Row.Ok() || !Row.HasRows())
+				return false;
+
+			const BigInt Bank = Row.GetBigInt("Bank");
+			const BigInt Expected(ExpectedText);
+			const BigInt DeltaValue(DeltaText);
+			if(Bank == Expected)
+			{
+				const BigInt NewBank = Bank + DeltaValue;
+				if(NewBank < 0)
+				{
+					if(pNewBank)
+						*pNewBank = Bank.to_string();
+					if(pApplied)
+						*pApplied = false;
+					return true;
+				}
+
+				if(NewBank != Bank)
+				{
+					auto Updated = Tx.Execute("UPDATE tw_guilds SET Bank = ? WHERE ID = ? AND Bank = ?",
+						Db::Bind(NewBank.to_string(), GuildID, Bank.to_string()));
+					if(!Updated.Changed())
+						return false;
+				}
+				if(pNewBank)
+					*pNewBank = NewBank.to_string();
+				if(pApplied)
+					*pApplied = true;
+				return true;
+			}
+
+			// A timed-out attempt may already have committed this exact delta.
+			if(Bank == Expected + DeltaValue)
+			{
+				if(pNewBank)
+					*pNewBank = Bank.to_string();
+				if(pApplied)
+					*pApplied = true;
+				return true;
+			}
+
+			// Another server changed the row. Return its value so the caller can
+			// retry the same delta on top of the new bank.
+			if(pNewBank)
+				*pNewBank = Bank.to_string();
+			if(pApplied)
+				*pApplied = false;
+			return true;
+		});
 	}
 
 	Db::CRequest SaveLogFlag(int GuildID, int LogFlag)

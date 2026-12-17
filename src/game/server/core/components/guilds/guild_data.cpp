@@ -12,6 +12,22 @@
 
 namespace
 {
+	constexpr int s_MySqlDuplicateKeyError = 1062;
+	constexpr int s_RankCreateIdAttempts = 10;
+
+	void PublishGuildUpdate(int WorldID, int GuildID)
+	{
+		// A delayed write of a guild that was disbanded must not make other
+		// servers retry a row that no longer exists.
+		const auto& Guilds = CGuild::Data();
+		const bool Exists = std::any_of(Guilds.begin(), Guilds.end(), [GuildID](const CGuild* pGuild)
+		{
+			return pGuild->GetID() == GuildID;
+		});
+		if(Exists)
+			Sync->Push(syncevents::GUILD_UPDATE, WorldID, GuildID);
+	}
+
 	void PublishGuildUpdateAfter(Db::CRequest Request, int WorldID, int GuildID)
 	{
 		Request.Then([WorldID, GuildID](Db::CResultSet&& Result)
@@ -21,8 +37,69 @@ namespace
 				dbg_msg("guild", "failed to persist guild %d before publishing its update", GuildID);
 				return;
 			}
-			Sync->Push(syncevents::GUILD_UPDATE, WorldID, GuildID);
+			PublishGuildUpdate(WorldID, GuildID);
 		});
+	}
+
+	void ReportRankAddResult(CGS* pGS, int ClientID, const std::string& Rank, GuildResult Result)
+	{
+		if(ClientID < 0 || !pGS)
+			return;
+
+		switch(Result)
+		{
+			default: pGS->Chat(ClientID, "Unforeseen error."); break;
+			case GuildResult::RANK_ADD_ALREADY_EXISTS: pGS->Chat(ClientID, "The rank name already exists"); break;
+			case GuildResult::RANK_ADD_LIMIT_HAS_REACHED: pGS->Chat(ClientID, "Rank limit reached, '{} out of {}'.", (int)GUILD_RANKS_MAX_COUNT, (int)GUILD_RANKS_MAX_COUNT); break;
+			case GuildResult::RANK_WRONG_NUMBER_OF_CHAR_IN_NAME: pGS->Chat(ClientID, "Minimum number of 'characters 2, maximum 16'."); break;
+			case GuildResult::RANK_SUCCESSFUL:
+				pGS->Chat(ClientID, "The rank '{~}' has been successfully added!", Rank.c_str());
+				pGS->UpdateVotesIfForAll(MENU_GUILD_SETTINGS);
+			break;
+		}
+	}
+
+	bool ParseMemberIDs(const std::string& JsonMembers, std::set<int>& IDs)
+	{
+		std::set<int> Parsed;
+		bool Valid = false;
+		const bool ParseError = mystd::json::parse(JsonMembers, [&Parsed, &Valid](nlohmann::json& pJson)
+		{
+			if(!pJson.is_object() || !pJson.contains("members") || !pJson["members"].is_array())
+				return;
+			Valid = true;
+			for(auto& pMember : pJson["members"])
+			{
+				const int UID = pMember.value("id", -1);
+				if(UID > 0)
+					Parsed.insert(UID);
+			}
+		});
+		if(ParseError || !Valid)
+			return false;
+		IDs = std::move(Parsed);
+		return true;
+	}
+
+	bool ParseMembers(const std::string& JsonMembers, std::map<int, std::pair<GuildRankIdentifier, BigInt>>& Members)
+	{
+		bool Valid = false;
+		const bool ParseError = mystd::json::parse(JsonMembers, [&Members, &Valid](nlohmann::json& pJson)
+		{
+			if(!pJson.is_object() || !pJson.contains("members") || !pJson["members"].is_array())
+				return;
+			Valid = true;
+			for(auto& pMember : pJson["members"])
+			{
+				const int UID = pMember.value("id", -1);
+				if(UID <= 0 || Members.contains(UID))
+					continue;
+				const GuildRankIdentifier RankID = pMember.value("rank_id", -1);
+				const BigInt Deposit(pMember.value("deposit", BigInt(0)));
+				Members[UID] = { RankID, Deposit };
+			}
+		});
+		return !ParseError && Valid;
 	}
 }
 
@@ -83,6 +160,7 @@ CGuild::~CGuild()
 	// A cancelled request still answers. Mark the guild dead first, so every
 	// callback that is delivered after this point stops without touching it.
 	m_pLifetime->m_Alive = false;
+	CancelReconcile();
 	delete m_pMembers;
 	delete m_pLogger;
 	delete m_pRanks;
@@ -93,8 +171,16 @@ void CGuild::InitAsync(const std::string& Name, const std::string& JsonMembers, 
 	int Level, uint64_t Experience, int Score, int LeaderUID, const BigInt& Bank, int64_t Logflag,
 	const Db::CResultSet* pResult, std::function<void(bool)> OnComplete)
 {
+	// The managers replaced below may still have callbacks in flight. Mark the
+	// old lifetime dead first, so those callbacks stop before touching freed data.
+	m_pLifetime->m_Alive = false;
+	m_pLifetime = std::make_shared<SGuildAsyncLifetime>();
+	CancelReconcile();
+
 	m_Ready = false;
 	m_LoadFailed = false;
+	m_LoadingMemberIDs.clear();
+	ParseMemberIDs(JsonMembers, m_LoadingMemberIDs);
 	m_Name = Name;
 	m_LeaderUID = LeaderUID;
 	m_Level = Level;
@@ -128,6 +214,7 @@ void CGuild::InitAsync(const std::string& Name, const std::string& JsonMembers, 
 			}
 			m_LoadFailed = false;
 			m_Ready = true;
+			m_LoadingMemberIDs.clear();
 			if(OnComplete)
 				OnComplete(true);
 		});
@@ -150,7 +237,8 @@ void CGuild::InitFromRowAsync(const Db::CResultSet& Result, std::function<void(b
 void CGuild::ReloadFromRowAsync(const Db::CResultSet& Result, std::function<void(bool)> OnComplete)
 {
 	// Keep the last complete member/rank cache usable until the replacement ranks
-	// have loaded. A failed refresh leaves the old data in place.
+	// have loaded. A failed refresh leaves the old ranks and members in place.
+	CancelReconcile();
 	const bool WasReady = m_Ready;
 	m_LoadFailed = false;
 	m_Name = Result.GetString("Name");
@@ -164,6 +252,9 @@ void CGuild::ReloadFromRowAsync(const Db::CResultSet& Result, std::function<void
 	m_pLogger->SetLogFlag(Result.GetInt64("LogFlag"));
 
 	const std::string Members = Result.GetString("Members");
+	std::set<int> NewLoadingIDs;
+	if(ParseMemberIDs(Members, NewLoadingIDs))
+		m_LoadingMemberIDs = std::move(NewLoadingIDs);
 	const GuildRankIdentifier DefaultRankID = Result.GetInt("DefaultRankID");
 	m_pRanks->ReloadFromDatabaseAsync(DefaultRankID, Members,
 		[this, OnComplete = std::move(OnComplete), WasReady](bool Success) mutable
@@ -174,6 +265,8 @@ void CGuild::ReloadFromRowAsync(const Db::CResultSet& Result, std::function<void
 				// and let the manager retry the read.
 				m_LoadFailed = !WasReady;
 				m_Ready = WasReady;
+				// Keep the ids from the new row until a reload succeeds. A member
+				// added by that row must not join another guild in the meantime.
 				dbg_msg("guild", "failed to refresh ranks for guild %d", m_ID);
 				if(OnComplete)
 					OnComplete(false);
@@ -181,6 +274,7 @@ void CGuild::ReloadFromRowAsync(const Db::CResultSet& Result, std::function<void
 			}
 			m_LoadFailed = false;
 			m_Ready = true;
+			m_LoadingMemberIDs.clear();
 			if(OnComplete)
 				OnComplete(true);
 		});
@@ -359,7 +453,7 @@ bool CGuild::UpgradeProgression(GuildProgression Type)
 
 	auto& Field = m_UpgradesData.getField<int>((size_t)Type);
 	const int Price = GetProgressionPrice(Type);
-	if(Field.m_Value >= GUILD_PROGRESSION_MAX_LEVEL || m_pBankManager->Get() < Price)
+	if(Field.m_Value >= GUILD_PROGRESSION_MAX_LEVEL || m_pBankManager->IsProgressionBusy() || m_pBankManager->GetAvailable() < Price)
 		return false;
 
 	// The charge and the new level are one write. The transaction reads the row
@@ -368,32 +462,49 @@ bool CGuild::UpgradeProgression(GuildProgression Type)
 	const int ExpectedLevel = Field.m_Value;
 	const int NewLevel = ExpectedLevel + 1;
 	const char* pName = pInfo->Name;
-	auto pNewBank = std::make_shared<std::string>();
-	GuildDb::UpgradeProgression(m_ID, Field.getFieldName(), ExpectedLevel, std::to_string(Price), pNewBank)
-		.Then([this, Lifetime = m_pLifetime, Type, ExpectedLevel, NewLevel, pName, pNewBank](Db::CResultSet&& Result)
+	m_pBankManager->QueueProgression([this, Lifetime = m_pLifetime, Type, ExpectedLevel, NewLevel, Price, pName]()
+	{
+		if(!SGuildAsyncLifetime::Alive(Lifetime))
+			return;
+
+		auto& Field = m_UpgradesData.getField<int>((size_t)Type);
+		if(Field.m_Value != ExpectedLevel || !m_pBankManager->ReserveProgression(Price))
 		{
-			if(!SGuildAsyncLifetime::Alive(Lifetime))
-				return;
-			if(!Result.Changed())
+			m_pBankManager->CompleteProgression(false, BigInt(0));
+			return;
+		}
+
+		auto pNewBank = std::make_shared<std::string>();
+		GuildDb::UpgradeProgression(m_ID, Field.getFieldName(), ExpectedLevel, std::to_string(Price), pNewBank)
+			.Then([this, Lifetime, Type, ExpectedLevel, NewLevel, pName, pNewBank](Db::CResultSet&& Result)
 			{
-				// The row no longer matches the read level, or the write failed.
-				// Nothing was charged and no level was granted.
-				dbg_msg("guild", "progression purchase for guild %d was not committed", m_ID);
-				return;
-			}
+				if(!SGuildAsyncLifetime::Alive(Lifetime))
+					return;
+				if(!Result.Changed() || !pNewBank || pNewBank->empty())
+				{
+					// The row no longer matches the read level, or the write failed.
+					// The outcome can be unknown after a timeout, so read the row back.
+					dbg_msg("guild", "progression purchase for guild %d was not committed", m_ID);
+					m_pBankManager->CompleteProgression(false, BigInt(0), true);
+					return;
+				}
 
-			auto& Field = m_UpgradesData.getField<int>((size_t)Type);
-			if(Field.m_Value != ExpectedLevel)
-				return;
+				auto& Field = m_UpgradesData.getField<int>((size_t)Type);
+				if(Field.m_Value != ExpectedLevel)
+				{
+					m_pBankManager->CompleteProgression(false, BigInt(0), true);
+					return;
+				}
 
-			Field.m_Value = NewLevel;
-			m_pBankManager->SetValue(BigInt(*pNewBank));
-			Sync->Push(syncevents::GUILD_UPDATE, GS()->GetWorldID(), m_ID);
-			m_pLogger->Add(LOGFLAG_UPGRADES_CHANGES, "guild progression '%s' upgraded to level %d", pName, NewLevel);
-			GS()->ChatGuild(m_ID, "Guild progression '{}' reached level {}!", pName, NewLevel);
-			GS()->UpdateVotesIfForAll(MENU_GUILD_PROGRESSION_TREE);
-			GS()->UpdateVotesIfForAll(MENU_GUILD_PROGRESSION_ENTRY);
-		});
+				Field.m_Value = NewLevel;
+				m_pBankManager->CompleteProgression(true, BigInt(*pNewBank));
+				Sync->Push(syncevents::GUILD_UPDATE, GS()->GetWorldID(), m_ID);
+				m_pLogger->Add(LOGFLAG_UPGRADES_CHANGES, "guild progression '%s' upgraded to level %d", pName, NewLevel);
+				GS()->ChatGuild(m_ID, "Guild progression '{}' reached level {}!", pName, NewLevel);
+				GS()->UpdateVotesIfForAll(MENU_GUILD_PROGRESSION_TREE);
+				GS()->UpdateVotesIfForAll(MENU_GUILD_PROGRESSION_ENTRY);
+			});
+	});
 	return true;
 }
 
@@ -425,7 +536,9 @@ bool CGuild::IsAccountMemberGuild(int AccountID)
 {
 	return std::any_of(CGuild::Data().begin(), CGuild::Data().end(), [&AccountID](const CGuild* p)
 	{
-		return p->IsReady() && p->GetMembers()->Get(AccountID) != nullptr;
+		if(p->GetMembers() && p->GetMembers()->Get(AccountID) != nullptr)
+			return true;
+		return p->m_LoadingMemberIDs.contains(AccountID);
 	});
 }
 
@@ -442,7 +555,90 @@ void CGuild::TickBackgroundLoads()
 	if(m_pLogger)
 		m_pLogger->TickLoadRetry();
 	if(m_pMembers)
+	{
 		m_pMembers->GetRequests()->TickLoadRetry();
+		m_pMembers->TickSaveRetry();
+	}
+	if(m_pBankManager)
+		m_pBankManager->TickRetry();
+	if(m_ReconcilePending && !m_ReconcileInFlight && m_ReconcileRetry.Due(Instance::Server()->Tick()))
+		StartReconcile();
+}
+
+void CGuild::CancelReconcile()
+{
+	++m_ReconcileGeneration;
+	m_ReconcileRequest.Cancel();
+	m_ReconcilePending = false;
+	m_ReconcileInFlight = false;
+	m_ReconcileInFlightGeneration = 0;
+	m_ReconcileRetry = {};
+}
+
+void CGuild::ReconcileFromDatabase()
+{
+	m_ReconcilePending = true;
+	++m_ReconcileGeneration;
+	if(m_ReconcileInFlight)
+		return;
+	m_ReconcileRetry.Start(Instance::Server()->Tick());
+	StartReconcile();
+}
+
+void CGuild::StartReconcile()
+{
+	if(!m_ReconcilePending || m_ReconcileInFlight)
+		return;
+
+	m_ReconcilePending = false;
+	m_ReconcileInFlight = true;
+	const uint64_t Generation = m_ReconcileGeneration;
+	m_ReconcileInFlightGeneration = Generation;
+	const auto Lifetime = m_pLifetime;
+	m_ReconcileRequest = GuildDb::ReadGuild(m_ID);
+	m_ReconcileRequest.Then([this, Lifetime, Generation](Db::CResultSet&& Result)
+	{
+		if(!SGuildAsyncLifetime::Alive(Lifetime))
+			return;
+
+		if(Generation != m_ReconcileGeneration)
+		{
+			// A newer failure asked for another read while this one was running.
+			if(m_ReconcileInFlight && m_ReconcileInFlightGeneration == Generation)
+			{
+				m_ReconcileInFlight = false;
+				m_ReconcileInFlightGeneration = 0;
+				if(m_ReconcilePending)
+					StartReconcile();
+			}
+			return;
+		}
+
+		m_ReconcileInFlight = false;
+		m_ReconcileInFlightGeneration = 0;
+		if(!Result.Ok())
+		{
+			m_ReconcilePending = true;
+			m_ReconcileRetry.Fail(Instance::Server()->Tick(), Instance::Server()->TickSpeed());
+			if(m_ReconcileRetry.ShouldLog())
+				dbg_msg("guild", "failed to reconcile guild %d; will retry asynchronously", m_ID);
+			return;
+		}
+		if(!Result.HasRows())
+		{
+			dbg_msg("guild", "guild %d no longer exists during reconcile", m_ID);
+			return;
+		}
+
+		m_ReconcileRetry.Start(Instance::Server()->Tick());
+		for(const auto& Info : s_aGuildProgressions)
+		{
+			auto& Field = m_UpgradesData.getField<int>((size_t)Info.Type);
+			Field.m_Value = Result.GetInt(Field.getFieldName());
+		}
+		if(m_pBankManager)
+			m_pBankManager->SetValue(Result.GetBigInt("Bank"));
+	});
 }
 
 /* -------------------------------------
@@ -453,24 +649,216 @@ CGS* CGuild::CBank::GS() const
 	return m_pGuild->GS();
 }
 
-void CGuild::CBank::Save() const
+void CGuild::CBank::Recalculate()
 {
-	PublishGuildUpdateAfter(GuildDb::SaveBank(m_pGuild->GetID(), m_Value.to_string()), GS()->GetWorldID(), m_pGuild->GetID());
+	m_Value = m_Confirmed;
+	for(const auto& Delta : m_PendingDeltas)
+		m_Value += Delta;
+	if(m_ChangeInFlight)
+		m_Value += m_InFlightDelta;
+	if(m_ProgressionInFlight)
+		m_Value -= m_ProgressionCost;
+}
+
+BigInt CGuild::CBank::GetAvailable() const
+{
+	if(m_NeedsReconcile)
+		return BigInt(0);
+
+	// Only confirmed gold can be spent. Pending deposits are not in the row yet,
+	// while pending and in-flight withdrawals are already promised.
+	BigInt Available = m_Confirmed;
+	for(const auto& Delta : m_PendingDeltas)
+	{
+		if(Delta < 0)
+			Available += Delta;
+	}
+	if(m_ChangeInFlight && m_InFlightDelta < 0)
+		Available += m_InFlightDelta;
+	if(m_ProgressionInFlight)
+		Available -= m_ProgressionCost;
+	return Available;
+}
+
+void CGuild::CBank::SetValue(const BigInt& Value)
+{
+	m_Confirmed = Value;
+	++m_StateVersion;
+	m_ChangeRetry.Start(Instance::Server()->Tick());
+	if(m_HasUncertainDelta)
+	{
+		// A timed-out write may or may not be in this row. Compare with the bank
+		// value from before that write to decide whether to apply it again.
+		if(Value != m_UncertainExpected + m_UncertainDelta)
+			m_PendingDeltas.push_front(m_UncertainDelta);
+		m_HasUncertainDelta = false;
+	}
+	m_NeedsReconcile = false;
+	m_ChangeRetryPending = false;
+	m_Value = Value;
+	for(const auto& Delta : m_PendingDeltas)
+		m_Value += Delta;
+	if(m_ProgressionInFlight)
+		m_Value -= m_ProgressionCost;
+	// The row may already contain the in-flight delta, so do not add it here.
+	if(!m_ChangeInFlight && !m_ProgressionInFlight)
+		SendNextDelta();
+}
+
+void CGuild::CBank::QueueDelta(const BigInt& Delta)
+{
+	m_PendingDeltas.push_back(Delta);
+	if(!m_ChangeInFlight && !m_ProgressionInFlight && !m_NeedsReconcile)
+		SendNextDelta();
+}
+
+void CGuild::CBank::QueueProgression(std::function<void()> Start)
+{
+	m_PendingProgressions.push_back(std::move(Start));
+	if(!m_ChangeInFlight && !m_ProgressionInFlight && !m_NeedsReconcile && m_PendingDeltas.empty())
+		RunNextProgression();
+}
+
+void CGuild::CBank::RunNextProgression()
+{
+	if(m_ChangeInFlight || m_ProgressionInFlight || m_NeedsReconcile || !m_PendingDeltas.empty() || m_PendingProgressions.empty())
+		return;
+
+	m_ProgressionInFlight = true;
+	auto Start = std::move(m_PendingProgressions.front());
+	m_PendingProgressions.pop_front();
+	Start();
+}
+
+void CGuild::CBank::CompleteProgression(bool Success, const BigInt& NewBank, bool Reconcile)
+{
+	m_ProgressionInFlight = false;
+	m_ProgressionCost = 0;
+	if(Success)
+	{
+		m_Confirmed = NewBank;
+		++m_StateVersion;
+		m_NeedsReconcile = false;
+	}
+	else if(Reconcile)
+	{
+		m_NeedsReconcile = true;
+	}
+	Recalculate();
+	if(m_NeedsReconcile)
+		m_pGuild->ReconcileFromDatabase();
+	else
+		SendNextDelta();
+}
+
+void CGuild::CBank::TickRetry()
+{
+	if(!m_ChangeRetryPending || m_ChangeInFlight || m_ProgressionInFlight || m_NeedsReconcile)
+		return;
+	if(m_ChangeRetry.Due(Instance::Server()->Tick()))
+		SendNextDelta();
+}
+
+void CGuild::CBank::SendNextDelta()
+{
+	if(m_ProgressionInFlight || m_NeedsReconcile)
+		return;
+	if(m_ChangeRetryPending && !m_ChangeRetry.Due(Instance::Server()->Tick()))
+		return;
+	m_ChangeRetryPending = false;
+	if(m_PendingDeltas.empty())
+	{
+		RunNextProgression();
+		return;
+	}
+
+	m_ChangeInFlight = true;
+	const BigInt Delta = m_PendingDeltas.front();
+	m_PendingDeltas.pop_front();
+	m_InFlightDelta = Delta;
+	const BigInt Expected = m_Confirmed;
+	auto pNewBank = std::make_shared<std::string>();
+	auto pApplied = std::make_shared<bool>(false);
+	const int WorldID = GS()->GetWorldID();
+	m_ChangeRequest = GuildDb::ChangeBank(m_pGuild->GetID(), Expected.to_string(), Delta.to_string(), pNewBank, pApplied);
+	m_ChangeRequest.Then([this, Lifetime = m_pGuild->GetLifetime(), Delta, Expected, WorldID, pNewBank, pApplied](Db::CResultSet&& Result)
+	{
+		if(!SGuildAsyncLifetime::Alive(Lifetime))
+			return;
+
+		m_ChangeInFlight = false;
+		m_InFlightDelta = 0;
+		if(!Result.Ok() || !pNewBank || pNewBank->empty())
+		{
+			// The outcome is unknown after a timeout. Read the row back before
+			// deciding whether this delta still has to be applied.
+			dbg_msg("guild", "failed to persist guild %d bank change; reconciling", m_pGuild->GetID());
+			m_ChangeRetryPending = false;
+			m_HasUncertainDelta = true;
+			m_UncertainDelta = Delta;
+			m_UncertainExpected = Expected;
+			m_NeedsReconcile = true;
+			Recalculate();
+			m_pGuild->ReconcileFromDatabase();
+			return;
+		}
+
+		const BigInt Current(*pNewBank);
+		if(*pApplied)
+		{
+			m_Confirmed = Current;
+			++m_StateVersion;
+			m_NeedsReconcile = false;
+			m_ChangeRetryPending = false;
+			m_ChangeRetry.Start(Instance::Server()->Tick());
+			Recalculate();
+			Sync->Push(syncevents::GUILD_UPDATE, WorldID, m_pGuild->GetID());
+			SendNextDelta();
+			return;
+		}
+
+		// Another server changed the bank, or the delta would make it negative.
+		m_Confirmed = Current;
+		++m_StateVersion;
+		if(Current + Delta < 0)
+		{
+			dbg_msg("guild", "bank change for guild %d was rejected by the database", m_pGuild->GetID());
+			m_ChangeRetryPending = false;
+			m_ChangeRetry.Start(Instance::Server()->Tick());
+			Recalculate();
+			SendNextDelta();
+			return;
+		}
+		m_PendingDeltas.push_front(Delta);
+		m_ChangeRetryPending = true;
+		m_ChangeRetry.Fail(Instance::Server()->Tick(), Instance::Server()->TickSpeed());
+		Recalculate();
+	});
 }
 
 void CGuild::CBank::Add(const BigInt& Value)
 {
 	m_Value += Value;
-	Save();
+	QueueDelta(Value);
 }
 
 bool CGuild::CBank::Spend(const BigInt& Value)
 {
-	if(m_Value <= 0 || m_Value < Value)
+	if(Value <= 0 || GetAvailable() < Value)
 		return false;
 
 	m_Value -= Value;
-	Save();
+	QueueDelta(-Value);
+	return true;
+}
+
+bool CGuild::CBank::ReserveProgression(const BigInt& Cost)
+{
+	if(m_ProgressionCost != 0 || GetAvailable() < Cost)
+		return false;
+
+	m_ProgressionCost = Cost;
+	m_Value -= Cost;
 	return true;
 }
 
@@ -630,14 +1018,25 @@ void CGuild::CRanksManager::ReloadFromDatabaseAsync(GuildRankIdentifier DefaultI
 	std::function<void(bool)> Callback)
 {
 	m_LoadRequest.Cancel();
+	const uint64_t Generation = ++m_LoadGeneration;
 	m_LoadRequest = GuildDb::ReadRanks(m_pGuild->GetID());
 	m_LoadRequest.Then([this, DefaultID, MembersJson = std::move(MembersJson), Callback = std::move(Callback),
-		Lifetime = m_pGuild->GetLifetime()](Db::CResultSet&& Ranks) mutable
+		Lifetime = m_pGuild->GetLifetime(), Generation](Db::CResultSet&& Ranks) mutable
 	{
-		if(!SGuildAsyncLifetime::Alive(Lifetime))
+		if(!SGuildAsyncLifetime::Alive(Lifetime) || Generation != m_LoadGeneration)
 			return;
 
 		if(!Ranks.Ok())
+		{
+			if(Callback)
+				Callback(false);
+			return;
+		}
+
+		// Validate the member row before replacing the ranks, so a malformed row
+		// leaves the old ranks and members intact instead of dangling pointers.
+		std::map<int, std::pair<GuildRankIdentifier, BigInt>> FreshMembers;
+		if(!ParseMembers(MembersJson, FreshMembers) || m_pGuild->GetMembers()->IsSavePending())
 		{
 			if(Callback)
 				Callback(false);
@@ -690,80 +1089,155 @@ void CGuild::CRanksManager::UpdateDefaultRank()
 
 void CGuild::CRanksManager::Add(const std::string& Rank, int ClientID)
 {
-	CGS* pGS = GS();
-	const GuildIdentifier GuildID = m_pGuild->GetID();
-	auto Report = [pGS, ClientID, &Rank](GuildResult Result)
-	{
-		if(ClientID < 0)
-			return;
-
-		switch(Result)
-		{
-			default: pGS->Chat(ClientID, "Unforeseen error."); break;
-			case GuildResult::RANK_ADD_ALREADY_EXISTS: pGS->Chat(ClientID, "The rank name already exists"); break;
-			case GuildResult::RANK_ADD_LIMIT_HAS_REACHED: pGS->Chat(ClientID, "Rank limit reached, '{} out of {}'.", (int)GUILD_RANKS_MAX_COUNT, (int)GUILD_RANKS_MAX_COUNT); break;
-			case GuildResult::RANK_WRONG_NUMBER_OF_CHAR_IN_NAME: pGS->Chat(ClientID, "Minimum number of 'characters 2, maximum 16'."); break;
-			case GuildResult::RANK_SUCCESSFUL:
-				pGS->Chat(ClientID, "The rank '{~}' has been successfully added!", Rank.c_str());
-				pGS->UpdateVotesIfForAll(MENU_GUILD_SETTINGS);
-			break;
-		}
-	};
-
 	// check length
 	const int LengthRank = str_length(Rank.c_str());
 	if(LengthRank < 2 || LengthRank > MAX_NAME_LENGTH)
 	{
-		Report(GuildResult::RANK_WRONG_NUMBER_OF_CHAR_IN_NAME);
+		ReportRankAddResult(GS(), ClientID, Rank, GuildResult::RANK_WRONG_NUMBER_OF_CHAR_IN_NAME);
 		return;
 	}
 
-	// check if the rank already exists
-	if(std::count_if(m_aRanks.begin(), m_aRanks.end(), [&Rank](const CRank* pRank) { return pRank->GetName() == Rank; }))
+	// check if the rank already exists or is being created
+	if(std::count_if(m_aRanks.begin(), m_aRanks.end(), [&Rank](const CRank* pRank) { return pRank->GetName() == Rank; })
+		|| m_PendingRankNames.contains(Rank))
 	{
-		Report(GuildResult::RANK_ADD_ALREADY_EXISTS);
+		ReportRankAddResult(GS(), ClientID, Rank, GuildResult::RANK_ADD_ALREADY_EXISTS);
 		return;
 	}
 
 	// check if the rank total count has reached the limit
 	if((int)m_aRanks.size() >= GUILD_RANKS_MAX_COUNT)
 	{
-		Report(GuildResult::RANK_ADD_LIMIT_HAS_REACHED);
+		ReportRankAddResult(GS(), ClientID, Rank, GuildResult::RANK_ADD_LIMIT_HAS_REACHED);
 		return;
 	}
 
+	m_PendingRankNames.insert(Rank);
+	AddRank(Rank, ClientID, 0);
+}
+
+void CGuild::CRanksManager::FinishRankAdd(const std::string& Rank, int ClientID, GuildResult Result)
+{
+	m_PendingRankNames.erase(Rank);
+	ReportRankAddResult(GS(), ClientID, Rank, Result);
+}
+
+void CGuild::CRanksManager::AddRank(const std::string& Rank, int ClientID, int Attempts)
+{
+	if(std::count_if(m_aRanks.begin(), m_aRanks.end(), [&Rank](const CRank* pRank) { return pRank->GetName() == Rank; }))
+	{
+		FinishRankAdd(Rank, ClientID, GuildResult::RANK_ADD_ALREADY_EXISTS);
+		return;
+	}
+	if((int)m_aRanks.size() >= GUILD_RANKS_MAX_COUNT)
+	{
+		FinishRankAdd(Rank, ClientID, GuildResult::RANK_ADD_LIMIT_HAS_REACHED);
+		return;
+	}
+
+	const auto Lifetime = m_pGuild->GetLifetime();
+	const GuildIdentifier GuildID = m_pGuild->GetID();
+
 	// the rank gets the next free id, which is read before the rank is written
 	GuildDb::ReadNextRankID()
-		.Then([pGS, GuildID, Rank, Report](Db::CResultSet&& NextRank)
+		.Then([this, Lifetime, GuildID, Rank, ClientID, Attempts](Db::CResultSet&& NextRank)
 	{
-		const int InitID = NextRank.HasRows() ? NextRank.GetInt("NextID") : 1;
-
-		// implement the new rank
-		PublishGuildUpdateAfter(GuildDb::CreateRank(InitID, static_cast<int64_t>(RANKFLAG_RIGHT_DEFAULT), GuildID, Rank), pGS->GetWorldID(), GuildID);
-
-		auto GuildIt = std::ranges::find_if(CGuild::Data(), [GuildID](const CGuild* pGuild) { return pGuild->GetID() == GuildID; });
-		auto* pGuild = GuildIt != CGuild::Data().end() ? *GuildIt : nullptr;
-		if(!pGuild)
+		if(!SGuildAsyncLifetime::Alive(Lifetime))
 			return;
 
-		CRank* pRank = pGuild->GetRanks()->m_aRanks.emplace_back(new CRank(InitID, std::string(Rank), RANKFLAG_RIGHT_DEFAULT, pGuild));
-
-		// the first rank becomes the default one, members without a rank join it
-		if(!pGuild->GetRanks()->m_pDefaultRank)
+		if(!NextRank.Ok() || !NextRank.HasRows() || NextRank.GetInt("NextID") <= 0)
 		{
-			pGuild->GetRanks()->m_pDefaultRank = pRank;
-			for(const auto& pIterMember : pGuild->GetMembers()->GetContainer())
-			{
-				const auto pMember = pIterMember.second;
-				if(!pMember->GetRank())
-					(void)pMember->SetRank(pRank);
-			}
+			dbg_msg("guild", "failed to read next rank id for guild %d", GuildID);
+			FinishRankAdd(Rank, ClientID, GuildResult::MEMBER_UNDEFINED_ERROR);
+			return;
 		}
 
-		// send messages
-		pGS->ChatGuild(GuildID, "New rank is created [{~}]!", Rank.c_str());
-		pGuild->GetLogger()->Add(LOGFLAG_RANKS_CHANGES, "added rank '%s'", Rank.c_str());
-		Report(GuildResult::RANK_SUCCESSFUL);
+		const int InitID = NextRank.GetInt("NextID");
+
+		GuildDb::CreateRank(InitID, static_cast<int64_t>(RANKFLAG_RIGHT_DEFAULT), GuildID, Rank)
+			.Then([this, Lifetime, GuildID, Rank, ClientID, InitID, Attempts](Db::CResultSet&& Result)
+		{
+			if(!SGuildAsyncLifetime::Alive(Lifetime))
+				return;
+
+			if(!Result.Ok())
+			{
+				// Another server may have taken this id. Read the next one and retry.
+				if(Result.Error().m_Code == s_MySqlDuplicateKeyError && Attempts + 1 < s_RankCreateIdAttempts)
+				{
+					AddRank(Rank, ClientID, Attempts + 1);
+					return;
+				}
+				dbg_msg("guild", "failed to create rank for guild %d", GuildID);
+				FinishRankAdd(Rank, ClientID, GuildResult::MEMBER_UNDEFINED_ERROR);
+				return;
+			}
+			if(!Result.Changed())
+			{
+				FinishRankAdd(Rank, ClientID, GuildResult::MEMBER_UNDEFINED_ERROR);
+				return;
+			}
+
+			auto RemoveCreatedRank = [this, GuildID, InitID]()
+			{
+				CGS* pGS = GS();
+				const int WorldID = pGS ? pGS->GetWorldID() : INITIALIZER_WORLD_ID;
+				PublishGuildUpdateAfter(GuildDb::DeleteRank(InitID), WorldID, GuildID);
+			};
+
+			auto GuildIt = std::ranges::find_if(CGuild::Data(), [GuildID](const CGuild* pGuild) { return pGuild->GetID() == GuildID; });
+			auto* pGuild = GuildIt != CGuild::Data().end() ? *GuildIt : nullptr;
+			if(!pGuild)
+			{
+				RemoveCreatedRank();
+				FinishRankAdd(Rank, ClientID, GuildResult::MEMBER_UNDEFINED_ERROR);
+				return;
+			}
+
+			auto* pRanks = pGuild->GetRanks();
+			if(auto* pExisting = pRanks->Get(InitID))
+			{
+				// A reload may already have read the rank this request created.
+				if(str_comp(pExisting->GetName(), Rank.c_str()) == 0)
+				{
+					FinishRankAdd(Rank, ClientID, GuildResult::RANK_SUCCESSFUL);
+					return;
+				}
+				RemoveCreatedRank();
+				FinishRankAdd(Rank, ClientID, GuildResult::MEMBER_UNDEFINED_ERROR);
+				return;
+			}
+			if(pRanks->Get(Rank))
+			{
+				RemoveCreatedRank();
+				FinishRankAdd(Rank, ClientID, GuildResult::RANK_ADD_ALREADY_EXISTS);
+				return;
+			}
+
+			CRank* pRank = pRanks->m_aRanks.emplace_back(new CRank(InitID, std::string(Rank), RANKFLAG_RIGHT_DEFAULT, pGuild));
+
+			// the first rank becomes the default one, members without a rank join it
+			if(!pRanks->m_pDefaultRank)
+			{
+				pRanks->m_pDefaultRank = pRank;
+				for(const auto& pIterMember : pGuild->GetMembers()->GetContainer())
+				{
+					const auto pMember = pIterMember.second;
+					if(!pMember->GetRank())
+						(void)pMember->SetRank(pRank);
+				}
+			}
+
+			// send messages
+			CGS* pGS = GS();
+			if(pGS)
+			{
+				pGS->ChatGuild(GuildID, "New rank is created [{~}]!", Rank.c_str());
+				pGuild->GetLogger()->Add(LOGFLAG_RANKS_CHANGES, "added rank '%s'", Rank.c_str());
+				PublishGuildUpdate(pGS->GetWorldID(), GuildID);
+			}
+			FinishRankAdd(Rank, ClientID, GuildResult::RANK_SUCCESSFUL);
+		});
 	});
 }
 
@@ -949,6 +1423,8 @@ CGuild::CMembersManager::CMembersManager(CGuild* pGuild, const std::string& Json
 
 CGuild::CMembersManager::~CMembersManager()
 {
+	m_SaveRequest.Cancel();
+
 	// Deleting the manager is not a member change. The guild removal detaches the
 	// online accounts before this point.
 	m_UpdatingMembers = true;
@@ -1048,21 +1524,11 @@ void CGuild::CMembersManager::ResetDeposits()
 
 void CGuild::CMembersManager::ReloadMembers(const std::string& JsonMembers)
 {
-	// Read the member set from the row first, so a malformed row cannot wipe the
-	// members that are already loaded.
+	// Read the member set from the row first, so a malformed or empty row cannot
+	// wipe the members that are already loaded.
 	std::map<int, std::pair<GuildRankIdentifier, BigInt>> FreshMembers;
-	mystd::json::parse(JsonMembers, [&FreshMembers](nlohmann::json& pJson)
-	{
-		for(auto& pMember : pJson["members"])
-		{
-			const int UID = pMember.value("id", -1);
-			if(UID <= 0 || FreshMembers.contains(UID))
-				continue;
-			const GuildRankIdentifier RankID = pMember.value("rank_id", -1);
-			const BigInt Deposit(pMember.value("deposit", BigInt(0)));
-			FreshMembers[UID] = { RankID, Deposit };
-		}
-	});
+	if(!ParseMembers(JsonMembers, FreshMembers))
+		return;
 
 	m_UpdatingMembers = true;
 
@@ -1130,6 +1596,33 @@ void CGuild::CMembersManager::Init(const std::string& JsonMembers)
 
 void CGuild::CMembersManager::Save() const
 {
+	m_SaveDirty = true;
+	if(m_SaveInFlight)
+	{
+		m_SaveDirty = true;
+		return;
+	}
+	if(!m_SaveRetry.Due(Instance::Server()->Tick()))
+	{
+		m_SaveDirty = true;
+		return;
+	}
+	StartSave();
+}
+
+void CGuild::CMembersManager::TickSaveRetry() const
+{
+	if(!m_SaveDirty || m_SaveInFlight)
+		return;
+	if(m_SaveRetry.Due(Instance::Server()->Tick()))
+		StartSave();
+}
+
+void CGuild::CMembersManager::StartSave() const
+{
+	if(m_SaveInFlight)
+		return;
+
 	// The row needs the default rank, and every member it lists needs a rank id. A
 	// member without a rank is met while repair runs, and it is skipped here instead
 	// of being written with a rank the guild does not have.
@@ -1151,10 +1644,37 @@ void CGuild::CMembersManager::Save() const
 		MembersData["members"].push_back(memberData);
 	}
 
-	// Publish the update only after the delayed write commits. Other servers reload
-	// guild state from the database when they receive GUILD_UPDATE.
-	PublishGuildUpdateAfter(GuildDb::SaveDefaultRankAndMembers(m_pGuild->GetID(), pDefaultRank->GetID(), MembersData.dump()),
-		GS()->GetWorldID(), m_pGuild->GetID());
+	m_SaveInFlight = true;
+	m_SaveDirty = false;
+	const int WorldID = GS()->GetWorldID();
+	const GuildIdentifier GuildID = m_pGuild->GetID();
+	m_SaveRequest = GuildDb::SaveDefaultRankAndMembers(GuildID, pDefaultRank->GetID(), MembersData.dump());
+	m_SaveRequest.Then([this, Lifetime = m_pGuild->GetLifetime(), WorldID, GuildID](Db::CResultSet&& Result)
+	{
+		if(!SGuildAsyncLifetime::Alive(Lifetime))
+			return;
+
+		m_SaveInFlight = false;
+		if(!Result.Ok())
+		{
+			m_SaveDirty = true;
+			m_SaveRetry.Fail(Instance::Server()->Tick(), Instance::Server()->TickSpeed());
+			if(m_SaveRetry.ShouldLog())
+				dbg_msg("guild", "failed to save members of guild %d; will retry asynchronously", GuildID);
+			return;
+		}
+
+		m_SaveRetry.Start(Instance::Server()->Tick());
+		if(m_SaveDirty)
+		{
+			StartSave();
+			return;
+		}
+
+		// Publish the update only after the delayed write commits. Other servers
+		// reload guild state from the database when they receive GUILD_UPDATE.
+		PublishGuildUpdate(WorldID, GuildID);
+	});
 }
 
 CGuild::CMember* CGuild::CMembersManager::Get(int AccountID)

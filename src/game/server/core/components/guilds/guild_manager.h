@@ -10,6 +10,8 @@
 #include "guild_data.h"
 #include <components/houses/guild_house_data.h>
 
+namespace DbAsync { class CContextBase; }
+
 // A guild's rows are deleted by a fixed list of queries, one request at a time.
 using GuildDeleteFn = Db::CRequest (*)(int GuildID);
 
@@ -73,15 +75,21 @@ class CGuildManager : public MmoComponent
 	mutable std::vector<SPendingGuildDisband> m_vPendingGuildDisbands;
 
 	// One guild creation in flight. A failed creation is cleaned up first; the
-	// ticket is refunded only after both shared rows are confirmed deleted.
+	// ticket is refunded only after the guild row and its ranks are confirmed gone
+	// or were never inserted.
 	struct SGuildCreate
 	{
-		int m_ClientID {};
 		int m_AccountID {};
 		std::string m_Name {};
 		std::string m_Members {};
 		int m_GuildID {};
+		// Cleanup checks ownership only after an insert may have committed.
+		bool m_InsertAttempted {};
+		int m_MissingRowChecks {};
 		int m_Attempts {};
+		// The connection that started the creation, so a delayed answer never
+		// touches a different player that later got the same client slot.
+		std::shared_ptr<DbAsync::CContextBase> m_pContext {};
 		Db::CRequest m_Request {};
 		std::string m_Reason {};
 		std::shared_ptr<SGuildDeleteChain> m_pCleanup {};

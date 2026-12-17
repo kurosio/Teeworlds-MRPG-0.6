@@ -5,7 +5,9 @@
 
 #include <engine/server/db/db_async.h>
 
+#include <deque>
 #include <functional>
+#include <set>
 
 class CGS;
 class CGuildHouse;
@@ -259,19 +261,45 @@ public:
 		CGS* GS() const;
 		CGuild* m_pGuild {};
 		BigInt m_Value {};
+		BigInt m_Confirmed {};
+		BigInt m_ProgressionCost {};
+		BigInt m_UncertainDelta {};
+		BigInt m_UncertainExpected {};
+		std::deque<BigInt> m_PendingDeltas {};
+		std::deque<std::function<void()>> m_PendingProgressions {};
+		Db::CRequest m_ChangeRequest {};
+		SGuildRetry m_ChangeRetry {};
+		uint64_t m_StateVersion {};
+		BigInt m_InFlightDelta {};
+		bool m_ChangeInFlight {};
+		bool m_ChangeRetryPending {};
+		bool m_ProgressionInFlight {};
+		bool m_NeedsReconcile {};
+		bool m_HasUncertainDelta {};
 
 	public:
 		CBank(const BigInt& Value, CGuild* pGuild)
-			: m_pGuild(pGuild), m_Value(Value) {}
+			: m_pGuild(pGuild), m_Value(Value), m_Confirmed(Value) {}
+		~CBank() { m_ChangeRequest.Cancel(); }
 
 		const BigInt& Get() const { return m_Value; }
-		void SetValue(const BigInt& Value) { m_Value = Value; }
+		uint64_t GetStateVersion() const { return m_StateVersion; }
+		BigInt GetAvailable() const;
+		void SetValue(const BigInt& Value);
 
 		void Add(const BigInt& Value);
 		[[nodiscard]] bool Spend(const BigInt& Value);
-	
+		[[nodiscard]] bool ReserveProgression(const BigInt& Cost);
+		bool IsProgressionBusy() const { return m_ProgressionInFlight || !m_PendingProgressions.empty(); }
+		void QueueProgression(std::function<void()> Start);
+		void CompleteProgression(bool Success, const BigInt& NewBank, bool Reconcile = false);
+		void TickRetry();
+
 	private:
-		void Save() const;
+		void QueueDelta(const BigInt& Delta);
+		void SendNextDelta();
+		void RunNextProgression();
+		void Recalculate();
 	};
 
 	/* -------------------------------------
@@ -337,6 +365,8 @@ public:
 		std::deque<class CRank*> m_aRanks {};
 		CGuild* m_pGuild {};
 		Db::CRequest m_LoadRequest {};
+		uint64_t m_LoadGeneration {};
+		std::set<std::string> m_PendingRankNames {};
 
 	public:
 		CRanksManager() = delete;
@@ -351,9 +381,12 @@ public:
 		void Add(const std::string& Rank, int ClientID = -1);
 		[[nodiscard]] GuildResult Remove(const std::string& Rank);
 		void UpdateDefaultRank();
-		void ReloadFromDatabaseAsync(GuildRankIdentifier DefaultID, std::string MembersJson, std::function<void(bool)> Callback);
+		void ReloadFromDatabaseAsync(GuildRankIdentifier DefaultID, std::string MembersJson,
+			std::function<void(bool)> Callback);
 
 	private:
+		void AddRank(const std::string& Rank, int ClientID, int Attempts);
+		void FinishRankAdd(const std::string& Rank, int ClientID, GuildResult Result);
 		void ClearRanks();
 		void LoadRanks(Db::CResultSet& Result, GuildRankIdentifier DefaultID);
 	};
@@ -400,6 +433,10 @@ public:
 		CRequestsManager* m_pRequests {};
 		MembersContainer m_apMembers {};
 		bool m_UpdatingMembers {};
+		mutable Db::CRequest m_SaveRequest {};
+		mutable SGuildRetry m_SaveRetry {};
+		mutable bool m_SaveInFlight {};
+		mutable bool m_SaveDirty {};
 
 	public:
 		CMembersManager(CGuild* pGuild, const std::string& JsonMembers);
@@ -418,11 +455,14 @@ public:
 		[[nodiscard]] GuildResult Kick(int AccountID);
 		void ResetDeposits();
 		void Save() const;
+		bool IsSavePending() const { return m_SaveInFlight || m_SaveDirty; }
+		void TickSaveRetry() const;
 
 		void ReloadMembers(const std::string& JsonMembers);
 
 	private:
 		void Init(const std::string& JsonMembers);
+		void StartSave() const;
 	};
 
 	/* -------------------------------------
@@ -492,6 +532,14 @@ private:
 	bool m_PvPEnabled {};
 	bool m_Ready {};
 	bool m_LoadFailed {};
+	// Member ids from the row while ranks load, before the member cache is ready.
+	std::set<int> m_LoadingMemberIDs {};
+	bool m_ReconcilePending {};
+	bool m_ReconcileInFlight {};
+	uint64_t m_ReconcileGeneration {};
+	uint64_t m_ReconcileInFlightGeneration {};
+	SGuildRetry m_ReconcileRetry {};
+	Db::CRequest m_ReconcileRequest {};
 	std::shared_ptr<SGuildAsyncLifetime> m_pLifetime { std::make_shared<SGuildAsyncLifetime>() };
 
 public:
@@ -502,6 +550,7 @@ public:
 	// node, so an answer delivered after the guild was deleted stops first.
 	std::weak_ptr<SGuildAsyncLifetime> GetLifetime() const { return m_pLifetime; }
 	void TickBackgroundLoads();
+	void ReconcileFromDatabase();
 
 	static CGuild* CreateElement(const GuildIdentifier& ID)
 	{
@@ -633,6 +682,10 @@ public:
 
 	// Check if an account is a member of the guild
 	static bool IsAccountMemberGuild(int AccountID);
+
+private:
+	void CancelReconcile();
+	void StartReconcile();
 };
 
 #endif
