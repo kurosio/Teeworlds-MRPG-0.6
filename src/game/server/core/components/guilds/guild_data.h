@@ -134,6 +134,13 @@ enum class GuildResult : int
 	MEMBER_SUCCESSFUL                    // Member operation successful
 };
 
+// Fields of one guild member changed by a local operation.
+enum GuildMemberChange
+{
+	GUILD_MEMBER_CHANGE_RANK = 1 << 0,
+	GUILD_MEMBER_CHANGE_DEPOSIT = 1 << 1,
+};
+
 // Enum for guild upgrade types
 enum class GuildUpgrade : size_t
 {
@@ -371,6 +378,7 @@ public:
 			int m_ClientID {};
 			SGuildRetry m_Retry {};
 			Db::CRequest m_Request {};
+			int m_MissingChecks {};
 			bool m_InFlight {};
 		};
 		CGS* GS() const;
@@ -451,7 +459,7 @@ public:
 		{
 			GuildRankIdentifier m_RankID {};
 			std::string m_Deposit {};
-			uint64_t m_Sequence {};
+			int m_Fields {};
 			bool m_Removed {};
 		};
 		friend class CMember;
@@ -463,7 +471,7 @@ public:
 		mutable Db::CRequest m_SaveRequest {};
 		mutable SGuildRetry m_SaveRetry {};
 		mutable std::map<int, SPendingMember> m_PendingMembers {};
-		mutable uint64_t m_ChangeSequence {};
+		mutable std::map<int, SPendingMember> m_SavingMembers {};
 		mutable bool m_SaveInFlight {};
 		mutable bool m_SaveDirty {};
 
@@ -484,14 +492,15 @@ public:
 		[[nodiscard]] GuildResult Kick(int AccountID);
 		void ResetDeposits();
 		void Save() const;
-		bool IsSavePending() const { return m_SaveInFlight || m_SaveDirty || !m_PendingMembers.empty(); }
+		bool IsSavePending() const { return m_SaveInFlight || m_SaveDirty || !m_PendingMembers.empty() || !m_SavingMembers.empty(); }
 		void TickSaveRetry() const;
 
 		void ReloadMembers(const std::string& JsonMembers);
 
 	private:
 		void Init(const std::string& JsonMembers);
-		void MarkMemberChanged(int AccountID) const;
+		void MarkMemberChanged(int AccountID, int Fields) const;
+		void MergeSavingIntoPending() const;
 		void StartSave() const;
 	};
 
