@@ -22,6 +22,7 @@ namespace GuildDb
 		constexpr Db::EKind KIND_GUILDS_BANK_OPS = Db::KindOfTable(TW_GUILDS_BANK_OPS_TABLE);
 		constexpr int s_SchemaCreateAttempts = 3;
 		constexpr int s_MySqlTableExistsError = 1050;
+		constexpr int s_MySqlDuplicateColumnError = 1060;
 		constexpr Db::EKind KIND_GUILDS_HOUSES = Db::KindOfTable(TW_GUILDS_HOUSES);
 		constexpr Db::EKind KIND_GUILDS_HISTORY = Db::KindOfTable(TW_GUILDS_HISTORY_TABLE);
 		constexpr Db::EKind KIND_GUILDS_RANKS = Db::KindOfTable(TW_GUILDS_RANKS_TABLE);
@@ -76,6 +77,13 @@ namespace GuildDb
 					const SMemberUpdate& Change = *It->second;
 					if(Change.m_Removed)
 						continue;
+					if(Change.m_Joined)
+					{
+						// A join only adds a missing member. An existing row wins.
+						Merged.push_back(Member);
+						Applied.insert(AccountID);
+						continue;
+					}
 
 					nlohmann::json Updated = Member;
 					if(Change.m_RankChanged)
@@ -85,9 +93,10 @@ namespace GuildDb
 					Merged.push_back(std::move(Updated));
 					Applied.insert(AccountID);
 				}
+				// Only a join may add a member that is missing from the locked row.
 				for(const auto& Change : Changes)
 				{
-					if(Change.m_Removed || Applied.contains(Change.m_AccountID))
+					if(Change.m_Removed || !Change.m_Joined || Applied.contains(Change.m_AccountID))
 						continue;
 					nlohmann::json Member;
 					Member["id"] = Change.m_AccountID;
@@ -106,6 +115,25 @@ namespace GuildDb
 			}
 		}
 
+		bool RunSchemaQuery(const char* pSql, int IgnoredErrorCode, const char* pWhat)
+		{
+			for(int Attempt = 0; Attempt < s_SchemaCreateAttempts; ++Attempt)
+			{
+				auto Result = Db::Query(KIND_GUILDS_BANK_OPS, pSql).Result();
+				if(Result.Ok() || (IgnoredErrorCode != 0 && Result.Error().m_Code == IgnoredErrorCode))
+					return true;
+
+				const bool Retryable = Db::IsDeadlockError(Result.Error().m_Code, Result.Error().m_SqlState) ||
+					Db::IsLockWaitTimeoutError(Result.Error().m_Code, Result.Error().m_SqlState);
+				if(!Retryable || Attempt + 1 >= s_SchemaCreateAttempts)
+				{
+					dbg_msg("guild", "failed to initialize the %s: %s", pWhat, Result.Error().ToString().c_str());
+					return false;
+				}
+				std::this_thread::sleep_for(std::chrono::milliseconds(100));
+			}
+			return false;
+		}
 	}
 
 	bool InitSchema()
@@ -115,25 +143,19 @@ namespace GuildDb
 			"`ID` bigint(20) NOT NULL AUTO_INCREMENT,"
 			"`GuildID` int(11) NOT NULL,"
 			"`OpID` varchar(64) NOT NULL,"
+			"`CreatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,"
 			"PRIMARY KEY (`ID`),"
 			"UNIQUE KEY `UQ_GuildBankOp` (`GuildID`,`OpID`)"
 				") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci";
-		for(int Attempt = 0; Attempt < s_SchemaCreateAttempts; ++Attempt)
-		{
-			auto Result = Db::Query(KIND_GUILDS_BANK_OPS, pCreateSql).Result();
-			if(Result.Ok() || Result.Error().m_Code == s_MySqlTableExistsError)
-				return true;
+		if(!RunSchemaQuery(pCreateSql, s_MySqlTableExistsError, "guild bank operation table"))
+			return false;
 
-			const bool Retryable = Db::IsDeadlockError(Result.Error().m_Code, Result.Error().m_SqlState) ||
-				Db::IsLockWaitTimeoutError(Result.Error().m_Code, Result.Error().m_SqlState);
-			if(!Retryable || Attempt + 1 >= s_SchemaCreateAttempts)
-			{
-				dbg_msg("guild", "failed to initialize the guild bank operation table: %s", Result.Error().ToString().c_str());
-				return false;
-			}
-			std::this_thread::sleep_for(std::chrono::milliseconds(100));
-		}
-		return false;
+		// Existing tables may predate CreatedAt. Adding it is safe to repeat:
+		// the new table or a second server reports a duplicate column.
+		const char* pAlterSql =
+			"ALTER TABLE `tw_guilds_bank_ops` "
+			"ADD COLUMN `CreatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP";
+		return RunSchemaQuery(pAlterSql, s_MySqlDuplicateColumnError, "guild bank operation timestamp");
 	}
 
 	// ---------------------------------------------------------------------------
@@ -257,7 +279,10 @@ namespace GuildDb
 		const std::string OpIDText(OpID);
 		const std::string ExpectedText(ExpectedBank);
 		const std::string DeltaText(Delta);
-		return Db::Transaction(KIND_GUILDS, [GuildID, OpIDText, ExpectedText, DeltaText, pNewBank, pApplied](Db::CTransaction& Tx)
+		const std::string TrimSql = fmt_default(
+			"DELETE FROM tw_guilds_bank_ops WHERE GuildID = ? AND CreatedAt < NOW() - INTERVAL {} SECOND",
+			GUILD_BANK_OP_RETENTION_SECONDS);
+		return Db::Transaction(KIND_GUILDS, [GuildID, OpIDText, ExpectedText, DeltaText, TrimSql, pNewBank, pApplied](Db::CTransaction& Tx)
 		{
 			// Lock the guild row first. Every bank change for this guild takes this
 			// lock before reading the operation table, so two servers serialize and
@@ -314,11 +339,15 @@ namespace GuildDb
 					return false;
 			}
 
-			// Operation IDs are never pruned while the guild exists, so a retry on
-			// any server can never miss this operation and apply it twice.
 			auto RecordedOp = Tx.Execute("INSERT INTO tw_guilds_bank_ops (GuildID, OpID) VALUES (?, ?)",
 				Db::Bind(GuildID, OpIDText));
 			if(!RecordedOp.Ok())
+				return false;
+
+			// Delete old operation IDs only after every server must have stopped
+			// retrying, so no late retry can miss its recorded ID.
+			auto Trimmed = Tx.Execute(TrimSql, Db::Bind(GuildID));
+			if(!Trimmed.Ok())
 				return false;
 
 			if(pNewBank)

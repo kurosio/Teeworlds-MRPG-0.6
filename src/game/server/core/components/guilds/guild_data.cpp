@@ -774,6 +774,21 @@ void CGuild::CBank::TickRetry()
 		SendNextDelta();
 }
 
+bool CGuild::CBank::IsExpired(const SDelta& Pending) const
+{
+	return Pending.m_RetryDeadline > 0 && Instance::Server()->Tick() >= Pending.m_RetryDeadline;
+}
+
+void CGuild::CBank::ReconcileExpiredDelta()
+{
+	dbg_msg("guild", "bank operation for guild %d expired; reconciling the bank", m_pGuild->GetID());
+	m_ChangeRetryPending = false;
+	m_ChangeRetry.Start(Instance::Server()->Tick());
+	m_NeedsReconcile = true;
+	Recalculate();
+	m_pGuild->ReconcileFromDatabase();
+}
+
 void CGuild::CBank::SendNextDelta()
 {
 	if(m_ProgressionInFlight || m_NeedsReconcile)
@@ -786,10 +801,18 @@ void CGuild::CBank::SendNextDelta()
 		RunNextProgression();
 		return;
 	}
+	if(IsExpired(m_PendingDeltas.front()))
+	{
+		m_PendingDeltas.pop_front();
+		ReconcileExpiredDelta();
+		return;
+	}
 
 	m_ChangeInFlight = true;
-	const SDelta Pending = std::move(m_PendingDeltas.front());
+	SDelta Pending = std::move(m_PendingDeltas.front());
 	m_PendingDeltas.pop_front();
+	if(Pending.m_RetryDeadline == 0)
+		Pending.m_RetryDeadline = Instance::Server()->Tick() + (int64_t)Instance::Server()->TickSpeed() * GUILD_BANK_RETRY_MAX_SECONDS;
 	m_InFlightDelta = Pending.m_Delta;
 	const BigInt Expected = m_Confirmed;
 	auto pNewBank = std::make_shared<std::string>();
@@ -805,6 +828,11 @@ void CGuild::CBank::SendNextDelta()
 		m_InFlightDelta = 0;
 		if(!Result.Ok() || !pNewBank || pNewBank->empty())
 		{
+			if(IsExpired(Pending))
+			{
+				ReconcileExpiredDelta();
+				return;
+			}
 			// The answer is unknown or failed. Keep the operation ID and retry the
 			// same operation: the database applies it at most once.
 			m_ChangeRetryPending = true;
@@ -840,6 +868,11 @@ void CGuild::CBank::SendNextDelta()
 			m_ChangeRetry.Start(Instance::Server()->Tick());
 			Recalculate();
 			SendNextDelta();
+			return;
+		}
+		if(IsExpired(Pending))
+		{
+			ReconcileExpiredDelta();
 			return;
 		}
 		// Retry the same operation on top of the value another server wrote.
@@ -1594,7 +1627,7 @@ GuildResult CGuild::CMembersManager::Join(int AccountID)
 
 	// Create a new guild member data and add it to the guild members map
 	m_apMembers[AccountID] = new CMember(m_pGuild, AccountID, m_pGuild->GetRanks()->GetDefaultRank());
-	MarkMemberChanged(AccountID, GUILD_MEMBER_CHANGE_RANK | GUILD_MEMBER_CHANGE_DEPOSIT);
+	MarkMemberChanged(AccountID, GUILD_MEMBER_CHANGE_RANK | GUILD_MEMBER_CHANGE_DEPOSIT | GUILD_MEMBER_CHANGE_JOIN);
 
 	// Reinitialize the guild for the player if they are online
 	if(CPlayer* pPlayer = GS()->GetPlayerByUserID(AccountID))
@@ -1764,7 +1797,7 @@ void CGuild::CMembersManager::MarkMemberChanged(int AccountID, int Fields) const
 {
 	// A missing member records a removal. Otherwise only the fields changed by
 	// this operation are marked, so another server can merge different fields
-	// of the same member.
+	// of the same member. Callers that create a member also set the join flag.
 	const auto It = m_apMembers.find(AccountID);
 	if(It == m_apMembers.end())
 	{
@@ -1833,6 +1866,7 @@ void CGuild::CMembersManager::StartSave() const
 		Changes.push_back({ AccountID, Pending.m_RankID, Pending.m_Deposit,
 			(Pending.m_Fields & GUILD_MEMBER_CHANGE_RANK) != 0,
 			(Pending.m_Fields & GUILD_MEMBER_CHANGE_DEPOSIT) != 0,
+			(Pending.m_Fields & GUILD_MEMBER_CHANGE_JOIN) != 0,
 			Pending.m_Removed });
 	}
 

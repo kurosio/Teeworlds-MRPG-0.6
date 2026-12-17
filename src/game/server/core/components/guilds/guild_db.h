@@ -12,6 +12,7 @@ namespace GuildDb
 		std::string m_Deposit {};
 		bool m_RankChanged {};
 		bool m_DepositChanged {};
+		bool m_Joined {};
 		bool m_Removed {};
 	};
 
@@ -51,8 +52,8 @@ namespace GuildDb
 	// current balance. ExpectedBank only makes the first application wait for a
 	// settled row: a different bank value means another server changed the row,
 	// and the caller retries the same operation with the returned value.
-	// Operation IDs are never deleted while the guild exists, so a slow retry on
-	// any server can never miss one and apply the change twice.
+	// Operation IDs are pruned only after the retry limit plus a margin longer
+	// than the SQL timeout, so no server can still retry a deleted ID.
 	// pNewBank receives the row's bank value and pApplied says whether Delta is
 	// part of it. A negative result is reported as not applied.
 	Db::CRequest ChangeBank(int GuildID, std::string_view OpID, std::string_view ExpectedBank, std::string_view Delta,
@@ -60,8 +61,8 @@ namespace GuildDb
 	Db::CRequest SaveLogFlag(int GuildID, int LogFlag);
 	Db::CRequest SavePvPEnabled(int GuildID, bool Enabled);
 	// Applies only the changed fields of each listed member inside one locked
-	// guild row, so two servers changing different members or different fields
-	// of the same member keep both changes.
+	// guild row. A join adds a missing member only, and an update changes an
+	// existing member only, so a stale update cannot recreate a kicked member.
 	Db::CRequest SaveMemberChanges(int GuildID, int DefaultRankID, std::vector<SMemberUpdate> Changes);
 
 	// --- tw_guilds_bank_ops -------------------------------------------------

@@ -103,6 +103,11 @@ enum GuildMisc
 	GUILD_RENT_DAYS_DEFAULT = 3,           // Default rent duration for a guild
 };
 
+// A bank operation retries for at most this long, then the bank is reconciled.
+inline constexpr int GUILD_BANK_RETRY_MAX_SECONDS = 24 * 60 * 60;
+// Operation IDs outlive the retry limit by a margin longer than the SQL timeout.
+inline constexpr int GUILD_BANK_OP_RETENTION_SECONDS = GUILD_BANK_RETRY_MAX_SECONDS + 60 * 60;
+
 // The rank every guild is created with
 inline constexpr const char* DEFAULT_GUILD_RANK_NAME = "Newbie";
 
@@ -139,6 +144,7 @@ enum GuildMemberChange
 {
 	GUILD_MEMBER_CHANGE_RANK = 1 << 0,
 	GUILD_MEMBER_CHANGE_DEPOSIT = 1 << 1,
+	GUILD_MEMBER_CHANGE_JOIN = 1 << 2,
 };
 
 // Enum for guild upgrade types
@@ -270,6 +276,7 @@ public:
 		{
 			BigInt m_Delta {};
 			std::string m_OpID {};
+			int64_t m_RetryDeadline {};
 		};
 
 		CGS* GS() const;
@@ -307,8 +314,10 @@ public:
 		void TickRetry();
 
 	private:
+		bool IsExpired(const SDelta& Pending) const;
 		void QueueDelta(const BigInt& Delta);
 		void SendNextDelta();
+		void ReconcileExpiredDelta();
 		void RunNextProgression();
 		void Recalculate();
 	};
