@@ -397,6 +397,7 @@ public:
 	using RankContainer = std::deque<class CRank*>;
 	class CRanksManager
 	{
+		using RankCreateCallback = std::function<void(bool, GuildRankIdentifier, const std::string&, int64_t)>;
 		struct SRankCheck
 		{
 			std::string m_Rank {};
@@ -406,6 +407,7 @@ public:
 			Db::CRequest m_Request {};
 			int m_MissingChecks {};
 			bool m_InFlight {};
+			RankCreateCallback m_OnCreated {};
 		};
 		CGS* GS() const;
 		CRank* m_pDefaultRank {};
@@ -434,9 +436,10 @@ public:
 			std::function<void(bool)> Callback);
 
 	private:
-		void AddRank(const std::string& Rank, int ClientID, int Attempts);
+		void AddRank(const std::string& Rank, int ClientID, int Attempts, RankCreateCallback OnCreated = {});
+		void FailRankAdd(const std::string& Rank, int ClientID, const RankCreateCallback& OnCreated);
 		void FinishRankAdd(const std::string& Rank, int ClientID, GuildResult Result, const char* pDisplayRank = nullptr);
-		void StartRankCheck(const std::string& Rank, int ClientID, int RankID);
+		void StartRankCheck(const std::string& Rank, int ClientID, int RankID, RankCreateCallback OnCreated = {});
 		void CheckRankCreated(const std::shared_ptr<SRankCheck>& pCheck);
 		void CompleteRankAdd(GuildIdentifier GuildID, GuildRankIdentifier RankID, const std::string& Rank,
 			int64_t Rights, const std::string& PendingRank, int ClientID, bool DeleteCreatedRank);
@@ -489,6 +492,7 @@ public:
 			bool m_Removed {};
 		};
 		friend class CMember;
+		friend class CRanksManager;
 		CGS* GS() const;
 		CGuild* m_pGuild {};
 		CRequestsManager* m_pRequests {};

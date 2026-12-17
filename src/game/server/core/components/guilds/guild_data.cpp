@@ -225,7 +225,7 @@ void CGuild::InitAsync(const std::string& Name, const std::string& JsonMembers, 
 	m_pRanks->ReloadFromDatabaseAsync(DefaultRankID, JsonMembers,
 		[this, OnComplete = std::move(OnComplete)](bool Success) mutable
 		{
-			if(!Success)
+			if(!Success || !m_pRanks || !m_pRanks->GetDefaultRank())
 			{
 				m_LoadFailed = true;
 				dbg_msg("guild", "failed to load ranks for guild %d", m_ID);
@@ -280,7 +280,7 @@ void CGuild::ReloadFromRowAsync(const Db::CResultSet& Result, std::function<void
 	m_pRanks->ReloadFromDatabaseAsync(DefaultRankID, Members,
 		[this, OnComplete = std::move(OnComplete), WasReady](bool Success) mutable
 		{
-			if(!Success)
+			if(!Success || !m_pRanks || !m_pRanks->GetDefaultRank())
 			{
 				// The old ranks and members were not replaced. Keep serving them
 				// and let the manager retry the read.
@@ -1177,6 +1177,48 @@ void CGuild::CRanksManager::ReloadFromDatabaseAsync(GuildRankIdentifier DefaultI
 			return;
 		}
 
+		if(!Ranks.HasRows())
+		{
+			// A guild without rank rows cannot become ready until a default rank exists.
+			// Keep any existing cache intact until creation finishes.
+			AddRank(DEFAULT_GUILD_RANK_NAME, -1, 0,
+				[this, DefaultID, MembersJson = std::move(MembersJson), Callback = std::move(Callback),
+				Lifetime, Generation](bool Created, GuildRankIdentifier RankID, const std::string& RankName, int64_t Rights) mutable
+			{
+				if(!SGuildAsyncLifetime::Alive(Lifetime) || Generation != m_LoadGeneration)
+					return;
+
+				std::map<int, std::pair<GuildRankIdentifier, BigInt>> PendingMembers;
+				if(!Created || !ParseMembers(MembersJson, PendingMembers) || m_pGuild->GetMembers()->IsSavePending())
+				{
+					if(Callback)
+						Callback(false);
+					return;
+				}
+
+				ClearRanks();
+				m_pDefaultRank = m_aRanks.emplace_back(new CRank(RankID, std::string(RankName), Rights, m_pGuild));
+				m_pGuild->GetMembers()->ReloadMembers(MembersJson);
+				UpdateDefaultRank();
+				dbg_msg("guild", "created default rank '%s' (%d) for guild %d", RankName.c_str(), RankID, m_pGuild->GetID());
+				if(Callback)
+					Callback(true);
+
+				bool PersistRepaired = (DefaultID != RankID);
+				for(const auto& [AccountID, Data] : PendingMembers)
+				{
+					if(Data.first != RankID)
+					{
+						m_pGuild->GetMembers()->MarkMemberChanged(AccountID, GUILD_MEMBER_CHANGE_RANK);
+						PersistRepaired = true;
+					}
+				}
+				if(PersistRepaired)
+					m_pGuild->GetMembers()->Save();
+			});
+			return;
+		}
+
 		ClearRanks();
 		LoadRanks(Ranks, DefaultID);
 		if(!m_pDefaultRank && !m_aRanks.empty())
@@ -1191,34 +1233,18 @@ void CGuild::CRanksManager::ReloadFromDatabaseAsync(GuildRankIdentifier DefaultI
 
 void CGuild::CRanksManager::UpdateDefaultRank()
 {
-	// check if there is already a default rank
-	if(m_pDefaultRank)
-		return;
-
-	// A guild without ranks is old data: it is repaired once, in the background.
-	// Add() is asynchronous, so the new rank cannot be used here yet; the answer of
-	// Add() gives it to the members that have none.
-	if(m_aRanks.empty())
+	if(!m_pDefaultRank)
 	{
-		Add(DEFAULT_GUILD_RANK_NAME, -1);
-		return;
+		if(m_aRanks.empty())
+			return;
+		m_pDefaultRank = m_aRanks.front();
 	}
 
-	// the first rank of the guild is the default one
-	m_pDefaultRank = m_aRanks.front();
-
-	// A guild row that names no default rank leaves its members without a rank until
-	// here. Give them the default rank, then write the row with the resolved rank ids.
-	bool Repaired = false;
-	for(const auto& pIterMember : m_pGuild->GetMembers()->GetContainer())
+	for(const auto& [AccountID, pMember] : m_pGuild->GetMembers()->GetContainer())
 	{
-		const auto pMember = pIterMember.second;
 		if(!pMember->GetRank())
-			Repaired |= pMember->SetRank(m_pDefaultRank);
+			pMember->ReloadData(m_pDefaultRank, pMember->GetDeposit());
 	}
-
-	if(Repaired)
-		m_pGuild->GetMembers()->Save();
 }
 
 void CGuild::CRanksManager::Add(const std::string& Rank, int ClientID)
@@ -1249,6 +1275,14 @@ void CGuild::CRanksManager::Add(const std::string& Rank, int ClientID)
 	AddRank(Rank, ClientID, 0);
 }
 
+void CGuild::CRanksManager::FailRankAdd(const std::string& Rank, int ClientID, const RankCreateCallback& OnCreated)
+{
+	if(OnCreated)
+		OnCreated(false, 0, {}, 0);
+	else
+		FinishRankAdd(Rank, ClientID, GuildResult::MEMBER_UNDEFINED_ERROR);
+}
+
 void CGuild::CRanksManager::FinishRankAdd(const std::string& Rank, int ClientID, GuildResult Result, const char* pDisplayRank)
 {
 	m_PendingRankNames.erase(Rank);
@@ -1256,17 +1290,20 @@ void CGuild::CRanksManager::FinishRankAdd(const std::string& Rank, int ClientID,
 	ReportRankAddResult(GS(), ClientID, DisplayRank, Result);
 }
 
-void CGuild::CRanksManager::AddRank(const std::string& Rank, int ClientID, int Attempts)
+void CGuild::CRanksManager::AddRank(const std::string& Rank, int ClientID, int Attempts, RankCreateCallback OnCreated)
 {
-	if(Get(Rank))
+	if(!OnCreated)
 	{
-		FinishRankAdd(Rank, ClientID, GuildResult::RANK_ADD_ALREADY_EXISTS);
-		return;
-	}
-	if((int)m_aRanks.size() >= GUILD_RANKS_MAX_COUNT)
-	{
-		FinishRankAdd(Rank, ClientID, GuildResult::RANK_ADD_LIMIT_HAS_REACHED);
-		return;
+		if(Get(Rank))
+		{
+			FinishRankAdd(Rank, ClientID, GuildResult::RANK_ADD_ALREADY_EXISTS);
+			return;
+		}
+		if((int)m_aRanks.size() >= GUILD_RANKS_MAX_COUNT)
+		{
+			FinishRankAdd(Rank, ClientID, GuildResult::RANK_ADD_LIMIT_HAS_REACHED);
+			return;
+		}
 	}
 
 	const auto Lifetime = m_pGuild->GetLifetime();
@@ -1274,7 +1311,7 @@ void CGuild::CRanksManager::AddRank(const std::string& Rank, int ClientID, int A
 
 	// the rank gets the next free id, which is read before the rank is written
 	GuildDb::ReadNextRankID()
-		.Then([this, Lifetime, GuildID, Rank, ClientID, Attempts](Db::CResultSet&& NextRank)
+		.Then([this, Lifetime, GuildID, Rank, ClientID, Attempts, OnCreated = std::move(OnCreated)](Db::CResultSet&& NextRank) mutable
 	{
 		if(!SGuildAsyncLifetime::Alive(Lifetime))
 			return;
@@ -1282,14 +1319,14 @@ void CGuild::CRanksManager::AddRank(const std::string& Rank, int ClientID, int A
 		if(!NextRank.Ok() || !NextRank.HasRows() || NextRank.GetInt("NextID") <= 0)
 		{
 			dbg_msg("guild", "failed to read next rank id for guild %d", GuildID);
-			FinishRankAdd(Rank, ClientID, GuildResult::MEMBER_UNDEFINED_ERROR);
+			FailRankAdd(Rank, ClientID, OnCreated);
 			return;
 		}
 
 		const int InitID = NextRank.GetInt("NextID");
 
 		GuildDb::CreateRank(InitID, static_cast<int64_t>(RANKFLAG_RIGHT_DEFAULT), GuildID, Rank)
-			.Then([this, Lifetime, GuildID, Rank, ClientID, InitID, Attempts](Db::CResultSet&& Result)
+			.Then([this, Lifetime, GuildID, Rank, ClientID, InitID, Attempts, OnCreated = std::move(OnCreated)](Db::CResultSet&& Result) mutable
 		{
 			if(!SGuildAsyncLifetime::Alive(Lifetime))
 				return;
@@ -1302,37 +1339,43 @@ void CGuild::CRanksManager::AddRank(const std::string& Rank, int ClientID, int A
 				{
 					if(Attempts + 1 < s_RankCreateIdAttempts)
 					{
-						AddRank(Rank, ClientID, Attempts + 1);
+						AddRank(Rank, ClientID, Attempts + 1, std::move(OnCreated));
 						return;
 					}
 					dbg_msg("guild", "failed to create rank for guild %d", GuildID);
-					FinishRankAdd(Rank, ClientID, GuildResult::MEMBER_UNDEFINED_ERROR);
+					FailRankAdd(Rank, ClientID, OnCreated);
 					return;
 				}
 
 				// A timeout or connection error can arrive after the insert
 				// committed. Check the row before reporting failure.
 				dbg_msg("guild", "rank creation for guild %d returned an error; checking whether it committed", GuildID);
-				StartRankCheck(Rank, ClientID, InitID);
+				StartRankCheck(Rank, ClientID, InitID, std::move(OnCreated));
 				return;
 			}
 			if(!Result.Changed())
 			{
-				FinishRankAdd(Rank, ClientID, GuildResult::MEMBER_UNDEFINED_ERROR);
+				FailRankAdd(Rank, ClientID, OnCreated);
 				return;
 			}
 
+			if(OnCreated)
+			{
+				OnCreated(true, InitID, Rank, RANKFLAG_RIGHT_DEFAULT);
+				return;
+			}
 			CompleteRankAdd(GuildID, InitID, Rank, RANKFLAG_RIGHT_DEFAULT, Rank, ClientID, true);
 		});
 	});
 }
 
-void CGuild::CRanksManager::StartRankCheck(const std::string& Rank, int ClientID, int RankID)
+void CGuild::CRanksManager::StartRankCheck(const std::string& Rank, int ClientID, int RankID, RankCreateCallback OnCreated)
 {
 	auto pCheck = std::make_shared<SRankCheck>();
 	pCheck->m_Rank = Rank;
 	pCheck->m_ClientID = ClientID;
 	pCheck->m_RankID = RankID;
+	pCheck->m_OnCreated = std::move(OnCreated);
 	pCheck->m_Retry.Start(Instance::Server()->Tick());
 	m_PendingRankChecks.push_back(pCheck);
 	CheckRankCreated(pCheck);
@@ -1410,11 +1453,16 @@ void CGuild::CRanksManager::CheckRankCreated(const std::shared_ptr<SRankCheck>& 
 
 			RemovePendingCheck();
 			dbg_msg("guild", "rank creation for guild %d did not commit", GuildID);
-			FinishRankAdd(pCheck->m_Rank, pCheck->m_ClientID, GuildResult::MEMBER_UNDEFINED_ERROR);
+			FailRankAdd(pCheck->m_Rank, pCheck->m_ClientID, pCheck->m_OnCreated);
 			return;
 		}
 
 		RemovePendingCheck();
+		if(pCheck->m_OnCreated)
+		{
+			pCheck->m_OnCreated(true, FoundID, FoundName, FoundRights);
+			return;
+		}
 		CompleteRankAdd(GuildID, FoundID, FoundName, FoundRights, pCheck->m_Rank, pCheck->m_ClientID, FoundByID);
 	});
 }
@@ -1424,7 +1472,8 @@ void CGuild::CRanksManager::TickRankCheckRetry()
 	if(m_PendingRankChecks.empty())
 		return;
 	const int64_t Tick = Instance::Server()->Tick();
-	for(const auto& pCheck : m_PendingRankChecks)
+	const auto Checks = m_PendingRankChecks;
+	for(const auto& pCheck : Checks)
 	{
 		if(!pCheck->m_InFlight && pCheck->m_Retry.Due(Tick))
 			CheckRankCreated(pCheck);
@@ -1513,7 +1562,8 @@ GuildResult CGuild::CRanksManager::Remove(const std::string& Rank)
 	// update member ranks
 	for(auto& pMember : m_pGuild->GetMembers()->GetContainer())
 	{
-		if(pRank->GetID() == pMember.second->GetRank()->GetID())
+		const CRank* pMemberRank = pMember.second->GetRank();
+		if(pMemberRank ? (pRank->GetID() == pMemberRank->GetID()) : (m_pDefaultRank != nullptr))
 		{
 			bool Status = pMember.second->SetRank(m_pDefaultRank);
 			dbg_assert(Status, "guild cannot set a default rank for member");
@@ -1977,7 +2027,8 @@ void CGuild::CMembersManager::StartSave() const
 
 	m_SaveInFlight = true;
 	m_SaveDirty = false;
-	const int WorldID = GS()->GetWorldID();
+	CGS* pGS = GS();
+	const int WorldID = pGS ? pGS->GetWorldID() : INITIALIZER_WORLD_ID;
 	const GuildIdentifier GuildID = m_pGuild->GetID();
 	m_SaveRequest = GuildDb::SaveMemberChanges(GuildID, pDefaultRank->GetID(), std::move(Changes));
 	m_SaveRequest.Then([this, Lifetime = m_pGuild->GetLifetime(), WorldID, GuildID](Db::CResultSet&& Result)

@@ -17,6 +17,12 @@
 
 static constexpr float s_GuildChancePlanting = 0.025f;
 
+static const char* GetMemberRankName(const CGuild::CMember* pMember)
+{
+	const auto* pRank = pMember ? pMember->GetRank() : nullptr;
+	return pRank ? pRank->GetName() : "None";
+}
+
 // Two creations can read the same next id; each reads it again this many times
 // before it gives up.
 static constexpr int s_GuildCreateIdAttempts = 10;
@@ -66,7 +72,12 @@ void CGuildManager::LoadInitialGuilds()
 				pGuild = CGuild::CreateElement(ID);
 
 			QueueGuildLoad(ID);
-			pGuild->InitFromRowAsync(Guilds, [this, ID](bool Success) { FinishPendingGuildLoad(ID, Success, 0, false); });
+			pGuild->InitFromRowAsync(Guilds, [this, ID, Lifetime = m_pLifetime](bool Success)
+			{
+				if(!SGuildAsyncLifetime::Alive(Lifetime))
+					return;
+				FinishPendingGuildLoad(ID, Success, 0, false);
+			});
 		}
 	});
 }
@@ -2328,7 +2339,7 @@ void CGuildManager::ShowMembershipSettings(CPlayer* pPlayer) const
 		const int& UID = pMember->GetAccountID();
 		const char* pNickname = Server()->GetAccountNickname(UID);
 		VList.AddMenu(MENU_GUILD_MEMBER_SELECT, UID, "{}. {~} {~} Deposit: {}",
-			MemberNumber++, pMember->GetRank()->GetName(), pNickname, pMember->GetDeposit());
+			MemberNumber++, GetMemberRankName(pMember), pNickname, pMember->GetDeposit());
 	}
 	VoteWrapper::AddEmptyline(ClientID);
 
@@ -2373,7 +2384,7 @@ void CGuildManager::ShowMembershipEdit(CPlayer* pPlayer, int AccountID) const
 	int ClientID = pPlayer->GetCID();
 	VoteWrapper VTop(ClientID, VWF_ALIGN_TITLE | VWF_SEPARATE | VWF_STYLE_SIMPLE, "Editing member '{~}'", Server()->GetAccountNickname(pMember->GetAccountID()));
 	VTop.Add("Deposit: {}", pMember->GetDeposit());
-	VTop.Add("Rank: {~}", pMember->GetRank()->GetName());
+	VTop.Add("Rank: {~}", GetMemberRankName(pMember));
 	VTop.AddLine();
 	if(!SelfSlot)
 	{
@@ -2391,7 +2402,7 @@ void CGuildManager::ShowMembershipEdit(CPlayer* pPlayer, int AccountID) const
 		VSelector.ReinitNumeralDepthStyles({ {DEPTH_LVL1, DEPTH_LIST_STYLE_BOLD} });
 		for(auto& pRank : pGuild->GetRanks()->GetContainer())
 		{
-			if(pMember->GetRank()->GetID() != pRank->GetID())
+			if(!pMember->GetRank() || pMember->GetRank()->GetID() != pRank->GetID())
 			{
 				VSelector.MarkList().AddOption("GUILD_CHANGE_MEMBER_RANK", MakeAnyList(AccountID, pRank->GetID()), "Change rank to: {~}", pRank->GetName());
 			}
@@ -2663,7 +2674,7 @@ void CGuildManager::ShowFinderDetail(CPlayer* pPlayer, GuildIdentifier ID) const
 	for(auto& pIterMember : pGuild->GetMembers()->GetContainer())
 	{
 		auto pMember = pIterMember.second;
-		VList.Add("{}. {~} {~} Deposit: {}", VList.NextPos(), pMember->GetRank()->GetName(), Server()->GetAccountNickname(pMember->GetAccountID()), pMember->GetDeposit());
+		VList.Add("{}. {~} {~} Deposit: {}", VList.NextPos(), GetMemberRankName(pMember), Server()->GetAccountNickname(pMember->GetAccountID()), pMember->GetDeposit());
 	}
 
 	// buttom send
