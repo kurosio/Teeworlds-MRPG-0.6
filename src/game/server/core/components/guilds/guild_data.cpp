@@ -795,13 +795,7 @@ void CGuild::CBank::SendNextDelta()
 	auto pNewBank = std::make_shared<std::string>();
 	auto pApplied = std::make_shared<bool>(false);
 	const int WorldID = GS()->GetWorldID();
-	std::vector<std::string> PendingOpIDs;
-	PendingOpIDs.reserve(m_PendingDeltas.size() + 1);
-	PendingOpIDs.push_back(Pending.m_OpID);
-	for(const auto& Queued : m_PendingDeltas)
-		PendingOpIDs.push_back(Queued.m_OpID);
-	m_ChangeRequest = GuildDb::ChangeBank(m_pGuild->GetID(), Pending.m_OpID, Expected.to_string(), Pending.m_Delta.to_string(),
-		std::move(PendingOpIDs), pNewBank, pApplied);
+	m_ChangeRequest = GuildDb::ChangeBank(m_pGuild->GetID(), Pending.m_OpID, Expected.to_string(), Pending.m_Delta.to_string(), pNewBank, pApplied);
 	m_ChangeRequest.Then([this, Lifetime = m_pGuild->GetLifetime(), Pending, Expected, WorldID, pNewBank, pApplied](Db::CResultSet&& Result)
 	{
 		if(!SGuildAsyncLifetime::Alive(Lifetime))
@@ -1789,8 +1783,10 @@ void CGuild::CMembersManager::MarkMemberChanged(int AccountID, int Fields) const
 	SPendingMember& Pending = m_PendingMembers[AccountID];
 	Pending.m_Removed = false;
 	Pending.m_Fields |= Fields;
-	Pending.m_RankID = pRank->GetID();
-	Pending.m_Deposit = pMember->GetDeposit().to_string();
+	if(Fields & GUILD_MEMBER_CHANGE_RANK)
+		Pending.m_RankID = pRank->GetID();
+	if(Fields & GUILD_MEMBER_CHANGE_DEPOSIT)
+		Pending.m_Deposit = pMember->GetDeposit().to_string();
 	m_SaveDirty = true;
 }
 

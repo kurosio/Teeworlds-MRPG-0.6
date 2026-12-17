@@ -51,12 +51,12 @@ namespace GuildDb
 	// current balance. ExpectedBank only makes the first application wait for a
 	// settled row: a different bank value means another server changed the row,
 	// and the caller retries the same operation with the returned value.
-	// Operation IDs are pruned by age, and PendingOpIDs lists operations this
-	// server still retries so trimming never removes one of them.
+	// Operation IDs are never deleted while the guild exists, so a slow retry on
+	// any server can never miss one and apply the change twice.
 	// pNewBank receives the row's bank value and pApplied says whether Delta is
 	// part of it. A negative result is reported as not applied.
 	Db::CRequest ChangeBank(int GuildID, std::string_view OpID, std::string_view ExpectedBank, std::string_view Delta,
-		std::vector<std::string> PendingOpIDs, std::shared_ptr<std::string> pNewBank, std::shared_ptr<bool> pApplied);
+		std::shared_ptr<std::string> pNewBank, std::shared_ptr<bool> pApplied);
 	Db::CRequest SaveLogFlag(int GuildID, int LogFlag);
 	Db::CRequest SavePvPEnabled(int GuildID, bool Enabled);
 	// Applies only the changed fields of each listed member inside one locked
