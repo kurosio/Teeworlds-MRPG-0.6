@@ -313,7 +313,21 @@ bool CGuild::Upgrade(GuildUpgrade Type)
 		return false;
 
 	const int Price = GetUpgradePrice(Type);
-	if(m_pBankManager->Spend(Price))
+	if(m_pBankManager->Spend(Price, [this, Lifetime = m_pLifetime, Type]()
+	{
+		if(!SGuildAsyncLifetime::Alive(Lifetime))
+			return;
+
+		auto& Field = m_UpgradesData.getField<int>((size_t)Type);
+		if(Field.m_Value <= 0)
+			return;
+		Field.m_Value -= 1;
+		PublishGuildUpdateAfter(
+			GuildDb::SaveUpgradeField(m_ID, Field.getFieldName(), Field.m_Value),
+			GS()->GetWorldID(), m_ID);
+		m_pLogger->Add(LOGFLAG_UPGRADES_CHANGES, "'%s' upgrade charge was rejected; restored to %d level", Field.getDescription(), Field.m_Value);
+		GS()->ChatGuild(m_ID, "The bank charge failed. '{}' was restored to {} level.", Field.getDescription(), Field.m_Value);
+	}))
 	{
 		pUpgradeField->m_Value += 1;
 		PublishGuildUpdateAfter(
@@ -401,7 +415,20 @@ GuildResult CGuild::BuyHouse(int HouseID)
 		return GuildResult::BUY_HOUSE_ALREADY_PURCHASED;
 
 	// try to buy the house
-	if(GetBankManager()->Spend((*IterHouse)->GetInitialFee()))
+	if(GetBankManager()->Spend((*IterHouse)->GetInitialFee(), [this, Lifetime = m_pLifetime, HouseID]()
+	{
+		if(!SGuildAsyncLifetime::Alive(Lifetime) || !m_pHouse || m_pHouse->GetID() != HouseID)
+			return;
+
+		auto* pHouse = m_pHouse;
+		pHouse->GetDoorManager()->CloseAll();
+		pHouse->UpdateGuild(nullptr);
+		m_pHouse = nullptr;
+		Links::Remove("guild_house", m_ID, HouseID);
+		GuildDb::SaveHouseRentDays(0, HouseID);
+		m_pLogger->Add(LOGFLAG_GUILD_MAIN_CHANGES, "House purchase charge was rejected; the house was released.");
+		GS()->ChatGuild(m_ID, "The house purchase charge failed. The house was released.");
+	}))
 	{
 		// implement the house
 		m_pHouse = *IterHouse;
@@ -720,23 +747,23 @@ void CGuild::CBank::SetValue(const BigInt& Value)
 		SendNextDelta();
 }
 
-void CGuild::CBank::QueueDelta(const BigInt& Delta)
+void CGuild::CBank::QueueDelta(const BigInt& Delta, std::function<void()> OnFailed)
 {
-	m_PendingDeltas.push_back({Delta, MakeBankOperationID()});
-	if(!m_ChangeInFlight && !m_ProgressionInFlight && !m_NeedsReconcile)
+	m_PendingDeltas.push_back({Delta, MakeBankOperationID(), 0, std::move(OnFailed)});
+	if(!m_ChangeInFlight && !m_ProgressionInFlight && !m_NeedsReconcile && !m_ConfirmPending)
 		SendNextDelta();
 }
 
 void CGuild::CBank::QueueProgression(std::function<void()> Start)
 {
 	m_PendingProgressions.push_back(std::move(Start));
-	if(!m_ChangeInFlight && !m_ProgressionInFlight && !m_NeedsReconcile && m_PendingDeltas.empty())
+	if(!m_ChangeInFlight && !m_ProgressionInFlight && !m_NeedsReconcile && !m_ConfirmPending && m_PendingDeltas.empty())
 		RunNextProgression();
 }
 
 void CGuild::CBank::RunNextProgression()
 {
-	if(m_ChangeInFlight || m_ProgressionInFlight || m_NeedsReconcile || !m_PendingDeltas.empty() || m_PendingProgressions.empty())
+	if(m_ChangeInFlight || m_ProgressionInFlight || m_NeedsReconcile || m_ConfirmPending || !m_PendingDeltas.empty() || m_PendingProgressions.empty())
 		return;
 
 	m_ProgressionInFlight = true;
@@ -768,9 +795,16 @@ void CGuild::CBank::CompleteProgression(bool Success, const BigInt& NewBank, boo
 
 void CGuild::CBank::TickRetry()
 {
+	const int64_t Tick = Instance::Server()->Tick();
+	if(m_ConfirmPending)
+	{
+		if(!m_ConfirmInFlight && !m_ChangeInFlight && !m_ProgressionInFlight && !m_NeedsReconcile && m_ConfirmRetry.Due(Tick))
+			StartConfirmCheck();
+		return;
+	}
 	if(!m_ChangeRetryPending || m_ChangeInFlight || m_ProgressionInFlight || m_NeedsReconcile)
 		return;
-	if(m_ChangeRetry.Due(Instance::Server()->Tick()))
+	if(m_ChangeRetry.Due(Tick))
 		SendNextDelta();
 }
 
@@ -779,19 +813,67 @@ bool CGuild::CBank::IsExpired(const SDelta& Pending) const
 	return Pending.m_RetryDeadline > 0 && Instance::Server()->Tick() >= Pending.m_RetryDeadline;
 }
 
-void CGuild::CBank::ReconcileExpiredDelta()
+void CGuild::CBank::StartExpiryConfirm()
 {
-	dbg_msg("guild", "bank operation for guild %d expired; reconciling the bank", m_pGuild->GetID());
+	dbg_msg("guild", "bank operation for guild %d expired; confirming the result after the SQL timeout", m_pGuild->GetID());
 	m_ChangeRetryPending = false;
-	m_ChangeRetry.Start(Instance::Server()->Tick());
-	m_NeedsReconcile = true;
+	m_ConfirmPending = true;
+	m_ConfirmInFlight = false;
+	m_ConfirmRetry.StartIn(Instance::Server()->Tick(), Instance::Server()->TickSpeed(), GUILD_BANK_CONFIRM_DELAY_SECONDS);
 	Recalculate();
-	m_pGuild->ReconcileFromDatabase();
+}
+
+void CGuild::CBank::StartConfirmCheck()
+{
+	m_ConfirmInFlight = true;
+	const std::string OpID = m_PendingDeltas.front().m_OpID;
+	m_ConfirmRequest = GuildDb::HasBankOp(m_pGuild->GetID(), OpID);
+	m_ConfirmRequest.Then([this, Lifetime = m_pGuild->GetLifetime(), OpID](Db::CResultSet&& Result)
+	{
+		if(!SGuildAsyncLifetime::Alive(Lifetime))
+			return;
+
+		m_ConfirmInFlight = false;
+		if(!m_ConfirmPending || m_PendingDeltas.empty() || m_PendingDeltas.front().m_OpID != OpID)
+			return;
+		if(!Result.Ok())
+		{
+			m_ConfirmRetry.Fail(Instance::Server()->Tick(), Instance::Server()->TickSpeed());
+			if(m_ConfirmRetry.ShouldLog())
+				dbg_msg("guild", "failed to confirm guild %d bank operation; will retry asynchronously", m_pGuild->GetID());
+			return;
+		}
+
+		m_ConfirmRetry.Start(Instance::Server()->Tick());
+		m_ConfirmPending = false;
+		if(Result.HasRows())
+		{
+			dbg_msg("guild", "bank operation for guild %d committed; reconciling the bank", m_pGuild->GetID());
+			m_PendingDeltas.pop_front();
+			m_ChangeRetryPending = false;
+			m_ChangeRetry.Start(Instance::Server()->Tick());
+			m_NeedsReconcile = true;
+			Recalculate();
+			m_pGuild->ReconcileFromDatabase();
+			return;
+		}
+
+		// The operation ID is absent after the retry limit and the SQL timeout.
+		// The caller effect is already applied, so apply the same logical bank
+		// operation again with a fresh retry window. The same ID keeps a late
+		// commit of this new attempt idempotent.
+		dbg_msg("guild", "bank operation for guild %d did not commit; applying it again", m_pGuild->GetID());
+		auto& Pending = m_PendingDeltas.front();
+		Pending.m_RetryDeadline = 0;
+		m_ChangeRetryPending = false;
+		Recalculate();
+		SendNextDelta();
+	});
 }
 
 void CGuild::CBank::SendNextDelta()
 {
-	if(m_ProgressionInFlight || m_NeedsReconcile)
+	if(m_ProgressionInFlight || m_NeedsReconcile || m_ConfirmPending)
 		return;
 	if(m_ChangeRetryPending && !m_ChangeRetry.Due(Instance::Server()->Tick()))
 		return;
@@ -803,8 +885,7 @@ void CGuild::CBank::SendNextDelta()
 	}
 	if(IsExpired(m_PendingDeltas.front()))
 	{
-		m_PendingDeltas.pop_front();
-		ReconcileExpiredDelta();
+		StartExpiryConfirm();
 		return;
 	}
 
@@ -830,7 +911,8 @@ void CGuild::CBank::SendNextDelta()
 		{
 			if(IsExpired(Pending))
 			{
-				ReconcileExpiredDelta();
+				m_PendingDeltas.push_front(Pending);
+				StartExpiryConfirm();
 				return;
 			}
 			// The answer is unknown or failed. Keep the operation ID and retry the
@@ -867,16 +949,18 @@ void CGuild::CBank::SendNextDelta()
 			m_ChangeRetryPending = false;
 			m_ChangeRetry.Start(Instance::Server()->Tick());
 			Recalculate();
+			if(Pending.m_OnFailed)
+				Pending.m_OnFailed();
 			SendNextDelta();
 			return;
 		}
-		if(IsExpired(Pending))
-		{
-			ReconcileExpiredDelta();
-			return;
-		}
 		// Retry the same operation on top of the value another server wrote.
-		m_PendingDeltas.push_front(Pending);
+		// An expired operation starts a fresh retry window after the database
+		// confirmed that this operation did not commit.
+		SDelta Retry = std::move(Pending);
+		if(IsExpired(Retry))
+			Retry.m_RetryDeadline = 0;
+		m_PendingDeltas.push_front(std::move(Retry));
 		m_ChangeRetryPending = true;
 		m_ChangeRetry.Fail(Instance::Server()->Tick(), Instance::Server()->TickSpeed());
 		Recalculate();
@@ -889,13 +973,13 @@ void CGuild::CBank::Add(const BigInt& Value)
 	QueueDelta(Value);
 }
 
-bool CGuild::CBank::Spend(const BigInt& Value)
+bool CGuild::CBank::Spend(const BigInt& Value, std::function<void()> OnFailed)
 {
 	if(Value <= 0 || GetAvailable() < Value)
 		return false;
 
 	m_Value -= Value;
-	QueueDelta(-Value);
+	QueueDelta(-Value, std::move(OnFailed));
 	return true;
 }
 
@@ -1148,8 +1232,7 @@ void CGuild::CRanksManager::Add(const std::string& Rank, int ClientID)
 	}
 
 	// check if the rank already exists or is being created
-	if(std::count_if(m_aRanks.begin(), m_aRanks.end(), [&Rank](const CRank* pRank) { return pRank->GetName() == Rank; })
-		|| m_PendingRankNames.contains(Rank))
+	if(Get(Rank) || m_PendingRankNames.contains(Rank))
 	{
 		ReportRankAddResult(GS(), ClientID, Rank, GuildResult::RANK_ADD_ALREADY_EXISTS);
 		return;
@@ -1175,7 +1258,7 @@ void CGuild::CRanksManager::FinishRankAdd(const std::string& Rank, int ClientID,
 
 void CGuild::CRanksManager::AddRank(const std::string& Rank, int ClientID, int Attempts)
 {
-	if(std::count_if(m_aRanks.begin(), m_aRanks.end(), [&Rank](const CRank* pRank) { return pRank->GetName() == Rank; }))
+	if(Get(Rank))
 	{
 		FinishRankAdd(Rank, ClientID, GuildResult::RANK_ADD_ALREADY_EXISTS);
 		return;
@@ -1269,6 +1352,12 @@ void CGuild::CRanksManager::CheckRankCreated(const std::shared_ptr<SRankCheck>& 
 			return;
 
 		pCheck->m_InFlight = false;
+		const auto RemovePendingCheck = [this, &pCheck]()
+		{
+			const auto It = std::find(m_PendingRankChecks.begin(), m_PendingRankChecks.end(), pCheck);
+			if(It != m_PendingRankChecks.end())
+				m_PendingRankChecks.erase(It);
+		};
 		if(!Result.Ok())
 		{
 			// The check itself failed, so the insert is still unconfirmed. Keep
@@ -1319,17 +1408,13 @@ void CGuild::CRanksManager::CheckRankCreated(const std::shared_ptr<SRankCheck>& 
 				return;
 			}
 
-			const auto It = std::find(m_PendingRankChecks.begin(), m_PendingRankChecks.end(), pCheck);
-			if(It != m_PendingRankChecks.end())
-				m_PendingRankChecks.erase(It);
+			RemovePendingCheck();
 			dbg_msg("guild", "rank creation for guild %d did not commit", GuildID);
 			FinishRankAdd(pCheck->m_Rank, pCheck->m_ClientID, GuildResult::MEMBER_UNDEFINED_ERROR);
 			return;
 		}
 
-		const auto It = std::find(m_PendingRankChecks.begin(), m_PendingRankChecks.end(), pCheck);
-		if(It != m_PendingRankChecks.end())
-			m_PendingRankChecks.erase(It);
+		RemovePendingCheck();
 		CompleteRankAdd(GuildID, FoundID, FoundName, FoundRights, pCheck->m_Rank, pCheck->m_ClientID, FoundByID);
 	});
 }
@@ -1462,14 +1547,10 @@ CGuild::CRank* CGuild::CRanksManager::Get(GuildRankIdentifier ID) const
  * Members impl
  * ------------------------------------- */
 CGS* CGuild::CMember::GS() const { return m_pGuild->GS(); }
-CGuild::CMember::CMember(CGuild* pGuild, int AccountID, CRank* pRank, const BigInt Deposit) : m_pGuild(pGuild), m_pRank(pRank)
+CGuild::CMember::CMember(CGuild* pGuild, int AccountID, CRank* pRank, const BigInt Deposit) : m_pGuild(pGuild)
 {
 	m_AccountID = AccountID;
-	m_Deposit = Deposit;
-
-	// if member does not have a rank then set it to default
-	if(!m_pRank)
-		m_pRank = pGuild->GetRanks()->GetDefaultRank();
+	ReloadData(pRank, Deposit);
 }
 
 CGuild::CMember::~CMember()
@@ -1562,7 +1643,30 @@ bool CGuild::CMember::WithdrawFromBank(int Value)
 		return false;
 
 	// try spend from guild bank
-	if(m_pGuild->GetBankManager()->Spend(Value))
+	auto* pGuild = m_pGuild;
+	if(m_pGuild->GetBankManager()->Spend(Value, [pGuild, Lifetime = m_pGuild->GetLifetime(), AccountID = m_AccountID, Value]()
+	{
+		if(!SGuildAsyncLifetime::Alive(Lifetime))
+			return;
+
+		if(auto* pMember = pGuild->GetMembers()->Get(AccountID))
+		{
+			pMember->m_Deposit += Value;
+			pGuild->GetMembers()->MarkMemberChanged(AccountID, GUILD_MEMBER_CHANGE_DEPOSIT);
+			pGuild->GetMembers()->Save();
+		}
+
+		auto* pPlayer = pGuild->GS()->GetPlayerByUserID(AccountID);
+		const bool TakenBack = pPlayer && pPlayer->Account()->GetTotalGold() >= Value && pPlayer->Account()->SpendCurrency(Value);
+		if(!TakenBack)
+		{
+			dbg_msg("guild", "failed to take back withdrawn gold from account %d", AccountID);
+			pGuild->GS()->ChatGuild(pGuild->GetID(), "A withdrawal of {} gold could not be reversed because the bank charge failed.", Value);
+			return;
+		}
+		pGuild->GS()->Chat(AccountID, "Your guild withdrawal of {} gold was reversed because the bank charge failed.", Value);
+		pGuild->GS()->ChatGuild(pGuild->GetID(), "A withdrawal of {} gold was reversed because the bank charge failed.", Value);
+	}))
 	{
 		// implement the withdraw
 		m_Deposit -= Value;
@@ -1710,6 +1814,13 @@ void CGuild::CMembersManager::ReloadMembers(const std::string& JsonMembers)
 	std::map<int, std::pair<GuildRankIdentifier, BigInt>> FreshMembers;
 	if(!ParseMembers(JsonMembers, FreshMembers))
 		return;
+	const auto GetMemberRank = [this](GuildRankIdentifier RankID)
+	{
+		CRank* pRank = m_pGuild->GetRanks()->Get(RankID);
+		if(!pRank)
+			pRank = m_pGuild->GetRanks()->GetDefaultRank();
+		return pRank;
+	};
 
 	m_UpdatingMembers = true;
 
@@ -1730,10 +1841,7 @@ void CGuild::CMembersManager::ReloadMembers(const std::string& JsonMembers)
 	for(auto& [AccountID, pMember] : m_apMembers)
 	{
 		const auto& [RankID, Deposit] = FreshMembers.at(AccountID);
-		CRank* pRank = m_pGuild->GetRanks()->Get(RankID);
-		if(!pRank)
-			pRank = m_pGuild->GetRanks()->GetDefaultRank();
-		pMember->ReloadData(pRank, Deposit);
+		pMember->ReloadData(GetMemberRank(RankID), Deposit);
 	}
 
 	// Add the members that joined since the last read.
@@ -1741,10 +1849,7 @@ void CGuild::CMembersManager::ReloadMembers(const std::string& JsonMembers)
 	{
 		if(m_apMembers.contains(AccountID))
 			continue;
-		CRank* pRank = m_pGuild->GetRanks()->Get(Data.first);
-		if(!pRank)
-			pRank = m_pGuild->GetRanks()->GetDefaultRank();
-		m_apMembers[AccountID] = new CMember(m_pGuild, AccountID, pRank, Data.second);
+		m_apMembers[AccountID] = new CMember(m_pGuild, AccountID, GetMemberRank(Data.first), Data.second);
 	}
 
 	m_UpdatingMembers = false;

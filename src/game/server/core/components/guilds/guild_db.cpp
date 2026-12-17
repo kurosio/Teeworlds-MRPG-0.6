@@ -146,7 +146,7 @@ namespace GuildDb
 			"`CreatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,"
 			"PRIMARY KEY (`ID`),"
 			"UNIQUE KEY `UQ_GuildBankOp` (`GuildID`,`OpID`)"
-				") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci";
+							") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci";
 		if(!RunSchemaQuery(pCreateSql, s_MySqlTableExistsError, "guild bank operation table"))
 			return false;
 
@@ -292,6 +292,14 @@ namespace GuildDb
 				return false;
 
 			const BigInt Bank = Row.GetBigInt("Bank");
+			auto SetResult = [&](const BigInt& Value, bool Applied)
+			{
+				if(pNewBank)
+					*pNewBank = Value.to_string();
+				if(pApplied)
+					*pApplied = Applied;
+				return true;
+			};
 
 			// A retry must not apply the same operation twice. The operation ID is
 			// independent of the current balance and of other servers' changes.
@@ -300,13 +308,7 @@ namespace GuildDb
 			if(!AppliedOp.Ok())
 				return false;
 			if(AppliedOp.HasRows())
-			{
-				if(pNewBank)
-					*pNewBank = Bank.to_string();
-				if(pApplied)
-					*pApplied = true;
-				return true;
-			}
+				return SetResult(Bank, true);
 
 			const BigInt Expected(ExpectedText);
 			const BigInt DeltaValue(DeltaText);
@@ -314,22 +316,12 @@ namespace GuildDb
 			{
 				// Another server changed the row. Return its value so the caller
 				// retries this same operation on top of the new bank.
-				if(pNewBank)
-					*pNewBank = Bank.to_string();
-				if(pApplied)
-					*pApplied = false;
-				return true;
+				return SetResult(Bank, false);
 			}
 
 			const BigInt NewBank = Bank + DeltaValue;
 			if(NewBank < 0)
-			{
-				if(pNewBank)
-					*pNewBank = Bank.to_string();
-				if(pApplied)
-					*pApplied = false;
-				return true;
-			}
+				return SetResult(Bank, false);
 
 			if(NewBank != Bank)
 			{
@@ -350,11 +342,7 @@ namespace GuildDb
 			if(!Trimmed.Ok())
 				return false;
 
-			if(pNewBank)
-				*pNewBank = NewBank.to_string();
-			if(pApplied)
-				*pApplied = true;
-			return true;
+			return SetResult(NewBank, true);
 		});
 	}
 
@@ -395,6 +383,13 @@ namespace GuildDb
 	// ---------------------------------------------------------------------------
 	// tw_guilds_bank_ops
 	// ---------------------------------------------------------------------------
+	Db::CRequest HasBankOp(int GuildID, std::string_view OpID)
+	{
+		const std::string OpIDText(OpID);
+		return Db::Query(KIND_GUILDS_BANK_OPS, "SELECT ID FROM tw_guilds_bank_ops WHERE GuildID = ? AND OpID = ?",
+			Db::Bind(GuildID, OpIDText));
+	}
+
 	Db::CRequest DeleteBankOpsOfGuild(int GuildID)
 	{
 		return Db::Query(KIND_GUILDS_BANK_OPS, "DELETE FROM tw_guilds_bank_ops WHERE GuildID = ?", Db::Bind(GuildID));

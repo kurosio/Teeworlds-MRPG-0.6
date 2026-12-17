@@ -106,11 +106,14 @@ class CGuildManager : public MmoComponent
 	void EnsureGuildHouseLinks();
 	void QueueGuildLoad(GuildIdentifier ID, bool ForceReload = false, bool Announce = false);
 	void CompletePendingGuildLoad(GuildIdentifier ID, bool ClearForceReload, uint64_t UpdateGeneration = 0);
+	void FinishPendingGuildLoad(GuildIdentifier ID, bool Success, uint64_t UpdateGeneration = 0, bool ClearForceReload = true);
+	void CancelPendingGuildLoad(GuildIdentifier ID) const;
 	void UpdatePendingGuildLoads();
 	void UpdatePendingGuildDisbands() const;
 	void RunGuildDeleteChain(const std::shared_ptr<SGuildDeleteChain>& pChain, GuildIdentifier GuildID,
 		std::span<const GuildDeleteFn> Deletes) const;
 	void CreateGuildRow(std::shared_ptr<SGuildCreate> pState);
+	void EraseGuildCreate(const std::shared_ptr<SGuildCreate>& pState);
 	void ResolveGuildCreateConflict(std::shared_ptr<SGuildCreate> pState);
 	void CreateGuildRank(std::shared_ptr<SGuildCreate> pState);
 	void AbortGuildCreate(const std::shared_ptr<SGuildCreate>& pState, const char* pReason);

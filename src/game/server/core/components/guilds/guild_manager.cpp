@@ -66,7 +66,7 @@ void CGuildManager::LoadInitialGuilds()
 				pGuild = CGuild::CreateElement(ID);
 
 			QueueGuildLoad(ID);
-			pGuild->InitFromRowAsync(Guilds, [this, ID](bool Success) { if(Success) CompletePendingGuildLoad(ID, false); });
+			pGuild->InitFromRowAsync(Guilds, [this, ID](bool Success) { FinishPendingGuildLoad(ID, Success, 0, false); });
 		}
 	});
 }
@@ -307,6 +307,25 @@ void CGuildManager::CompletePendingGuildLoad(GuildIdentifier ID, bool ClearForce
 	RefreshOnlineGuildMembership();
 }
 
+void CGuildManager::FinishPendingGuildLoad(GuildIdentifier ID, bool Success, uint64_t UpdateGeneration, bool ClearForceReload)
+{
+	if(Success)
+	{
+		CompletePendingGuildLoad(ID, ClearForceReload, UpdateGeneration);
+		return;
+	}
+	const auto Entry = std::find_if(m_vPendingGuildLoads.begin(), m_vPendingGuildLoads.end(),
+		[ID](const SPendingGuildLoad& Load) { return Load.m_ID == ID; });
+	if(Entry != m_vPendingGuildLoads.end())
+		Entry->m_Loading = false;
+}
+
+void CGuildManager::CancelPendingGuildLoad(GuildIdentifier ID) const
+{
+	m_vPendingGuildLoads.erase(std::remove_if(m_vPendingGuildLoads.begin(), m_vPendingGuildLoads.end(),
+		[ID](const SPendingGuildLoad& Pending) { return Pending.m_ID == ID; }), m_vPendingGuildLoads.end());
+}
+
 void CGuildManager::UpdatePendingGuildLoads()
 {
 	const int64_t Tick = Server()->Tick();
@@ -374,8 +393,7 @@ void CGuildManager::UpdatePendingGuildLoads()
 					return; // canceled, for example by a disband event
 				if(!Result.Ok() || !Result.HasRows())
 				{
-					if(Pending != m_vPendingGuildLoads.end())
-						Pending->m_Loading = false;
+					Pending->m_Loading = false;
 					return;
 				}
 
@@ -387,14 +405,7 @@ void CGuildManager::UpdatePendingGuildLoads()
 						{
 							if(!SGuildAsyncLifetime::Alive(Lifetime))
 								return;
-							if(Success)
-							{
-								CompletePendingGuildLoad(GuildID, true, UpdateGeneration);
-								return;
-							}
-							const auto Entry = std::find_if(m_vPendingGuildLoads.begin(), m_vPendingGuildLoads.end(), [GuildID](const SPendingGuildLoad& Load) { return Load.m_ID == GuildID; });
-							if(Entry != m_vPendingGuildLoads.end())
-								Entry->m_Loading = false;
+							FinishPendingGuildLoad(GuildID, Success, UpdateGeneration);
 						});
 						return;
 					}
@@ -408,33 +419,18 @@ void CGuildManager::UpdatePendingGuildLoads()
 					{
 						if(!SGuildAsyncLifetime::Alive(Lifetime))
 							return;
-						if(Success)
-							CompletePendingGuildLoad(GuildID, true, UpdateGeneration);
-						else
-						{
-							const auto Entry = std::find_if(m_vPendingGuildLoads.begin(), m_vPendingGuildLoads.end(), [GuildID](const SPendingGuildLoad& Load) { return Load.m_ID == GuildID; });
-							if(Entry != m_vPendingGuildLoads.end())
-								Entry->m_Loading = false;
-						}
+						FinishPendingGuildLoad(GuildID, Success, UpdateGeneration);
 					});
 					return;
 				}
 
-				if(Pending != m_vPendingGuildLoads.end())
-					Pending->m_Loading = false;
+				Pending->m_Loading = false;
 				auto* pGuild = CGuild::CreateElement(GuildID);
 				pGuild->InitFromRowAsync(Result, [this, GuildID, UpdateGeneration, Lifetime = m_pLifetime](bool Success)
 				{
 					if(!SGuildAsyncLifetime::Alive(Lifetime))
 						return;
-					if(Success)
-					{
-						CompletePendingGuildLoad(GuildID, true, UpdateGeneration);
-						return;
-					}
-					const auto Entry = std::find_if(m_vPendingGuildLoads.begin(), m_vPendingGuildLoads.end(), [GuildID](const SPendingGuildLoad& Load) { return Load.m_ID == GuildID; });
-					if(Entry != m_vPendingGuildLoads.end())
-						Entry->m_Loading = false;
+					FinishPendingGuildLoad(GuildID, Success, UpdateGeneration);
 				});
 			});
 
@@ -1500,43 +1496,33 @@ void CGuildManager::OnGlobalTimePeriod(ETimePeriod Period)
 
 void CGuildManager::OnSyncEvent(std::string EventName, const CServerSync::SRequest& Req)
 {
-	if (Req.Value <= 0 || GS()->GetWorldID() != Req.WorldID)
+	if(Req.Value <= 0 || GS()->GetWorldID() != Req.WorldID)
 		return;
 
-	// sync event guild create
 	if(EventName == syncevents::GUILD_CREATE)
 	{
 		if(auto* pGuild = FindGuildByID(Req.Value); pGuild && !pGuild->LoadFailed())
 			return;
-
-		// Retry asynchronously if the create event arrives before its row is visible
-		// or an earlier initialization attempt failed.
 		QueueGuildLoad(Req.Value, false, true);
 	}
-
-	// sync event guild update
-	else if (EventName == syncevents::GUILD_UPDATE)
+	else if(EventName == syncevents::GUILD_UPDATE)
 	{
 		// Coalesce with an in-flight load and retry transient read/rank failures.
 		// The current guild state remains available until the refresh completes.
 		QueueGuildLoad(Req.Value, true);
 	}
-
-	// sync event guild disband
 	else if(EventName == syncevents::GUILD_DISBAND)
 	{
-		m_vPendingGuildLoads.erase(std::remove_if(m_vPendingGuildLoads.begin(), m_vPendingGuildLoads.end(), [GuildID = Req.Value](const SPendingGuildLoad& Pending) { return Pending.m_ID == GuildID; }), m_vPendingGuildLoads.end());
-		if (const auto pGuild = FindGuildByID(Req.Value))
+		CancelPendingGuildLoad(Req.Value);
+		if(const auto pGuild = FindGuildByID(Req.Value))
 		{
 			GS()->Chat(-1, "The '{~}' guild has been disbanded.", pGuild->GetName());
-
-			// release the guild house on this server
-			if (auto* pHouse = pGuild->GetHouse())
+			if(auto* pHouse = pGuild->GetHouse())
 				pHouse->UpdateGuild(nullptr);
 
 			auto& Data = CGuild::Data();
 			const auto It = std::find(Data.begin(), Data.end(), pGuild);
-			if (It != Data.end())
+			if(It != Data.end())
 				Data.erase(It);
 			RefreshOnlineGuildMembership();
 			delete pGuild;
@@ -1586,15 +1572,10 @@ void CGuildManager::Create(CPlayer* pPlayer, const char* pGuildName)
 		if(!SGuildAsyncLifetime::Alive(Lifetime))
 			return;
 
-		auto RemoveState = [this, pState]()
-		{
-			m_vGuildCreates.erase(std::remove(m_vGuildCreates.begin(), m_vGuildCreates.end(), pState), m_vGuildCreates.end());
-		};
-
 		auto* pPlayer = pContext->GetPlayer();
 		if(!pPlayer)
 		{
-			RemoveState();
+			EraseGuildCreate(pState);
 			return;
 		}
 
@@ -1603,13 +1584,13 @@ void CGuildManager::Create(CPlayer* pPlayer, const char* pGuildName)
 		if(!Existing.Ok())
 		{
 			pGS->Chat(ClientID, "The guild could not be created, try again later.");
-			RemoveState();
+			EraseGuildCreate(pState);
 			return;
 		}
 		if(Existing.HasRows())
 		{
 			pGS->Chat(ClientID, "This guild name already useds!");
-			RemoveState();
+			EraseGuildCreate(pState);
 			return;
 		}
 
@@ -1617,12 +1598,17 @@ void CGuildManager::Create(CPlayer* pPlayer, const char* pGuildName)
 		if(!pPlayer->Account()->SpendCurrency(1, itTicketGuild))
 		{
 			pGS->Chat(ClientID, "You need first buy guild ticket on shop!");
-			RemoveState();
+			EraseGuildCreate(pState);
 			return;
 		}
 
 		CreateGuildRow(pState);
 	});
+}
+
+void CGuildManager::EraseGuildCreate(const std::shared_ptr<SGuildCreate>& pState)
+{
+	m_vGuildCreates.erase(std::remove(m_vGuildCreates.begin(), m_vGuildCreates.end(), pState), m_vGuildCreates.end());
 }
 
 void CGuildManager::CreateGuildRow(std::shared_ptr<SGuildCreate> pState)
@@ -1632,7 +1618,7 @@ void CGuildManager::CreateGuildRow(std::shared_ptr<SGuildCreate> pState)
 	if(!pContext)
 	{
 		RefundGuildTicket(*pState, "The guild could not be created, try again later.");
-		m_vGuildCreates.erase(std::remove(m_vGuildCreates.begin(), m_vGuildCreates.end(), pState), m_vGuildCreates.end());
+		EraseGuildCreate(pState);
 		return;
 	}
 	if(auto* pPlayer = pContext->GetPlayer())
@@ -1640,14 +1626,14 @@ void CGuildManager::CreateGuildRow(std::shared_ptr<SGuildCreate> pState)
 		if(pPlayer->Account()->HasGuild())
 		{
 			RefundGuildTicket(*pState, "You already in guild group!");
-			m_vGuildCreates.erase(std::remove(m_vGuildCreates.begin(), m_vGuildCreates.end(), pState), m_vGuildCreates.end());
+			EraseGuildCreate(pState);
 			return;
 		}
 	}
 	else
 	{
 		RefundGuildTicket(*pState, "The guild was not created because you left the server.");
-		m_vGuildCreates.erase(std::remove(m_vGuildCreates.begin(), m_vGuildCreates.end(), pState), m_vGuildCreates.end());
+		EraseGuildCreate(pState);
 		return;
 	}
 
@@ -1804,7 +1790,7 @@ void CGuildManager::CreateGuildRank(std::shared_ptr<SGuildCreate> pState)
 
 			QueueGuildLoad(pState->m_GuildID);
 			Sync->Push(syncevents::GUILD_CREATE, WorldID, pState->m_GuildID);
-			m_vGuildCreates.erase(std::remove(m_vGuildCreates.begin(), m_vGuildCreates.end(), pState), m_vGuildCreates.end());
+			EraseGuildCreate(pState);
 		});
 	});
 }
@@ -1963,8 +1949,7 @@ void CGuildManager::Disband(GuildIdentifier ID) const
 	m_vPendingGuildDisbands.push_back({GuildID, WorldID, pChain});
 
 	// A read that is already running must not recreate the row we are deleting.
-	m_vPendingGuildLoads.erase(std::remove_if(m_vPendingGuildLoads.begin(), m_vPendingGuildLoads.end(),
-		[GuildID](const SPendingGuildLoad& Pending) { return Pending.m_ID == GuildID; }), m_vPendingGuildLoads.end());
+	CancelPendingGuildLoad(GuildID);
 
 	// Detach online accounts before releasing their raw member pointers.
 	auto& Guilds = CGuild::Data();
@@ -2060,7 +2045,7 @@ void CGuildManager::ShowMenu(int ClientID) const
 
 static std::string GetGuildProgressionEffect(GuildProgression Type, int Level)
 {
-	const int Percent = Level * 5;
+	const int Percent = Level * GUILD_PROGRESSION_PERCENT_PER_LEVEL;
 	switch(Type)
 	{
 		case GuildProgression::QuestExperience:

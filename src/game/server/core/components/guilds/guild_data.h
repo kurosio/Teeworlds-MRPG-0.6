@@ -47,6 +47,10 @@ struct SGuildRetry
 
 	bool Due(int64_t Tick) const { return Tick >= m_NextTryTick; }
 	void Start(int64_t Tick) { m_Attempts = 0; m_NextTryTick = Tick; }
+			void StartIn(int64_t Tick, int64_t TickSpeed, int Seconds)
+		{
+			Start(Tick + TickSpeed * Seconds);
+		}
 
 	void Fail(int64_t Tick, int64_t TickSpeed)
 	{
@@ -103,10 +107,16 @@ enum GuildMisc
 	GUILD_RENT_DAYS_DEFAULT = 3,           // Default rent duration for a guild
 };
 
-// A bank operation retries for at most this long, then the bank is reconciled.
+// A bank operation retries for at most this long. After that the operation ID is
+// checked in the database before any decision is made.
 inline constexpr int GUILD_BANK_RETRY_MAX_SECONDS = 24 * 60 * 60;
-// Operation IDs outlive the retry limit by a margin longer than the SQL timeout.
-inline constexpr int GUILD_BANK_OP_RETENTION_SECONDS = GUILD_BANK_RETRY_MAX_SECONDS + 60 * 60;
+// Wait longer than the maximum SQL timeout of 10 minutes after the retry limit
+// before reading the operation row. A late commit cannot appear after this wait.
+inline constexpr int GUILD_BANK_CONFIRM_DELAY_SECONDS = 60 * 60;
+// Operation IDs outlive the retry limit, the confirmation delay and the SQL
+// timeout margin, so a row cannot be pruned before its final check.
+inline constexpr int GUILD_BANK_OP_RETENTION_SECONDS =
+	GUILD_BANK_RETRY_MAX_SECONDS + GUILD_BANK_CONFIRM_DELAY_SECONDS + 60 * 60;
 
 // The rank every guild is created with
 inline constexpr const char* DEFAULT_GUILD_RANK_NAME = "Newbie";
@@ -168,6 +178,7 @@ enum class GuildProgression : size_t
 };
 
 inline constexpr int GUILD_PROGRESSION_MAX_LEVEL = 4;
+inline constexpr int GUILD_PROGRESSION_PERCENT_PER_LEVEL = 5;
 inline constexpr int GUILD_FARM_RESPAWN_SECONDS = 20;
 inline constexpr int GUILD_FARM_RESPAWN_REDUCTION_PER_LEVEL = 2;
 
@@ -277,6 +288,7 @@ public:
 			BigInt m_Delta {};
 			std::string m_OpID {};
 			int64_t m_RetryDeadline {};
+			std::function<void()> m_OnFailed {};
 		};
 
 		CGS* GS() const;
@@ -287,18 +299,22 @@ public:
 		std::deque<SDelta> m_PendingDeltas {};
 		std::deque<std::function<void()>> m_PendingProgressions {};
 		Db::CRequest m_ChangeRequest {};
+		Db::CRequest m_ConfirmRequest {};
 		SGuildRetry m_ChangeRetry {};
+		SGuildRetry m_ConfirmRetry {};
 		uint64_t m_StateVersion {};
 		BigInt m_InFlightDelta {};
 		bool m_ChangeInFlight {};
 		bool m_ChangeRetryPending {};
+		bool m_ConfirmPending {};
+		bool m_ConfirmInFlight {};
 		bool m_ProgressionInFlight {};
 		bool m_NeedsReconcile {};
 
 	public:
 		CBank(const BigInt& Value, CGuild* pGuild)
 			: m_pGuild(pGuild), m_Value(Value), m_Confirmed(Value) {}
-		~CBank() { m_ChangeRequest.Cancel(); }
+		~CBank() { m_ChangeRequest.Cancel(); m_ConfirmRequest.Cancel(); }
 
 		const BigInt& Get() const { return m_Value; }
 		uint64_t GetStateVersion() const { return m_StateVersion; }
@@ -306,7 +322,7 @@ public:
 		void SetValue(const BigInt& Value);
 
 		void Add(const BigInt& Value);
-		[[nodiscard]] bool Spend(const BigInt& Value);
+		[[nodiscard]] bool Spend(const BigInt& Value, std::function<void()> OnFailed = {});
 		[[nodiscard]] bool ReserveProgression(const BigInt& Cost);
 		bool IsProgressionBusy() const { return m_ProgressionInFlight || !m_PendingProgressions.empty(); }
 		void QueueProgression(std::function<void()> Start);
@@ -315,9 +331,10 @@ public:
 
 	private:
 		bool IsExpired(const SDelta& Pending) const;
-		void QueueDelta(const BigInt& Delta);
+		void QueueDelta(const BigInt& Delta, std::function<void()> OnFailed = {});
 		void SendNextDelta();
-		void ReconcileExpiredDelta();
+		void StartExpiryConfirm();
+		void StartConfirmCheck();
 		void RunNextProgression();
 		void Recalculate();
 	};

@@ -52,8 +52,8 @@ namespace GuildDb
 	// current balance. ExpectedBank only makes the first application wait for a
 	// settled row: a different bank value means another server changed the row,
 	// and the caller retries the same operation with the returned value.
-	// Operation IDs are pruned only after the retry limit plus a margin longer
-	// than the SQL timeout, so no server can still retry a deleted ID.
+	// Operation IDs are pruned only after the retry limit, the confirmation
+	// delay and the SQL timeout margin, so no server can still check a deleted ID.
 	// pNewBank receives the row's bank value and pApplied says whether Delta is
 	// part of it. A negative result is reported as not applied.
 	Db::CRequest ChangeBank(int GuildID, std::string_view OpID, std::string_view ExpectedBank, std::string_view Delta,
@@ -66,6 +66,7 @@ namespace GuildDb
 	Db::CRequest SaveMemberChanges(int GuildID, int DefaultRankID, std::vector<SMemberUpdate> Changes);
 
 	// --- tw_guilds_bank_ops -------------------------------------------------
+	Db::CRequest HasBankOp(int GuildID, std::string_view OpID);
 	Db::CRequest DeleteBankOpsOfGuild(int GuildID);
 
 	// --- tw_guilds_ranks ----------------------------------------------------

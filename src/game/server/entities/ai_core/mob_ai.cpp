@@ -104,7 +104,7 @@ void CMobAI::OnRewardPlayer(CPlayer* pPlayer, vec2 Force) const
 	{
 		const float LuckyScale = 1.0f + pPlayer->GetTotalAttributeChance(AttributeIdentifier::LuckyDropItem).value_or(0.f) / 100.0f;
 		auto* pGuild = pPlayer->Account()->GetGuild();
-		const float GuildDropChanceBonus = pGuild ? 5.0f * pGuild->GetProgressionLevel(GuildProgression::MobDropChance) : 0.0f;
+		const float GuildDropChanceBonus = pGuild ? float(GUILD_PROGRESSION_PERCENT_PER_LEVEL * pGuild->GetProgressionLevel(GuildProgression::MobDropChance)) : 0.0f;
 
 		for(int i = 0; i < MAX_DROPPED_FROM_MOBS; i++)
 		{
