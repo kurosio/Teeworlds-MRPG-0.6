@@ -2122,19 +2122,8 @@ void CGuildManager::ShowProgressionTree(CPlayer* pPlayer) const
 
 		for(const auto& Entry : vEntries)
 		{
-			const bool Max = Entry.Level >= GUILD_PROGRESSION_MAX_LEVEL;
-			const char* pIcon = Max ? "\u2714" : (Entry.CanBuy ? "\u2726" : "\u2022");
-			const auto Status = fmt_default("{} of {}", Entry.Level, GUILD_PROGRESSION_MAX_LEVEL);
-			if(Max)
-			{
-				VSection.AddMenu(MENU_GUILD_PROGRESSION_ENTRY, (int)Entry.pInfo->Type, "{} {} - Max | {}",
-					pIcon, Entry.pInfo->Name, Status);
-			}
-			else
-			{
-				VSection.AddMenu(MENU_GUILD_PROGRESSION_ENTRY, (int)Entry.pInfo->Type, "{} {} - {$} | {}",
-					pIcon, Entry.pInfo->Name, Entry.Price, Status);
-			}
+			VSection.AddMenu(MENU_GUILD_PROGRESSION_ENTRY, (int)Entry.pInfo->Type, "{}",
+				Entry.pInfo->Name);
 		}
 	};
 
