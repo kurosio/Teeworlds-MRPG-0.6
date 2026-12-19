@@ -373,7 +373,7 @@ void VoteWrapper::RebuildVotes(int ClientID)
 			continue;
 
 		if(pGroup->IsEmpty() && pGroup->m_HasTitle && !pGroup->IsHidden())
-			pGroup->AddVoteImpl("null", {}, "Is empty");
+			pGroup->AddVoteImpl("null", {}, "No Upgrades");
 
 		if (!(pGroup->m_Flags & VWF_SEPARATE))
 			continue;

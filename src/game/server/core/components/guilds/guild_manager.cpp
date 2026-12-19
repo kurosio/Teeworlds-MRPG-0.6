@@ -2122,19 +2122,8 @@ void CGuildManager::ShowProgressionTree(CPlayer* pPlayer) const
 
 		for(const auto& Entry : vEntries)
 		{
-			const bool Max = Entry.Level >= GUILD_PROGRESSION_MAX_LEVEL;
-			const char* pIcon = Max ? "\u2714" : (Entry.CanBuy ? "\u2726" : "\u2022");
-			const auto Status = fmt_default("{} of {}", Entry.Level, GUILD_PROGRESSION_MAX_LEVEL);
-			if(Max)
-			{
-				VSection.AddMenu(MENU_GUILD_PROGRESSION_ENTRY, (int)Entry.pInfo->Type, "{} {} - Max | {}",
-					pIcon, Entry.pInfo->Name, Status);
-			}
-			else
-			{
-				VSection.AddMenu(MENU_GUILD_PROGRESSION_ENTRY, (int)Entry.pInfo->Type, "{} {} - {$} | {}",
-					pIcon, Entry.pInfo->Name, Entry.Price, Status);
-			}
+			VSection.AddMenu(MENU_GUILD_PROGRESSION_ENTRY, (int)Entry.pInfo->Type, "{}",
+				Entry.pInfo->Name);
 		}
 	};
 
@@ -2171,26 +2160,6 @@ void CGuildManager::ShowProgressionEntry(CPlayer* pPlayer, GuildProgression Type
 	VoteWrapper VHeader(ClientID, VWF_SEPARATE | VWF_STYLE_STRICT_BOLD, "{}", pInfo->Name);
 	VHeader.Add("Bought: {}/{}", CurrentLevel, GUILD_PROGRESSION_MAX_LEVEL);
 	VHeader.Add("Guild bank: {$} gold", pGuild->GetBankManager()->Get());
-	VoteWrapper::AddEmptyline(ClientID);
-
-	// Manage
-	VoteWrapper VManage(ClientID, VWF_SEPARATE_OPEN | VWF_STYLE_STRICT, "Manage");
-	if(HasNextLevel)
-	{
-		if(CanUpgrade)
-		{
-			VManage.AddOption("GUILD_PROGRESSION_UPGRADE", (int)Type,
-				"\u2726 Upgrade to LV{}: {} ({$} gold)", NextLevel, NextEffect, NextPrice);
-		}
-		else
-		{
-			VManage.Add("Next: LV{} \u2014 {} (permission needed)", NextLevel, NextEffect);
-		}
-	}
-	else
-	{
-		VManage.Add("All {} levels are bought.", GUILD_PROGRESSION_MAX_LEVEL);
-	}
 	VoteWrapper::AddEmptyline(ClientID);
 
 	// Levels
