@@ -56,3 +56,38 @@ For optional cross-server event synchronization, build and configure `mmoteeworl
 ## License and history
 
 This project is distributed under the terms in [license.txt](license.txt). The code is derived from Teeworlds; see the license file for the applicable copyright and license notices.
+
+### Automatic crash diagnostics
+
+`deploy.sh` creates launcher scripts for the server and relay. When a process
+exits with a nonzero status, its launcher runs `collect_debug.sh` before exiting,
+after which systemd can restart the service. Failures in `deploy.sh` also trigger
+diagnostic collection. Normal exits and an ordinary `systemctl stop` are not
+considered crashes. To enable this for an existing service after updating the
+files, run `./deploy.sh bootstrap`. This recreates the launcher scripts and
+stops existing processes, so run it during a maintenance window.
+
+Each report is created in its own `$LOG_DIR/crashes/YYYY-MM-DD_HH-MM-SS`
+directory (default: `/root/mmorpg/mmoteeworlds/crashes/`). A numeric suffix is
+added when timestamps collide. Set `DEBUG_BUNDLE_ROOT` when running bootstrap
+to change the location. The service user must have write access to that
+directory. Collection runs with the service user's permissions; unavailable
+information is noted in the report.
+
+`00_summary.txt` identifies the component and exit status; `09_checks.txt`
+contains checks, `10_errors.txt` contains extracted errors, `04_services.txt`
+contains service status, and `03_build.txt` contains build information. The
+report includes logs and available system, process, GDB, and ASan information.
+A backtrace requires GDB and preferably a Debug build; without them, diagnostics
+are limited. The build log is `$BUILD_DIR/deploy_build.log`. Collection itself
+does not start or modify the server.
+
+For manual collection, run `./deploy.sh diagnostics --quick` or
+`./collect_debug.sh --tar`. `./deploy.sh --debug build debug` runs a Debug
+build with automatic diagnostics on failure. To disable automatic collection
+for a particular deploy invocation, set `DEPLOY_COLLECT_ON_FAIL=0`.
+Collection is not guaranteed if the launcher is killed with SIGKILL, the disk
+fails, or the directory or script is inaccessible. Secret redaction is
+best-effort: logs, arguments, and backtraces may contain personal data or
+passwords. Directories are created with restricted permissions; review reports
+before sharing them with third parties.

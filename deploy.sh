@@ -77,6 +77,12 @@ ASAN_DEBUG_LOG_FILENAME="${ASAN_DEBUG_LOG_FILENAME:-asan_debug_output.log}"
 LAST_BUILD_MODE_FILE="${LAST_BUILD_MODE_FILE:-$BUILD_DIR/.last_build_mode}"
 
 AUTO_RESTART_SERVICE="${AUTO_RESTART_SERVICE:-1}"
+DEBUG_BUNDLE_ROOT="${DEBUG_BUNDLE_ROOT:-$LOG_DIR/crashes}"
+COLLECT_SCRIPT="${COLLECT_SCRIPT:-$SCRIPT_DIR/collect_debug.sh}"
+export PROJECT_DIR BUILD_DIR LOG_DIR GDB_LOG_DIR EXECUTABLE_NAME RELAY_EXECUTABLE_NAME
+export SERVER_SERVICE_NAME RELAY_SERVICE_NAME GUARD_SERVICE_NAME SERVER_LOG_FILE RELAY_LOG_FILE
+export SERVER_SUPERVISOR_LOG_FILE RELAY_SUPERVISOR_LOG_FILE DEBUG_BUNDLE_ROOT
+
 
 # ============================================================
 # 2. Common helpers
@@ -97,6 +103,7 @@ warn() {
 }
 
 die() {
+    DEPLOY_FAILURE_DETAILS="$*"
     echo "[ERROR] $*" >&2
     exit 1
 }
@@ -253,6 +260,7 @@ else
   info sharedlibrary
   echo \n=== DISASSEMBLY AT PC ===\n
   x/16i $pc
+  quit 1
 end
 quit'
 
@@ -277,6 +285,19 @@ SERVER_SUPERVISOR_LOG_FILE="$SERVER_SUPERVISOR_LOG_FILE"
 GDB_LOG_DIR="$GDB_LOG_DIR"
 DEPLOY_EXECUTABLE="$DEPLOY_EXECUTABLE"
 EXECUTABLE_NAME="$EXECUTABLE_NAME"
+PROJECT_DIR="$PROJECT_DIR"
+BUILD_DIR="$BUILD_DIR"
+DEBUG_BUNDLE_ROOT="$DEBUG_BUNDLE_ROOT"
+COLLECT_SCRIPT="$COLLECT_SCRIPT"
+SERVER_SERVICE_NAME="$SERVER_SERVICE_NAME"
+RELAY_SERVICE_NAME="$RELAY_SERVICE_NAME"
+GUARD_SERVICE_NAME="$GUARD_SERVICE_NAME"
+SERVER_SERVICE_UNIT_PATH="$SERVER_SERVICE_UNIT_PATH"
+RELAY_SERVICE_UNIT_PATH="$RELAY_SERVICE_UNIT_PATH"
+GUARD_UNIT_PATH="$GUARD_UNIT_PATH"
+export SERVER_SERVICE_NAME RELAY_SERVICE_NAME GUARD_SERVICE_NAME SERVER_SERVICE_UNIT_PATH RELAY_SERVICE_UNIT_PATH GUARD_UNIT_PATH
+export PROJECT_DIR BUILD_DIR LOG_DIR GDB_LOG_DIR SERVER_LOG_FILE SERVER_SUPERVISOR_LOG_FILE DEBUG_BUNDLE_ROOT EXECUTABLE_NAME
+
 
 mkdir -p "\$LOG_DIR" "\$GDB_LOG_DIR"
 touch "\$SERVER_LOG_FILE" "\$SERVER_SUPERVISOR_LOG_FILE"
@@ -326,9 +347,8 @@ run_server_once() {
 
     server_log "Starting server under gdb at \$started_at"
     set +e
-    /usr/bin/gdb -q -batch -x "\$gdb_commands_file" --args "\$DEPLOY_EXECUTABLE" >> "\$SERVER_LOG_FILE" 2>&1
+    gdb --return-child-result -q -batch -x "\$gdb_commands_file" --args "\$DEPLOY_EXECUTABLE" >> "\$SERVER_LOG_FILE" 2>&1
     rc=\$?
-    set -e
     rm -f "\$gdb_commands_file"
 
     if [[ \$rc -eq 0 ]]; then
@@ -348,6 +368,11 @@ run_server_once
 rc=\$?
 set -e
 supervisor_log "Server run finished with rc=\$rc"
+if [[ \$rc -ne 0 ]]; then
+    supervisor_log "Collecting crash diagnostics (exit=\$rc)"
+    DEBUG_FAILURE_COMPONENT=server DEBUG_FAILURE_EXIT_CODE="\$rc" DEBUG_FAILURE_DETAILS="gdb logs: $GDB_LOG_DIR" \
+        "\$COLLECT_SCRIPT" --quick || supervisor_log "Diagnostic collection failed"
+fi
 exit "\$rc"
 EOF2
 
@@ -374,6 +399,19 @@ RELAY_LOG_FILE="$RELAY_LOG_FILE"
 RELAY_SUPERVISOR_LOG_FILE="$RELAY_SUPERVISOR_LOG_FILE"
 DEPLOY_RELAY_EXECUTABLE="$DEPLOY_RELAY_EXECUTABLE"
 RELAY_EXECUTABLE_NAME="$RELAY_EXECUTABLE_NAME"
+PROJECT_DIR="$PROJECT_DIR"
+BUILD_DIR="$BUILD_DIR"
+DEBUG_BUNDLE_ROOT="$DEBUG_BUNDLE_ROOT"
+COLLECT_SCRIPT="$COLLECT_SCRIPT"
+SERVER_SERVICE_NAME="$SERVER_SERVICE_NAME"
+RELAY_SERVICE_NAME="$RELAY_SERVICE_NAME"
+GUARD_SERVICE_NAME="$GUARD_SERVICE_NAME"
+SERVER_SERVICE_UNIT_PATH="$SERVER_SERVICE_UNIT_PATH"
+RELAY_SERVICE_UNIT_PATH="$RELAY_SERVICE_UNIT_PATH"
+GUARD_UNIT_PATH="$GUARD_UNIT_PATH"
+export SERVER_SERVICE_NAME RELAY_SERVICE_NAME GUARD_SERVICE_NAME SERVER_SERVICE_UNIT_PATH RELAY_SERVICE_UNIT_PATH GUARD_UNIT_PATH
+export PROJECT_DIR BUILD_DIR LOG_DIR RELAY_LOG_FILE RELAY_SUPERVISOR_LOG_FILE DEBUG_BUNDLE_ROOT RELAY_EXECUTABLE_NAME
+
 
 mkdir -p "\$LOG_DIR"
 touch "\$RELAY_LOG_FILE" "\$RELAY_SUPERVISOR_LOG_FILE"
@@ -392,15 +430,21 @@ relay_supervisor_log "Relay launcher started"
 
 if [[ ! -x "\$DEPLOY_RELAY_EXECUTABLE" ]]; then
     relay_log "Executable not found or not executable: \$DEPLOY_RELAY_EXECUTABLE"
-    exit 127
-fi
+    rc=127
+else
 
 relay_log "Starting relay at \$(date '+%F %T')"
 set +e
 "\$DEPLOY_RELAY_EXECUTABLE" >> "\$RELAY_LOG_FILE" 2>&1
 rc=\$?
 set -e
+fi
 relay_log "Relay run finished with rc=\$rc"
+if [[ \$rc -ne 0 ]]; then
+    relay_supervisor_log "Collecting crash diagnostics (exit=\$rc)"
+    DEBUG_FAILURE_COMPONENT=relay DEBUG_FAILURE_EXIT_CODE="\$rc" \
+        "\$COLLECT_SCRIPT" --quick || relay_supervisor_log "Diagnostic collection failed"
+fi
 exit "\$rc"
 EOF2
 
@@ -696,6 +740,13 @@ needs_reconfigure() {
     return 1
 }
 
+run_logged_cmake() {
+    local logfile="$BUILD_DIR/deploy_build.log"
+    mkdir -p "$BUILD_DIR"
+    echo "[INFO] CMake log: $logfile" >&2
+    { printf '\n=== %s ===\n' "$(date '+%F %T %Z')"; cmake "$@"; } 2>&1 | tee -a "$logfile"
+}
+
 configure_build() {
     local build_mode="$1"
 
@@ -712,10 +763,10 @@ configure_build() {
 
     case "$build_mode" in
         debug)
-            cmake "$PROJECT_DIR" -DCMAKE_BUILD_TYPE=Debug
+            run_logged_cmake "$PROJECT_DIR" -DCMAKE_BUILD_TYPE=Debug
             ;;
         asan)
-            cmake "$PROJECT_DIR" \
+            run_logged_cmake "$PROJECT_DIR" \
                 -DCMAKE_BUILD_TYPE=Debug \
                 -DCMAKE_C_FLAGS="-fsanitize=address -g -fno-omit-frame-pointer" \
                 -DCMAKE_CXX_FLAGS="-fsanitize=address -g -fno-omit-frame-pointer" \
@@ -723,7 +774,7 @@ configure_build() {
                 -DCMAKE_SHARED_LINKER_FLAGS="-fsanitize=address"
             ;;
         release)
-            cmake "$PROJECT_DIR" -DCMAKE_BUILD_TYPE=Release
+            run_logged_cmake "$PROJECT_DIR" -DCMAKE_BUILD_TYPE=Release
             ;;
         *)
             die "Unknown build mode: $build_mode"
@@ -744,7 +795,7 @@ build_project() {
     rm -f "$EXECUTABLE_IN_BUILD_DIR" "$TESTRUNNER_IN_BUILD_DIR" || true
 
     log "Building server..."
-	cmake --build . --config "$build_type" --parallel "$BUILD_JOBS"
+	run_logged_cmake --build . --config "$build_type" --parallel "$BUILD_JOBS"
     log "Server build completed successfully."
 }
 
@@ -758,7 +809,7 @@ build_relay() {
     rm -f "$RELAY_IN_BUILD_DIR" || true
 
     log "Building relay ($RELAY_EXECUTABLE_NAME)..."
-    cmake --build . --config "$build_type" --target "$RELAY_EXECUTABLE_NAME" --parallel "$BUILD_JOBS"
+    run_logged_cmake --build . --config "$build_type" --target "$RELAY_EXECUTABLE_NAME" --parallel "$BUILD_JOBS"
     log "Relay build completed successfully."
 }
 
@@ -1090,6 +1141,8 @@ kill_debug_processes() {
 print_usage() {
     cat <<EOF2
 Usage:
+  $0 [--debug] <command>
+  $0 diagnostics [--quick] [--tar] [--output DIR]
   $0 menu
   $0 config
   $0 build <debug|asan|release>
@@ -1319,7 +1372,22 @@ prompt_build_only_mode() {
 # ============================================================
 # 15. Main entry point
 # ============================================================
+collect_deploy_failure() {
+    local rc=$?
+    trap - EXIT
+    if [[ $rc -ne 0 && ${BASHPID} -eq $$ && ${DEPLOY_COLLECT_ON_FAIL:-1} == 1 ]]; then
+        echo "[ERROR] deploy failed (exit=$rc); collecting diagnostics" >&2
+        DEBUG_FAILURE_COMPONENT=deploy DEBUG_FAILURE_EXIT_CODE="$rc" DEBUG_FAILURE_DETAILS="${DEPLOY_FAILURE_DETAILS:-command failed near line ${DEPLOY_FAILURE_LINE:-unknown}}" \
+            "$COLLECT_SCRIPT" --quick || warn "Diagnostic collection failed: $COLLECT_SCRIPT"
+    fi
+    return "$rc"
+}
+
 main() {
+    if [[ ${1:-} == --debug ]]; then
+        DEPLOY_DEBUG=1
+        shift
+    fi
     local command="${1:-menu}"
 
     case "$command" in
@@ -1329,6 +1397,16 @@ main() {
             ;;
     esac
 
+    if [[ "$command" == diagnostics ]]; then
+        shift
+        "$COLLECT_SCRIPT" "$@"
+        return
+    fi
+    trap 'DEPLOY_FAILURE_LINE=$LINENO' ERR
+    trap collect_deploy_failure EXIT
+    if [[ ${DEPLOY_DEBUG:-0} == 1 ]]; then
+        echo "[INFO] Deploy debug mode: failures will be collected in $DEBUG_BUNDLE_ROOT" >&2
+    fi
     check_dependencies "$command"
     check_optional_dependencies
     validate_config "$command"
