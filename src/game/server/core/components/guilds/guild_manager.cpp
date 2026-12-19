@@ -2162,26 +2162,6 @@ void CGuildManager::ShowProgressionEntry(CPlayer* pPlayer, GuildProgression Type
 	VHeader.Add("Guild bank: {$} gold", pGuild->GetBankManager()->Get());
 	VoteWrapper::AddEmptyline(ClientID);
 
-	// Manage
-	VoteWrapper VManage(ClientID, VWF_SEPARATE_OPEN | VWF_STYLE_STRICT, "Manage");
-	if(HasNextLevel)
-	{
-		if(CanUpgrade)
-		{
-			VManage.AddOption("GUILD_PROGRESSION_UPGRADE", (int)Type,
-				"\u2726 Upgrade to LV{}: {} ({$} gold)", NextLevel, NextEffect, NextPrice);
-		}
-		else
-		{
-			VManage.Add("Next: LV{} \u2014 {} (permission needed)", NextLevel, NextEffect);
-		}
-	}
-	else
-	{
-		VManage.Add("All {} levels are bought.", GUILD_PROGRESSION_MAX_LEVEL);
-	}
-	VoteWrapper::AddEmptyline(ClientID);
-
 	// Levels
 	VoteWrapper VLevels(ClientID, VWF_OPEN | VWF_STYLE_STRICT, "Levels ({} of {})", CurrentLevel, GUILD_PROGRESSION_MAX_LEVEL);
 	for(int Level = 1; Level <= GUILD_PROGRESSION_MAX_LEVEL; ++Level)
