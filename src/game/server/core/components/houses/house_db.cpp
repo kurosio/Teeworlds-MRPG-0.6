@@ -6,9 +6,9 @@
 
 namespace HouseDb
 {
-	Db::CResultSet ListHouses(int WorldID)
+	Db::CRequest ReadHouses(int WorldID)
 	{
-		return Db::Query(Db::KindOfTable(TW_HOUSES_TABLE), "SELECT * FROM tw_houses WHERE WorldID = ?", Db::Bind(WorldID)).Result();
+		return Db::Query(Db::KindOfTable(TW_HOUSES_TABLE), "SELECT * FROM tw_houses WHERE WorldID = ?", Db::Bind(WorldID));
 	}
 
 	Db::CRequest SaveBank(int HouseID, std::string_view Bank)
@@ -33,10 +33,10 @@ namespace HouseDb
 
 	namespace Shared
 	{
-		Db::CResultSet ListDecorations(std::string_view Table, int WorldID, int HouseID)
+		Db::CRequest ReadDecorations(std::string_view Table, int WorldID, int HouseID)
 		{
 			return Db::Query(Db::KindOfTable(Table),
-				fmt_default("SELECT * FROM {} WHERE WorldID = ? AND HouseID = ?", Table), Db::Bind(WorldID, HouseID)).Result();
+				fmt_default("SELECT * FROM {} WHERE WorldID = ? AND HouseID = ?", Table), Db::Bind(WorldID, HouseID));
 		}
 
 		Db::CRequest CreateDecoration(std::string_view Table, int ItemID, int HouseID, int PosX, int PosY, int WorldID)

@@ -66,6 +66,12 @@ int CGuildHouse::GetMaxDecorationSlots() const
 	return m_pGuild ? m_pGuild->GetUpgrades().getRef<int>((int)GuildUpgrade::DecorationSlots) : 0;
 }
 
+int CGuildHouse::GetFarmRespawnSeconds() const
+{
+	const int GrowthLevel = m_pGuild ? m_pGuild->GetProgressionLevel(GuildProgression::FarmGrowth) : 0;
+	return maximum(1, GUILD_FARM_RESPAWN_SECONDS - GUILD_FARM_RESPAWN_REDUCTION_PER_LEVEL * GrowthLevel);
+}
+
 int CGuildHouse::GetRentPrice() const
 {
 	const auto DoorCount = (int)GetDoorManager()->GetContainer().size();
@@ -89,7 +95,15 @@ bool CGuildHouse::ExtendRentDays(int Days)
 		return false;
 
 	// try spend for rent days
-	if(m_pGuild->GetBankManager()->Spend(GetRentPrice() * Days))
+	if(m_pGuild->GetBankManager()->Spend(GetRentPrice() * Days, [this, Lifetime = m_pGuild->GetLifetime(), Days]()
+	{
+		if(!SGuildAsyncLifetime::Alive(Lifetime) || !m_pGuild)
+			return;
+
+		m_RentEndTimestamp = maximum((time_t)time(nullptr), m_RentEndTimestamp - (time_t)(Days * s_SecondsPerRentDay));
+		GuildDb::SaveHouseRentDays(m_RentEndTimestamp, m_ID);
+		GS()->ChatGuild(m_pGuild->GetID(), "The bank charge failed. The added rent days were removed.");
+	}))
 	{
 		m_RentEndTimestamp = AddRentDaysToTimestamp(m_RentEndTimestamp, Days);
 		GuildDb::SaveHouseRentDays(m_RentEndTimestamp, m_ID);

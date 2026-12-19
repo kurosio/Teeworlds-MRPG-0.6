@@ -3,13 +3,93 @@
 #ifndef GAME_SERVER_CORE_COMPONENTS_GUILDS_GUILD_DATA_H
 #define GAME_SERVER_CORE_COMPONENTS_GUILDS_GUILD_DATA_H
 
+#include <engine/server/db/db_async.h>
+
+#include <deque>
+#include <functional>
+#include <set>
+
 class CGS;
 class CGuildHouse;
 
 #define TW_GUILDS_TABLE "tw_guilds"
+#define TW_GUILDS_BANK_OPS_TABLE "tw_guilds_bank_ops"
 #define TW_GUILDS_RANKS_TABLE "tw_guilds_ranks"
 #define TW_GUILDS_HISTORY_TABLE "tw_guilds_history"
 #define TW_GUILDS_INVITES_TABLE "tw_guilds_invites"
+
+// An asynchronous answer runs on the game thread after its owner may already be
+// gone. Every owner keeps one lifetime node; a callback holds a weak reference
+// and stops when the node was released, or when its owner marked it dead.
+struct SGuildAsyncLifetime
+{
+	bool m_Alive { true };
+
+	// True while the owner still exists and has not marked itself dead.
+	static bool Alive(const std::weak_ptr<SGuildAsyncLifetime>& Lifetime)
+	{
+		const auto pLifetime = Lifetime.lock();
+		return pLifetime && pLifetime->m_Alive;
+	}
+};
+
+// Every asynchronous retry in the guild code uses this one cadence: a few quick
+// tries catch a row that is still committing, then the same work keeps trying
+// slowly. Work is never dropped silently.
+struct SGuildRetry
+{
+	static constexpr int FAST_TRIES = 5;
+	static constexpr int FAST_SECONDS = 1;
+	static constexpr int SLOW_SECONDS = 30;
+
+	int m_Attempts {};
+	int64_t m_NextTryTick {};
+
+	bool Due(int64_t Tick) const { return Tick >= m_NextTryTick; }
+	void Start(int64_t Tick) { m_Attempts = 0; m_NextTryTick = Tick; }
+			void StartIn(int64_t Tick, int64_t TickSpeed, int Seconds)
+		{
+			Start(Tick + TickSpeed * Seconds);
+		}
+
+	void Fail(int64_t Tick, int64_t TickSpeed)
+	{
+		++m_Attempts;
+		const int Seconds = m_Attempts > FAST_TRIES ? SLOW_SECONDS : FAST_SECONDS;
+		m_NextTryTick = Tick + TickSpeed * Seconds;
+	}
+
+	// The first failure and the first slow try are the only ones worth a log line.
+	bool ShouldLog() const { return m_Attempts == 1 || m_Attempts == FAST_TRIES + 1; }
+};
+
+// A guild read that runs in the background. It retries a failed read, and drops
+// the answer of a guild that is gone or of a request that a newer start replaced.
+// Each owner (history, invites) has one and supplies the query and the rows.
+class CGuildAsyncRead
+{
+public:
+	CGuildAsyncRead() = default;
+	~CGuildAsyncRead() { m_Request.Cancel(); }
+
+	void Load(int GuildID, const char* pWhat, std::weak_ptr<SGuildAsyncLifetime> Lifetime,
+		std::function<Db::CRequest()> Query, std::function<void(Db::CResultSet&)> Consume);
+	void Tick();
+
+private:
+	void Start();
+
+	Db::CRequest m_Request {};
+	std::function<Db::CRequest()> m_Query {};
+	std::function<void(Db::CResultSet&)> m_Consume {};
+	std::weak_ptr<SGuildAsyncLifetime> m_Lifetime {};
+	SGuildRetry m_Retry {};
+	uint64_t m_Generation {};
+	int m_GuildID {};
+	const char* m_pWhat {};
+	bool m_Pending {};
+	bool m_InFlight {};
+};
 
 // Forward declaration and alias
 using GuildIdentifier = int;
@@ -26,6 +106,17 @@ enum GuildMisc
 	GUILD_NEW_UPGRADE_DECORATION_SLOT = 5, // New guilds start with 5 decoration slots
 	GUILD_RENT_DAYS_DEFAULT = 3,           // Default rent duration for a guild
 };
+
+// A bank operation retries for at most this long. After that the operation ID is
+// checked in the database before any decision is made.
+inline constexpr int GUILD_BANK_RETRY_MAX_SECONDS = 24 * 60 * 60;
+// Wait longer than the maximum SQL timeout of 10 minutes after the retry limit
+// before reading the operation row. A late commit cannot appear after this wait.
+inline constexpr int GUILD_BANK_CONFIRM_DELAY_SECONDS = 60 * 60;
+// Operation IDs outlive the retry limit, the confirmation delay and the SQL
+// timeout margin, so a row cannot be pruned before its final check.
+inline constexpr int GUILD_BANK_OP_RETENTION_SECONDS =
+	GUILD_BANK_RETRY_MAX_SECONDS + GUILD_BANK_CONFIRM_DELAY_SECONDS + 60 * 60;
 
 // The rank every guild is created with
 inline constexpr const char* DEFAULT_GUILD_RANK_NAME = "Newbie";
@@ -58,6 +149,14 @@ enum class GuildResult : int
 	MEMBER_SUCCESSFUL                    // Member operation successful
 };
 
+// Fields of one guild member changed by a local operation.
+enum GuildMemberChange
+{
+	GUILD_MEMBER_CHANGE_RANK = 1 << 0,
+	GUILD_MEMBER_CHANGE_DEPOSIT = 1 << 1,
+	GUILD_MEMBER_CHANGE_JOIN = 1 << 2,
+};
+
 // Enum for guild upgrade types
 enum class GuildUpgrade : size_t
 {
@@ -67,6 +166,47 @@ enum class GuildUpgrade : size_t
 	ChairLevel = 1,                      // Upgrade for house chair experience
 	DecorationSlots = 3,                 // Upgrade additional decoration slots
 };
+
+// Guild-wide progression tracks (stored in tw_guilds).
+enum class GuildProgression : size_t
+{
+	QuestExperience = 4,
+	QuestGold = 5,
+	MobDropChance = 6,
+	FarmGrowth = 7,
+	GuildExperience = 8,
+};
+
+inline constexpr int GUILD_PROGRESSION_MAX_LEVEL = 4;
+inline constexpr int GUILD_PROGRESSION_PERCENT_PER_LEVEL = 5;
+inline constexpr int GUILD_FARM_RESPAWN_SECONDS = 20;
+inline constexpr int GUILD_FARM_RESPAWN_REDUCTION_PER_LEVEL = 2;
+
+struct GuildProgressionInfo
+{
+	GuildProgression Type;
+	const char* Name;
+	const char* Branch;
+};
+
+inline constexpr std::array<GuildProgressionInfo, 5> s_aGuildProgressions
+{ {
+	{ GuildProgression::QuestExperience, "More experience from quests", "Money & progress" },
+	{ GuildProgression::QuestGold, "More gold from quests", "Money & progress" },
+	{ GuildProgression::MobDropChance, "Better chance for drops from mobs", "Money & progress" },
+	{ GuildProgression::FarmGrowth, "More farm growth speed", "Guild life" },
+	{ GuildProgression::GuildExperience, "More guild experience gain", "Guild life" },
+} };
+
+inline const GuildProgressionInfo* FindGuildProgression(GuildProgression Type)
+{
+	for(const auto& Info : s_aGuildProgressions)
+	{
+		if(Info.Type == Type)
+			return &Info;
+	}
+	return nullptr;
+}
 
 // Flags for tracking guild activity logs
 enum GuildActivityLogFlags
@@ -101,9 +241,11 @@ enum GuildRankRights
 	RANKFLAG_RIGHT_HOUSE_VISITORS = 1 << 8,
 	RANKFLAG_RIGHT_HOUSE_DECORATIONS = 1 << 9,
 	RANKFLAG_RIGHT_HOUSE_UPGRADES = 1 << 10,
+	RANKFLAG_RIGHT_GUILD_PROGRESSION = 1 << 11,
 	RANKFLAG_RIGHT_FULL = RANKFLAG_RIGHT_WITHDRAW_GOLD | RANKFLAG_RIGHT_KICK_MEMBERS | RANKFLAG_RIGHT_ACCEPT_DENY_MEMBERS
 	| RANKFLAG_RIGHT_HOUSE_BUY | RANKFLAG_RIGHT_HOUSE_SELL | RANKFLAG_RIGHT_HOUSE_RENT | RANKFLAG_RIGHT_HOUSE_DOORS
-	| RANKFLAG_RIGHT_HOUSE_FARMS | RANKFLAG_RIGHT_HOUSE_VISITORS | RANKFLAG_RIGHT_HOUSE_DECORATIONS | RANKFLAG_RIGHT_HOUSE_UPGRADES
+	| RANKFLAG_RIGHT_HOUSE_FARMS | RANKFLAG_RIGHT_HOUSE_VISITORS | RANKFLAG_RIGHT_HOUSE_DECORATIONS
+	| RANKFLAG_RIGHT_HOUSE_UPGRADES | RANKFLAG_RIGHT_GUILD_PROGRESSION
 };
 
 struct GuildRankRightInfo
@@ -113,7 +255,7 @@ struct GuildRankRightInfo
 	bool IsHouse;
 };
 
-inline constexpr std::array<GuildRankRightInfo, 11> s_aGuildRankRights
+inline constexpr std::array<GuildRankRightInfo, 12> s_aGuildRankRights
 { {
 	{ RANKFLAG_RIGHT_WITHDRAW_GOLD, "Withdraw gold from the bank", false },
 	{ RANKFLAG_RIGHT_KICK_MEMBERS, "Kick members from the guild", false },
@@ -125,7 +267,8 @@ inline constexpr std::array<GuildRankRightInfo, 11> s_aGuildRankRights
 	{ RANKFLAG_RIGHT_HOUSE_FARMS, "Manage house farms", true },
 	{ RANKFLAG_RIGHT_HOUSE_VISITORS, "Manage house visitors", true },
 	{ RANKFLAG_RIGHT_HOUSE_DECORATIONS, "Manage house decorations", true },
-	{ RANKFLAG_RIGHT_HOUSE_UPGRADES, "Upgrade & Improve house", true }
+	{ RANKFLAG_RIGHT_HOUSE_UPGRADES, "Upgrade & Improve house", true },
+	{ RANKFLAG_RIGHT_GUILD_PROGRESSION, "Upgrade guild progression", false }
 } };
 
 class CGuild : public MultiworldIdentifiableData< std::deque < CGuild* > >
@@ -140,21 +283,60 @@ public:
 	 * ------------------------------------- */
 	class CBank
 	{
+		struct SDelta
+		{
+			BigInt m_Delta {};
+			std::string m_OpID {};
+			int64_t m_RetryDeadline {};
+			std::function<void()> m_OnFailed {};
+		};
+
 		CGS* GS() const;
 		CGuild* m_pGuild {};
 		BigInt m_Value {};
+		BigInt m_Confirmed {};
+		BigInt m_ProgressionCost {};
+		std::deque<SDelta> m_PendingDeltas {};
+		std::deque<std::function<void()>> m_PendingProgressions {};
+		Db::CRequest m_ChangeRequest {};
+		Db::CRequest m_ConfirmRequest {};
+		SGuildRetry m_ChangeRetry {};
+		SGuildRetry m_ConfirmRetry {};
+		uint64_t m_StateVersion {};
+		BigInt m_InFlightDelta {};
+		bool m_ChangeInFlight {};
+		bool m_ChangeRetryPending {};
+		bool m_ConfirmPending {};
+		bool m_ConfirmInFlight {};
+		bool m_ProgressionInFlight {};
+		bool m_NeedsReconcile {};
 
 	public:
 		CBank(const BigInt& Value, CGuild* pGuild)
-			: m_pGuild(pGuild), m_Value(Value) {}
+			: m_pGuild(pGuild), m_Value(Value), m_Confirmed(Value) {}
+		~CBank() { m_ChangeRequest.Cancel(); m_ConfirmRequest.Cancel(); }
 
 		const BigInt& Get() const { return m_Value; }
+		uint64_t GetStateVersion() const { return m_StateVersion; }
+		BigInt GetAvailable() const;
+		void SetValue(const BigInt& Value);
 
 		void Add(const BigInt& Value);
-		[[nodiscard]] bool Spend(const BigInt& Value);
-	
+		[[nodiscard]] bool Spend(const BigInt& Value, std::function<void()> OnFailed = {});
+		[[nodiscard]] bool ReserveProgression(const BigInt& Cost);
+		bool IsProgressionBusy() const { return m_ProgressionInFlight || !m_PendingProgressions.empty(); }
+		void QueueProgression(std::function<void()> Start);
+		void CompleteProgression(bool Success, const BigInt& NewBank, bool Reconcile = false);
+		void TickRetry();
+
 	private:
-		void Save() const;
+		bool IsExpired(const SDelta& Pending) const;
+		void QueueDelta(const BigInt& Delta, std::function<void()> OnFailed = {});
+		void SendNextDelta();
+		void StartExpiryConfirm();
+		void StartConfirmCheck();
+		void RunNextProgression();
+		void Recalculate();
 	};
 
 	/* -------------------------------------
@@ -172,19 +354,20 @@ public:
 		CGuild* m_pGuild {};
 		int64_t m_Logflag {};
 		LogContainer m_aLogs {};
+		CGuildAsyncRead m_Read {};
 
 	public:
 		CLogEntry() = delete;
 		CLogEntry(CGuild* pGuild, int64_t Logflag);
 
+		void LoadFromDatabaseAsync();
+		void TickLoadRetry();
+		void SetLogFlag(int64_t Logflag) { m_Logflag = Logflag < 0 ? (int64_t)LOGFLAG_GUILD_FULL : Logflag; }
 		const LogContainer& GetContainer() const { return m_aLogs; }
 		bool IsActivityFlagSet(int64_t Flag) const;
 
 		void SetActivityFlag(int64_t Flag);
 		void Add(int64_t LogFlag, const char* pBuffer, ...);
-
-	private:
-		void InitLogs();
 	};
 
 	/* -------------------------------------
@@ -214,14 +397,30 @@ public:
 	using RankContainer = std::deque<class CRank*>;
 	class CRanksManager
 	{
+		using RankCreateCallback = std::function<void(bool, GuildRankIdentifier, const std::string&, int64_t)>;
+		struct SRankCheck
+		{
+			std::string m_Rank {};
+			GuildRankIdentifier m_RankID {};
+			int m_ClientID {};
+			SGuildRetry m_Retry {};
+			Db::CRequest m_Request {};
+			int m_MissingChecks {};
+			bool m_InFlight {};
+			RankCreateCallback m_OnCreated {};
+		};
 		CGS* GS() const;
 		CRank* m_pDefaultRank {};
 		std::deque<class CRank*> m_aRanks {};
 		CGuild* m_pGuild {};
+		Db::CRequest m_LoadRequest {};
+		uint64_t m_LoadGeneration {};
+		std::set<std::string> m_PendingRankNames {};
+		std::deque<std::shared_ptr<SRankCheck>> m_PendingRankChecks {};
 
 	public:
 		CRanksManager() = delete;
-		CRanksManager(CGuild* pGuild, GuildRankIdentifier DefaultID);
+		CRanksManager(CGuild* pGuild);
 		~CRanksManager();
 
 		std::deque<class CRank*>& GetContainer() { return m_aRanks; }
@@ -232,9 +431,20 @@ public:
 		void Add(const std::string& Rank, int ClientID = -1);
 		[[nodiscard]] GuildResult Remove(const std::string& Rank);
 		void UpdateDefaultRank();
+		void TickRankCheckRetry();
+		void ReloadFromDatabaseAsync(GuildRankIdentifier DefaultID, std::string MembersJson,
+			std::function<void(bool)> Callback);
 
 	private:
-		void Init(GuildRankIdentifier DefaultID);
+		void AddRank(const std::string& Rank, int ClientID, int Attempts, RankCreateCallback OnCreated = {});
+		void FailRankAdd(const std::string& Rank, int ClientID, const RankCreateCallback& OnCreated);
+		void FinishRankAdd(const std::string& Rank, int ClientID, GuildResult Result, const char* pDisplayRank = nullptr);
+		void StartRankCheck(const std::string& Rank, int ClientID, int RankID, RankCreateCallback OnCreated = {});
+		void CheckRankCreated(const std::shared_ptr<SRankCheck>& pCheck);
+		void CompleteRankAdd(GuildIdentifier GuildID, GuildRankIdentifier RankID, const std::string& Rank,
+			int64_t Rights, const std::string& PendingRank, int ClientID, bool DeleteCreatedRank);
+		void ClearRanks();
+		void LoadRanks(Db::CResultSet& Result, GuildRankIdentifier DefaultID);
 	};
 
 	/* -------------------------------------
@@ -266,20 +476,42 @@ public:
 		[[nodiscard]] bool SetRank(CRank* pRank);
 		[[nodiscard]] bool DepositInBank(int Value);
 		[[nodiscard]] bool WithdrawFromBank(int Value);
+
+		// Replace the cached row data without saving, logging or resetting the menu.
+		void ReloadData(CRank* pRank, const BigInt& Deposit);
 	};
 
 	using MembersContainer = std::map<int, CMember*>;
 	class CMembersManager
 	{
+		struct SPendingMember
+		{
+			GuildRankIdentifier m_RankID {};
+			std::string m_Deposit {};
+			int m_Fields {};
+			bool m_Removed {};
+		};
+		friend class CMember;
+		friend class CRanksManager;
 		CGS* GS() const;
 		CGuild* m_pGuild {};
 		CRequestsManager* m_pRequests {};
 		MembersContainer m_apMembers {};
+		bool m_UpdatingMembers {};
+		mutable Db::CRequest m_SaveRequest {};
+		mutable SGuildRetry m_SaveRetry {};
+		mutable std::map<int, SPendingMember> m_PendingMembers {};
+		mutable std::map<int, SPendingMember> m_SavingMembers {};
+		mutable bool m_SaveInFlight {};
+		mutable bool m_SaveDirty {};
 
 	public:
 		CMembersManager(CGuild* pGuild, const std::string& JsonMembers);
 		~CMembersManager();
 
+		// True while member objects are replaced from a reload; the accounts of
+		// unchanged members must not be reset then.
+		bool IsUpdatingMembers() const { return m_UpdatingMembers; }
 		CRequestsManager* GetRequests() const { return m_pRequests; }
 		CMember* Get(int AccountID);
 		MembersContainer& GetContainer() { return m_apMembers; }
@@ -290,9 +522,16 @@ public:
 		[[nodiscard]] GuildResult Kick(int AccountID);
 		void ResetDeposits();
 		void Save() const;
+		bool IsSavePending() const { return m_SaveInFlight || m_SaveDirty || !m_PendingMembers.empty() || !m_SavingMembers.empty(); }
+		void TickSaveRetry() const;
+
+		void ReloadMembers(const std::string& JsonMembers);
 
 	private:
 		void Init(const std::string& JsonMembers);
+		void MarkMemberChanged(int AccountID, int Fields) const;
+		void MergeSavingIntoPending() const;
+		void StartSave() const;
 	};
 
 	/* -------------------------------------
@@ -315,12 +554,15 @@ public:
 		CGS* GS() const;
 		CGuild* m_pGuild {};
 		RequestsContainer m_aRequestsJoin {};
+		CGuildAsyncRead m_Read {};
 
 	public:
 		CRequestsManager() = delete;
 		CRequestsManager(CGuild* pGuild);
 		~CRequestsManager();
 
+		void LoadFromDatabaseAsync();
+		void TickLoadRetry();
 		const RequestsContainer& GetContainer() const { return m_aRequestsJoin; }
 
 		[[nodiscard]] GuildResult Request(int FromUID);
@@ -328,7 +570,6 @@ public:
 		void Deny(int UserID, const CMember* pFromMember = nullptr);
 
 	private:
-		void Init();
 		RequestsContainer::iterator FindRequest(int AccountID);
 	};
 
@@ -345,6 +586,11 @@ private:
 		DBField<int>((int)GuildUpgrade::AvailableSlots, "AvailableSlots", "Available slots", GUILD_NEW_UPGRADE_SLOTS, GUILD_MAX_SLOTS),
 		DBField<int>((int)GuildUpgrade::ChairLevel, "ChairLevel", "Chair level", GUILD_NEW_UPGRADE_CHAIR, 100),
 		DBField<int>((int)GuildUpgrade::DecorationSlots, "DecorationSlots", "Decoration slots", GUILD_NEW_UPGRADE_DECORATION_SLOT, 30),
+		DBField<int>((int)GuildProgression::QuestExperience, "QuestExperienceLevel", "Quest experience progression", 0, GUILD_PROGRESSION_MAX_LEVEL),
+		DBField<int>((int)GuildProgression::QuestGold, "QuestGoldLevel", "Quest gold progression", 0, GUILD_PROGRESSION_MAX_LEVEL),
+		DBField<int>((int)GuildProgression::MobDropChance, "MobDropChanceLevel", "Mob drop progression", 0, GUILD_PROGRESSION_MAX_LEVEL),
+		DBField<int>((int)GuildProgression::FarmGrowth, "FarmGrowthLevel", "Farm growth progression", 0, GUILD_PROGRESSION_MAX_LEVEL),
+		DBField<int>((int)GuildProgression::GuildExperience, "GuildExperienceLevel", "Guild experience progression", 0, GUILD_PROGRESSION_MAX_LEVEL),
 	};
 
 	CBank* m_pBankManager {};
@@ -353,10 +599,27 @@ private:
 	CMembersManager* m_pMembers {};
 	CGuildHouse* m_pHouse {};
 	bool m_PvPEnabled {};
+	bool m_Ready {};
+	bool m_LoadFailed {};
+	// Member ids from the row while ranks load, before the member cache is ready.
+	std::set<int> m_LoadingMemberIDs {};
+	bool m_ReconcilePending {};
+	bool m_ReconcileInFlight {};
+	uint64_t m_ReconcileGeneration {};
+	uint64_t m_ReconcileInFlightGeneration {};
+	SGuildRetry m_ReconcileRetry {};
+	Db::CRequest m_ReconcileRequest {};
+	std::shared_ptr<SGuildAsyncLifetime> m_pLifetime { std::make_shared<SGuildAsyncLifetime>() };
 
 public:
 	CGuild() = default;
 	~CGuild();
+
+	// Every asynchronous callback of this guild and its sub-objects checks this
+	// node, so an answer delivered after the guild was deleted stops first.
+	std::weak_ptr<SGuildAsyncLifetime> GetLifetime() const { return m_pLifetime; }
+	void TickBackgroundLoads();
+	void ReconcileFromDatabase();
 
 	static CGuild* CreateElement(const GuildIdentifier& ID)
 	{
@@ -365,39 +628,13 @@ public:
 		return m_pData.emplace_back(pData);
 	}
 
-	void Init(const std::string& Name, const std::string& JsonMembers, GuildRankIdentifier DefaultRankID, int Level,
-		uint64_t Experience, int Score, int LeaderUID, const BigInt& Bank, int64_t Logflag, const Db::CResultSet* pResult)
-	{
-		m_Name = Name;
-		m_LeaderUID = LeaderUID;
-		m_Level = Level;
-		m_Experience = Experience;
-		m_Score = Score;
-		m_PvPEnabled = false;
-		if(pResult)
-		{
-			m_UpgradesData.initFields(*pResult);
-			m_PvPEnabled = pResult->GetBoolean("PvPEnabled");
-		}
-
-		// components init
-		delete m_pLogger;
-		delete m_pBankManager;
-		delete m_pRanks;
-		delete m_pMembers;
-		m_pLogger = new CLogEntry(this, Logflag);
-		m_pBankManager = new CBank(Bank, this);
-		m_pRanks = new CRanksManager(this, DefaultRankID);
-		m_pMembers = new CMembersManager(this, JsonMembers);
-		m_pRanks->UpdateDefaultRank();
-	}
-
-	void InitFromRow(const Db::CResultSet& Result)
-	{
-		Init(Result.GetString("Name"), Result.GetString("Members"), Result.GetInt("DefaultRankID"), Result.GetInt("Level"),
-			Result.GetUInt64("Exp"), Result.GetInt("Score"), Result.GetInt("LeaderUID"), Result.GetBigInt("Bank"),
-			Result.GetInt64("LogFlag"), &Result);
-	}
+	void InitAsync(const std::string& Name, const std::string& JsonMembers, GuildRankIdentifier DefaultRankID, int Level,
+		uint64_t Experience, int Score, int LeaderUID, const BigInt& Bank, int64_t Logflag, const Db::CResultSet* pResult,
+		std::function<void(bool)> OnComplete);
+	void InitFromRowAsync(const Db::CResultSet& Result, std::function<void(bool)> OnComplete);
+	void ReloadFromRowAsync(const Db::CResultSet& Result, std::function<void(bool)> OnComplete);
+	bool IsReady() const { return m_Ready; }
+	bool LoadFailed() const { return m_LoadFailed; }
 
 	// Get guild ID
 	GuildIdentifier GetID() const
@@ -489,6 +726,11 @@ public:
 	// Get upgrade price
 	int GetUpgradePrice(GuildUpgrade Type);
 
+	// Guild progression tree
+	int GetProgressionLevel(GuildProgression Type) const;
+	int GetProgressionPrice(GuildProgression Type) const;
+	[[nodiscard]] bool UpgradeProgression(GuildProgression Type);
+
 	// Add experience to guild
 	void AddExperience(uint64_t Experience);
 
@@ -509,6 +751,10 @@ public:
 
 	// Check if an account is a member of the guild
 	static bool IsAccountMemberGuild(int AccountID);
+
+private:
+	void CancelReconcile();
+	void StartReconcile();
 };
 
 #endif

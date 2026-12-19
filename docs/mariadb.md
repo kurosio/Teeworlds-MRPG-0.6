@@ -195,6 +195,21 @@ mysql -u root -p mrpg_shared < mrpg_shared.sql
 mysql -u root -p mrpg_local < mrpg_local.sql
 ```
 
+### Updating an existing shared schema
+
+For an existing installation, do not re-import the dump over live data. Back up the shared
+schema, stop game servers that can write to it, then apply the shared-table upgrades from the
+release. Guild progression requires these columns on `mrpg_shared.tw_guilds`:
+
+```bash
+mysql -u root -p mrpg_shared < sql/upgrade_tw_guilds.sql
+```
+
+The script is safe to run more than once: it adds only missing columns and changes no existing
+column or row. New installations get the columns from `mrpg_shared.sql`. Guild progression level
+one costs 250,000 gold by default; costs scale by level (250,000, 500,000, 750,000, then
+1,000,000). Servers can change the base with `sv_guild_progression_upgrade_price`.
+
 ## 4. Shared and local databases
 
 ### Tables

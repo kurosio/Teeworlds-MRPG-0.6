@@ -6,7 +6,7 @@
 namespace HouseDb
 {
 	// house tables
-	Db::CResultSet ListHouses(int WorldID);
+	Db::CRequest ReadHouses(int WorldID);
 	Db::CRequest SaveRentDays(int HouseID, int64_t RentEndTimestamp);
 	Db::CRequest ResetBankAndRent(int HouseID, int64_t RentEndTimestamp);
 	Db::CRequest SaveBank(int HouseID, std::string_view Bank);
@@ -15,7 +15,7 @@ namespace HouseDb
 	namespace Shared
 	{
 		// house and guild house same tables
-		Db::CResultSet ListDecorations(std::string_view Table, int WorldID, int HouseID);
+		Db::CRequest ReadDecorations(std::string_view Table, int WorldID, int HouseID);
 		Db::CRequest CreateDecoration(std::string_view Table, int ItemID, int HouseID, int PosX, int PosY, int WorldID);
 		Db::CRequest DeleteDecoration(std::string_view Table, int HouseID, int ItemID, int PosX, int PosY);
 	};

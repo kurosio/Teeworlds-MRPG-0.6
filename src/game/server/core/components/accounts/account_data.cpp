@@ -12,6 +12,7 @@
 #include <components/achievements/achievement_data.h>
 #include <components/inventory/inventory_manager.h>
 #include <components/guilds/guild_manager.h>
+#include <components/guilds/guild_data.h>
 #include <components/worlds/world_manager.h>
 #include <tools/db_async_context.h>
 
@@ -315,6 +316,8 @@ void CAccountData::ReinitializeGuild(bool SetNull)
 		// Iterate through all the group data objects
 		for(auto pGuild : CGuild::Data())
 		{
+			if(!pGuild->IsReady())
+				continue;
 			// Check if the account ID of the group data object matches the account ID of the current account
 			auto& pMembers = pGuild->GetMembers()->GetContainer();
 			if(pMembers.find(m_ID) != pMembers.end() && pMembers.at(m_ID) != nullptr)
@@ -322,6 +325,15 @@ void CAccountData::ReinitializeGuild(bool SetNull)
 				m_pGuildData = pGuild;
 				return;
 			}
+		}
+
+		// A guild that is still loading is not a guild the account left. Keep the
+		// pointer until the load ends, so a slow read does not remove the guild.
+		if(m_pGuildData)
+		{
+			const auto& Guilds = CGuild::Data();
+			if(std::find(Guilds.begin(), Guilds.end(), m_pGuildData) != Guilds.end() && !m_pGuildData->IsReady())
+				return;
 		}
 	}
 
@@ -471,10 +483,11 @@ void CAccountData::AddExperience(uint64_t Value, bool ApplyMultipliers) const
 		GS()->Core()->WorldManager()->NotifyUnlockedZonesByLeveling(pPlayer);
 	}
 
-	// add experience to the guild
+	// Each guild progression level adds one guild XP to experience awards.
 	if(HasGuild())
 	{
-		m_pGuildData->AddExperience(1);
+		const auto GuildExperience = 1 + m_pGuildData->GetProgressionLevel(GuildProgression::GuildExperience);
+		m_pGuildData->AddExperience(GuildExperience);
 	}
 }
 

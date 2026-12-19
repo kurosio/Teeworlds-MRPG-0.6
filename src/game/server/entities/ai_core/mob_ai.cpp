@@ -7,6 +7,7 @@
 #include <game/server/entities/character_bot.h>
 #include <game/server/playerbot.h>
 #include <game/server/core/components/quests/quest_manager.h>
+#include <game/server/core/components/guilds/guild_data.h>
 #include <game/server/core/components/tunes/tune_zone_manager.h>
 #include <game/server/core/components/skills/entities/attack_teleport/attack_teleport.h>
 
@@ -102,6 +103,8 @@ void CMobAI::OnRewardPlayer(CPlayer* pPlayer, vec2 Force) const
 	// drop item's
 	{
 		const float LuckyScale = 1.0f + pPlayer->GetTotalAttributeChance(AttributeIdentifier::LuckyDropItem).value_or(0.f) / 100.0f;
+		auto* pGuild = pPlayer->Account()->GetGuild();
+		const float GuildDropChanceBonus = pGuild ? float(GUILD_PROGRESSION_PERCENT_PER_LEVEL * pGuild->GetProgressionLevel(GuildProgression::MobDropChance)) : 0.0f;
 
 		for(int i = 0; i < MAX_DROPPED_FROM_MOBS; i++)
 		{
@@ -111,7 +114,7 @@ void CMobAI::OnRewardPlayer(CPlayer* pPlayer, vec2 Force) const
 				continue;
 
 			const auto* pItemInfo = GS()->GetItemInfo(DropID);
-			const float FinalChance = minimum(m_pMobInfo->m_aRandomItem[i] * LuckyScale, 100.0f);
+			const float FinalChance = minimum(m_pMobInfo->m_aRandomItem[i] * LuckyScale + GuildDropChanceBonus, 100.0f);
 			pPlayer->Account()->GetBonusManager().ApplyBonuses(MultiplierType::MobDrop, &DropValue);
 
 			// currency -> direct inventory

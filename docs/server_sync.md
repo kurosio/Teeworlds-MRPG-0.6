@@ -80,15 +80,16 @@ every game server through the same remote database endpoint, or a receiver
 cannot apply the event. The account takeover flow also assumes shared account
 data. Local-only tables must not be used as cross-server state. Database
 operations use direct MariaDB connections to the configured remote endpoint.
-Delivery is not durable or acknowledged end to end. The sending server keeps
-unsent frames in memory and retries them after reconnect if the connection
-breaks mid-write; once a frame has been written to its TCP socket, it is removed
-from that queue, even though the relay may not yet have forwarded or receivers
-may not have processed it. The queue is bounded (10,000 messages) and is lost
-when the sending process exits. Duplicate IDs are filtered by receivers for
-frames that are retried, so persistent-state handlers should still be
-idempotent. Treat relay synchronization as a low-latency notification mechanism,
-not as a durable message bus or substitute for shared database consistency.
+Delivery is not durable or acknowledged end to end. Events pushed while the
+relay connection is offline are dropped, and any event bytes still in the
+sender's output buffer are discarded when a connection breaks. Once an event
+has been written to the TCP socket, the sender has no confirmation that the
+relay forwarded it or that receivers processed it. Servers that are down,
+restarting, or disconnected miss events; there is no replay or catch-up. The
+receiver's bounded duplicate cache keys on `(sender ID, message ID)` and is
+in-memory only. Treat relay synchronization as a low-latency notification
+mechanism, not a durable message bus or substitute for shared database
+consistency.
 
 ## Source layout
 
@@ -152,9 +153,9 @@ config lines, so a value has to be quoted:
 (`start /b`), so no window flashes at all. The flag is recognized by the console
 itself and is not a setting, so it does not appear in `relay.cfg`.
 
-Messages produced while the relay is unreachable stay in the in-memory queue
-(up to 10,000) and are sent after reconnect; additional messages are dropped
-when it is full, and queued messages are lost if the game server exits.
+Events pushed while the relay is unreachable are dropped. Events in the
+non-blocking output buffer are also discarded if the connection breaks before
+they reach the relay; neither side replays missed events after reconnection.
 `Sync->IsConnected()` and `Sync->PendingCount()` are available for console
 output or metrics.
 
@@ -225,11 +226,10 @@ Not implemented, but the ground is prepared:
    a relay that listens nowhere, `bindaddr` of a single family, and numbers a peer
    may send that do not fit into an integer;
 3. the game server side with `test_server_sync`, a small program around the real
-   `CServerSync`: an event queued with `Push()` before the connection exists is
-   delivered through the relay to another server with its event name and value;
-   without a relay it stays in the queue, with a relay that starts later it is
-   sent as soon as the connection exists, and after a relay restart the server
-   reconnects and keeps working.
+   `CServerSync`: event delivery with the event name and object ID, per-sender
+   duplicate filtering, dropping an event pushed while disconnected (including
+   when the relay starts later), and reconnecting after a relay restart without
+   replaying missed events.
 
 ```bash
 cmake --build build --target mmoteeworlds_relay test_server_sync

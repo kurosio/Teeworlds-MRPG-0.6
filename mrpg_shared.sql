@@ -1208,8 +1208,15 @@ CREATE TABLE `tw_guilds` (
   `AvailableSlots` int(11) NOT NULL DEFAULT 2,
   `ChairLevel` int(11) NOT NULL DEFAULT 1,
   `DecorationSlots` int(11) NOT NULL DEFAULT 5,
+  `QuestExperienceLevel` tinyint(3) unsigned NOT NULL DEFAULT 0,
+  `QuestGoldLevel` tinyint(3) unsigned NOT NULL DEFAULT 0,
+  `MobDropChanceLevel` tinyint(3) unsigned NOT NULL DEFAULT 0,
+  `FarmGrowthLevel` tinyint(3) unsigned NOT NULL DEFAULT 0,
+  `GuildExperienceLevel` tinyint(3) unsigned NOT NULL DEFAULT 0,
   `PvPEnabled` tinyint(1) NOT NULL DEFAULT 0,
-  PRIMARY KEY (`ID`)
+  PRIMARY KEY (`ID`),
+  UNIQUE KEY `UQ_GuildName` (`Name`),
+  UNIQUE KEY `UQ_GuildLeader` (`LeaderUID`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 --

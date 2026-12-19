@@ -14,53 +14,121 @@
 
 constexpr int g_UpdateTextLifeTime = SERVER_TICK_SPEED * 2;
 constexpr float g_HouseChancePlanting = 0.025f;
+static std::unordered_set<int> gs_PlayerHouseWorldsLoaded;
+static bool gs_PlayerHouseLinksLoaded = false;
+
+namespace
+{
+	void RefreshOnlineHouseMembership()
+	{
+		for(int WorldID = 0; WorldID < Instance::Server()->GetWorldsSize(); ++WorldID)
+		{
+			auto* pGS = static_cast<CGS*>(Instance::GameServer(WorldID));
+			for(int ClientID = 0; ClientID < MAX_PLAYERS; ++ClientID)
+			{
+				auto* pPlayer = pGS->GetPlayer(ClientID, true);
+				if(!pPlayer)
+					continue;
+
+				auto* pOldHouse = pPlayer->Account()->GetHouse();
+				pPlayer->Account()->ReinitializeHouse();
+				if(pOldHouse != pPlayer->Account()->GetHouse())
+					pPlayer->m_VotesData.UpdateVotes(MENU_MAIN);
+			}
+		}
+	}
+}
 
 void CHouseManager::OnInitLink(const std::string& Type, int64_t OwnerID, int64_t TargetID, const std::string& MetaJson)
 {
-	if(Type == "player_house")
-	{
-		m_LoadedHouseLinks.insert(TargetID);
-		auto* pHouse = GetHouse(TargetID);
-		if (!pHouse)
-			return;
+	if(Type != "player_house")
+		return;
 
-		pHouse->SetAccountID(static_cast<int>(OwnerID));
-
-		const auto Meta = nlohmann::json::parse(MetaJson, nullptr, false);
-		if (!Meta.is_object())
-			return;
-
-		if (const auto It = Meta.find("rent_end"); It != Meta.end() && It->is_number_integer())
-			pHouse->SetRentEndTimestamp(It->get<int64_t>());
-		if (const auto It = Meta.find("bank"); It != Meta.end() && It->is_string())
-			pHouse->GetBankManager()->Set(BigInt(It->get<std::string>()));
-		if (const auto It = Meta.find("farm_items"); It != Meta.end())
-			pHouse->GetFarmzonesManager()->LoadItems(It->dump());
-	}
+	m_LoadedHouseLinks.insert(TargetID);
+	m_vPendingHouseLinks.push_back({OwnerID, TargetID, MetaJson});
 }
 
-void CHouseManager::OnInitWorld(int WorldID)
+void CHouseManager::LoadHouses(int WorldID)
 {
-	auto Houses = HouseDb::ListHouses(WorldID);
-	while(Houses.Next())
-	{
-		const int ID = Houses.GetInt("ID");
-		const time_t RentEnd = Houses.GetInt64("RentDays");
-		const std::string Bank = Houses.GetString("Bank");
-		const std::string Farmzones = Houses.GetString("Farmzones");
-		const std::string ClassName = Houses.GetString("Class");
-		const int InitialFee = Houses.GetInt("InitialFee");
-		const int HouseWorldID = Houses.GetInt("WorldID");
-		const std::string Doors = Houses.GetString("Doors");
-		const std::string Properties = Houses.GetString("Properties");
+	if(m_HousesLoading || m_HousesLoaded || Server()->Tick() < m_NextHouseLoadTryTick)
+		return;
 
-		auto* pHouse = CHouse::CreateElement(ID);
-		pHouse->Init(ClassName, RentEnd, InitialFee, BigInt(Bank), HouseWorldID, Doors, Farmzones, Properties);
-	}
+	m_HouseLoadWorldID = WorldID;
+	m_HousesLoading = true;
+	m_HouseLoadRequest = HouseDb::ReadHouses(WorldID);
+	m_HouseLoadRequest.Then([this, WorldID](Db::CResultSet&& Houses)
+	{
+		m_HousesLoading = false;
+		if(!Houses.Ok())
+		{
+			m_NextHouseLoadTryTick = Server()->Tick() + Server()->TickSpeed();
+			dbg_msg("house", "failed to read houses for world %d; will retry asynchronously", WorldID);
+			return;
+		}
+
+		while(Houses.Next())
+		{
+			const int ID = Houses.GetInt("ID");
+			if(GetHouse(ID))
+				continue;
+			const time_t RentEnd = Houses.GetInt64("RentDays");
+			const std::string Bank = Houses.GetString("Bank");
+			const std::string Farmzones = Houses.GetString("Farmzones");
+			const std::string ClassName = Houses.GetString("Class");
+			const int InitialFee = Houses.GetInt("InitialFee");
+			const int HouseWorldID = Houses.GetInt("WorldID");
+			const std::string Doors = Houses.GetString("Doors");
+			const std::string Properties = Houses.GetString("Properties");
+
+			auto* pHouse = CHouse::CreateElement(ID);
+			pHouse->Init(ClassName, RentEnd, InitialFee, BigInt(Bank), HouseWorldID, Doors, Farmzones, Properties);
+		}
+
+		m_HousesLoaded = true;
+		gs_PlayerHouseWorldsLoaded.insert(WorldID);
+		UpdatePendingHouseLinks();
+	});
 }
 
-void CHouseManager::OnLinksLoaded()
+void CHouseManager::UpdatePendingHouseLinks()
 {
+	if(!m_LinksLoaded || !gs_PlayerHouseLinksLoaded || gs_PlayerHouseWorldsLoaded.size() < (size_t)Instance::Server()->GetWorldsSize())
+		return;
+	if(m_LinksFinalized && m_vPendingHouseLinks.empty())
+		return;
+
+	for(auto It = m_vPendingHouseLinks.begin(); It != m_vPendingHouseLinks.end();)
+	{
+		auto* pHouse = GetHouse(It->m_HouseID);
+		if(!pHouse)
+		{
+			It = m_vPendingHouseLinks.erase(It);
+			continue;
+		}
+
+		pHouse->SetAccountID(static_cast<int>(It->m_OwnerID));
+		const auto Meta = nlohmann::json::parse(It->m_MetaJson, nullptr, false);
+		if(Meta.is_object())
+		{
+			if(const auto RentEnd = Meta.find("rent_end"); RentEnd != Meta.end() && RentEnd->is_number_integer())
+				pHouse->SetRentEndTimestamp(RentEnd->get<int64_t>());
+			if(const auto Bank = Meta.find("bank"); Bank != Meta.end() && Bank->is_string())
+				pHouse->GetBankManager()->Set(BigInt(Bank->get<std::string>()));
+			if(const auto FarmItems = Meta.find("farm_items"); FarmItems != Meta.end())
+				pHouse->GetFarmzonesManager()->LoadItems(FarmItems->dump());
+		}
+		It = m_vPendingHouseLinks.erase(It);
+	}
+	m_LinksFinalized = true;
+	EnsureHouseLinks();
+	RefreshOnlineHouseMembership();
+}
+
+void CHouseManager::EnsureHouseLinks()
+{
+	if(!m_LinksFinalized)
+		return;
+
 	for(const auto* pHouse : CHouse::Data())
 	{
 		if(m_LoadedHouseLinks.contains(pHouse->GetID()))
@@ -71,7 +139,7 @@ void CHouseManager::OnLinksLoaded()
 			{"bank", pHouse->GetBankManager()->Get().to_string()},
 			{"farm_items", nlohmann::json::parse(pHouse->GetFarmzonesManager()->GetItemsJson())}
 		};
-
+		m_LoadedHouseLinks.insert(pHouse->GetID());
 		Links::Add("player_house", 0, pHouse->GetID(), MetaJson.dump()).Then(
 			[HouseID = pHouse->GetID()](Db::CResultSet&& Result)
 			{
@@ -81,8 +149,25 @@ void CHouseManager::OnLinksLoaded()
 	}
 }
 
+void CHouseManager::OnInitWorld(int WorldID)
+{
+	LoadHouses(WorldID);
+}
+
+void CHouseManager::OnLinksLoaded()
+{
+	m_LinksLoaded = true;
+	gs_PlayerHouseLinksLoaded = true;
+	UpdatePendingHouseLinks();
+}
+
 void CHouseManager::OnTick()
 {
+	LoadHouses(GS()->GetWorldID());
+	UpdatePendingHouseLinks();
+	for(auto* pHouse : CHouse::Data())
+		pHouse->GetDecorationManager()->Update();
+
 	// update houses text only from main world its will call creating text on house world
 	if(GS()->GetWorldID() == INITIALIZER_WORLD_ID)
 	{

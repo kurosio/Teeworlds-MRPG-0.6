@@ -2,6 +2,7 @@
 #define GAME_SERVER_CORE_COMPONENTS_HOUSES_BASE_DECORATION_MANAGER_H
 
 #include "interface_house.h"
+#include <engine/server/db/db_async.h>
 
 class CGS;
 class CHouse;
@@ -15,6 +16,10 @@ class CDecorationManager
 	std::string m_DecorationTableName {};
 	CEntityDrawboard* m_pDrawBoard {};
 	IHouse* m_pHouse {};
+	Db::CRequest m_LoadRequest {};
+	bool m_DecorationsLoaded {};
+	bool m_DecorationsLoading {};
+	int64_t m_NextLoadTryTick {};
 
 public:
 	CGS* GS() const;
@@ -31,6 +36,7 @@ public:
 	bool Add(const EntityPoint* pPoint) const;
 	bool Remove(const EntityPoint* pPoint) const;
 	bool HasFreeSlots() const;
+	void Update();
 	IHouse* GetHouse() const { return m_pHouse; }
 
 private:

@@ -21,8 +21,8 @@
  * their database, by the ID in the event).
  *
  * The connection never blocks the game thread: OnTick() moves bytes in and out
- * of a non-blocking socket and returns immediately. Messages survive a broken or
- * missing connection, they are sent as soon as it exists.
+ * of a non-blocking socket and returns immediately. Events are best-effort and
+ * are dropped when no relay connection is online or a connection breaks.
  *
  * Typical use, from a game component:
  *   Sync->Push(syncevents::GUILD_CREATE, GS()->GetWorldID(), GuildID);
@@ -49,8 +49,8 @@ namespace syncevents
 
 class CServerSync
 {
-	// Bounded memory: the queue of unsent messages, the cache of handled message
-	// IDs of the other servers, and the accepted length of an event name.
+	// Bounded memory: the active connection's output queue, the cache of handled
+	// message IDs of other servers, and the accepted length of an event name.
 	static constexpr size_t MAX_PENDING = 10000;
 	static constexpr size_t MAX_PROCESSED_CACHE = 8192;
 	static constexpr int MAX_EVENT_NAME_LENGTH = 64;
@@ -86,9 +86,9 @@ public:
 	void SetEventCallback(EventCallback Fn) { m_EventCallback = std::move(Fn); }
 	void SetLocalizationHashProvider(LocalizationHashProvider Fn) { m_LocalizationHashProvider = std::move(Fn); }
 
-	// Queues an event for the other game servers and returns its ID, or 0 when
-	// the event was not queued (disabled, invalid name or the queue is full).
-	// Without a relay connection the event is kept until the reconnection.
+	// Sends a best-effort event to the other game servers and returns its ID, or
+	// 0 when it cannot be sent (disabled, invalid name, relay not online or its
+	// queue full).
 	int Push(const char* pEvent, int WorldID, int Value);
 
 	// Connects, sends and receives the pending messages once.
@@ -96,7 +96,7 @@ public:
 
 	bool IsConnected() const { return m_State == EState::ONLINE; }
 
-	// Number of messages waiting for a working connection.
+	// Number of messages waiting in the active connection's non-blocking output queue.
 	size_t PendingCount() const { return m_Pending.size(); }
 
 private:
@@ -136,13 +136,14 @@ private:
 	void HandleEvent(const std::string& Payload);
 	void AnnounceLocalizationHashes();
 
-	// Outgoing messages and the deduplication of the incoming ones.
-	void Queue(relay::EMsg Type, std::string Payload, int ID = 0);
+	// Outgoing messages and the deduplication of the incoming ones. Queue keeps
+	// its message only when there is room, and says so.
+	bool Queue(relay::EMsg Type, std::string Payload, int ID = 0);
 	void QueueJson(relay::EMsg Type, const nlohmann::json& Json);
 	int NextMessageID();
 	// Returns true when the message was already handled. Otherwise it is added
 	// to the bounded cache.
-	bool IsDuplicate(int RequestID);
+	bool IsDuplicate(int ServerID, int RequestID);
 
 	EventCallback m_EventCallback;
 	LocalizationHashProvider m_LocalizationHashProvider;
@@ -151,9 +152,8 @@ private:
 	NETSOCKET m_Socket = nullptr;
 	relay::CFrameReader m_Reader;
 
-	// Outgoing: m_Pending is the queue, the front m_InFlight messages are already
-	// copied into m_SendBuffer. They are only removed from the queue once the
-	// buffer is on the wire, so a failed connection keeps the events.
+	// Outgoing bytes for the current connection only. m_InFlight messages are
+	// copied into m_SendBuffer; Disconnect() discards both rather than replaying.
 	std::deque<SPendingMessage> m_Pending;
 	std::string m_SendBuffer;
 	size_t m_InFlight = 0;
@@ -172,8 +172,8 @@ private:
 	std::string m_LastDisconnectReason;
 	int64_t m_LastDisconnectLogTime = 0;
 
-	// IDs of the handled messages of the other servers, oldest first.
-	std::deque<int> m_ProcessedOrder;
+	// Handled (sender, message ID) pairs, oldest first. IDs are only unique per sender.
+	std::deque<std::pair<int, int>> m_ProcessedOrder;
 };
 
 // The game has exactly one connection: Sync->Push(...), Sync->OnTick().

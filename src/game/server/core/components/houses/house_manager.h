@@ -12,9 +12,28 @@ class CEntityHouseDecoration;
 class CHouseManager : public MmoComponent
 {
 	std::unordered_set<int64_t> m_LoadedHouseLinks;
+	struct SPendingHouseLink
+	{
+		int64_t m_OwnerID {};
+		int64_t m_HouseID {};
+		std::string m_MetaJson {};
+	};
+	std::vector<SPendingHouseLink> m_vPendingHouseLinks;
+	Db::CRequest m_HouseLoadRequest {};
+	int m_HouseLoadWorldID {};
+	bool m_HousesLoading {};
+	bool m_HousesLoaded {};
+	bool m_LinksLoaded {};
+	bool m_LinksFinalized {};
+	int64_t m_NextHouseLoadTryTick {};
+
+	void LoadHouses(int WorldID);
+	void UpdatePendingHouseLinks();
+	void EnsureHouseLinks();
 
 	~CHouseManager() override
 	{
+		m_HouseLoadRequest.Cancel();
 		// free data
 		mystd::freeContainer(CHouse::Data());
 	}

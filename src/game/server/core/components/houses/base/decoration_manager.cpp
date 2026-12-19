@@ -88,6 +88,7 @@ CGS* CDecorationManager::GS() const
 
 CDecorationManager::~CDecorationManager()
 {
+	m_LoadRequest.Cancel();
 	delete m_pDrawBoard;
 }
 
@@ -100,19 +101,45 @@ void CDecorationManager::Init()
 	m_pDrawBoard->SetFlags(DRAWBOARDFLAG_PLAYER_ITEMS);
 
 
-	// load points from database
-	auto Points = HouseDb::Shared::ListDecorations(m_DecorationTableName, GS()->GetWorldID(), m_pHouse->GetID());
-	while(Points.Next())
+	Update();
+}
+
+
+void CDecorationManager::Update()
+{
+	if(m_DecorationsLoaded || m_DecorationsLoading || GS()->Server()->Tick() < m_NextLoadTryTick)
+		return;
+
+	m_DecorationsLoading = true;
+	m_LoadRequest = HouseDb::Shared::ReadDecorations(m_DecorationTableName, GS()->GetWorldID(), m_pHouse->GetID());
+	m_LoadRequest.Then([this](Db::CResultSet&& Points)
 	{
-		const auto ItemID = Points.GetInt("ItemID");
-		const auto Pos = vec2(Points.GetInt("PosX"), Points.GetInt("PosY"));
-		m_pDrawBoard->AddPoint(Pos, ItemID);
-	}
+		m_DecorationsLoading = false;
+		if(!Points.Ok())
+		{
+			m_NextLoadTryTick = GS()->Server()->Tick() + GS()->Server()->TickSpeed();
+			return;
+		}
+		while(Points.Next())
+		{
+			const auto ItemID = Points.GetInt("ItemID");
+			const auto Pos = vec2(Points.GetInt("PosX"), Points.GetInt("PosY"));
+			m_pDrawBoard->AddPoint(Pos, ItemID);
+		}
+		m_DecorationsLoaded = true;
+	});
 }
 
 
 bool CDecorationManager::StartDrawing(CPlayer* pPlayer) const
 {
+	if(!m_DecorationsLoaded)
+	{
+		if(pPlayer)
+			GS()->Chat(pPlayer->GetCID(), "House decorations are still loading; try again shortly.");
+		return false;
+	}
+
 	// check valid
 	if(!pPlayer || !pPlayer->GetCharacter())
 		return false;
