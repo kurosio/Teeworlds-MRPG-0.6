@@ -8,52 +8,7 @@
 #include <game/server/core/balance/balance.h>
 #include <game/server/gamecontext.h>
 
-/**
- * @class PlayerAwareComponent
- * @brief A helper base class designed to encapsulate the logic for retrieving players.
- *
- * This class abstracts away the distinction between single-player (PlayerScenarioBase)
- * and group (GroupScenarioBase) scenarios. It provides a unified GetPlayers() method,
- * eliminating redundant code in components that need to interact with scenario participants.
- */
-template<typename T>
-class PlayerAwareComponent : public Component<ScenarioBase, T>
-{
-protected:
-	std::vector<CPlayer*> GetPlayers() const
-	{
-		std::vector<CPlayer*> vpPlayers;
-		ScenarioBase* pBaseScenario = this->Scenario();
-		if(const auto* pGroupScenario = dynamic_cast<const GroupScenarioBase*>(pBaseScenario))
-		{
-			vpPlayers = pGroupScenario->GetPlayers();
-		}
-		else if(const auto* pPlayerScenario = dynamic_cast<const PlayerScenarioBase*>(pBaseScenario))
-		{
-			if(CPlayer* pPlayer = pPlayerScenario->GetPlayer())
-				vpPlayers.push_back(pPlayer);
-		}
-		return vpPlayers;
-	}
-
-	void ForEachScenarioPlayer(const std::function<void(CPlayer*)>& Func) const
-	{
-		ScenarioBase* pBaseScenario = this->Scenario();
-		if(const auto* pGroupScenario = dynamic_cast<const GroupScenarioBase*>(pBaseScenario))
-		{
-			for(auto* pPlayer : pGroupScenario->GetPlayers())
-			{
-				if(pPlayer)
-					Func(pPlayer);
-			}
-		}
-		else if(const auto* pPlayerScenario = dynamic_cast<const PlayerScenarioBase*>(pBaseScenario))
-		{
-			if(auto* pPlayer = pPlayerScenario->GetPlayer())
-				Func(pPlayer);
-		}
-	}
-};
+#include "player_aware.h"
 
 /**
  * @class ConditionBranchComponent

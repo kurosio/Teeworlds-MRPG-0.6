@@ -17,6 +17,15 @@ class IStepComponent
 public:
 	virtual ~IStepComponent() = default;
 	virtual void Init(ScenarioBase* pScenario) { }
+	/**
+	 * @brief Whether the component found a scenario it can work with.
+	 *
+	 * A step may be reused by several scenario kinds (a component authored for a
+	 * player scenario inside a dungeon blueprint, for example). The registry drops
+	 * components that report false here instead of handing them a null scenario,
+	 * which used to end up in a crash on the first GS() call.
+	 */
+	virtual bool IsScenarioAccepted() const { return true; }
 	virtual void OnStart() { }
 	virtual void OnActive() { }
 	virtual void OnEnd() { }
@@ -63,6 +72,11 @@ public:
 	void Init(ScenarioBase* pScenario) override
 	{
 		m_pScenario = dynamic_cast<TBase*>(pScenario);
+	}
+
+	bool IsScenarioAccepted() const override
+	{
+		return m_pScenario != nullptr;
 	}
 
 	void OnStart() final

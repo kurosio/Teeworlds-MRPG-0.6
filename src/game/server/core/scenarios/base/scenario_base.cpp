@@ -1,8 +1,6 @@
 #include "component_registry.h"
 #include "scenario_base.h"
 
-#include <scenarios/base/scenario_base_player.h>
-#include <scenarios/base/scenario_base_group.h>
 #include <game/server/gamecontext.h>
 
 #include <ranges>
@@ -15,17 +13,7 @@ ScenarioBase::~ScenarioBase()
 
 int64_t ScenarioBase::GetClientsMask() const
 {
-	if(const auto* pPlayerScenario = dynamic_cast<const PlayerScenarioBase*>(this))
-		return CmaskOne(pPlayerScenario->GetClientID());
-
-	if(const auto* pGroupScenario = dynamic_cast<const GroupScenarioBase*>(this))
-	{
-		int64_t Mask = 0;
-		for(const int CID : pGroupScenario->GetParticipants())
-			Mask |= CmaskOne(CID);
-		return Mask;
-	}
-
+	// fallback for a scenario kind without participants
 	return CmaskAll();
 }
 
@@ -128,16 +116,11 @@ void ScenarioBase::ExecuteStepActiveActions()
 	auto& currentStep = m_mSteps.at(m_CurrentStepId);
 	if(Server()->Tick() % Server()->TickSpeed() == 0 && !currentStep.m_MsgInfo.empty())
 	{
-		if(const auto* pPlayerScenario = dynamic_cast<PlayerScenarioBase*>(this))
+		const auto& MsgInfo = currentStep.m_MsgInfo;
+		ForEachClientID([this, &MsgInfo](int ClientID)
 		{
-			if(const auto* pPlayer = pPlayerScenario->GetPlayer())
-				GS()->Broadcast(pPlayer->GetCID(), BroadcastPriority::GameHighlight, Server()->TickSpeed(), currentStep.m_MsgInfo.c_str());
-		}
-		else if(auto* pGroupScenario = dynamic_cast<GroupScenarioBase*>(this))
-		{
-			for(const auto& CID : pGroupScenario->GetParticipants())
-				GS()->Broadcast(CID, BroadcastPriority::GameHighlight, Server()->TickSpeed(), currentStep.m_MsgInfo.c_str());
-		}
+			GS()->Broadcast(ClientID, BroadcastPriority::GameHighlight, Server()->TickSpeed(), MsgInfo.c_str());
+		});
 	}
 
 	if(currentStep.m_CompletionLogic == StepCompletionLogic::SEQUENTIAL)

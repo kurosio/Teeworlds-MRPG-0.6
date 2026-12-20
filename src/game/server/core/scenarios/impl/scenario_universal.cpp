@@ -2,9 +2,6 @@
 
 #include <game/server/gamecontext.h>
 
-#include <game/server/core/entities/items/drop_items.h>
-#include <game/server/core/entities/group/entitiy_group.h>
-#include <game/server/entities/projectile.h>
 #include <game/server/core/scenarios/base/component_registry.h>
 
 namespace
@@ -87,113 +84,10 @@ namespace
 		}
 	};
 
-	class UniversalPickItemTaskComponent final : public Component<CUniversalScenario, UniversalPickItemTaskComponent>
-	{
-		vec2 m_Pos {};
-		CItem m_Item {};
-		std::string m_Chat {};
-		std::string m_Broadcast {};
-		CEntityDropItem* m_pEntDroppedItem {};
-
-	public:
-		explicit UniversalPickItemTaskComponent(const nlohmann::json& j)
-		{
-			InitBaseJsonField(j);
-			m_Pos = j.value("position", vec2 {});
-			m_Chat = j.value("chat", "");
-			m_Broadcast = j.value("broadcast", "");
-			if(j.contains("item"))
-				j["item"].get_to(m_Item);
-		}
-
-		DECLARE_COMPONENT_NAME("universal_pick_item_task")
-
-	private:
-		void OnStartImpl() override
-		{
-			auto* pPlayer = Scenario()->GetPlayer();
-			if(!pPlayer || !m_Item.IsValid())
-			{
-				Finish();
-				return;
-			}
-
-			if(!m_Item.Info()->IsStackable() && pPlayer->GetItem(m_Item)->HasItem())
-			{
-				Finish();
-				return;
-			}
-
-			const float Angle = angle(normalize(vec2 {}));
-			m_pEntDroppedItem = new CEntityDropItem(&GS()->m_World, m_Pos, vec2 {}, Angle, m_Item, Scenario()->GetClientID());
-			if(m_pEntDroppedItem)
-			{
-				GS()->CreatePlayerSpawn(m_Pos, Scenario()->GetClientsMask());
-				if(!m_Chat.empty())
-					GS()->Chat(Scenario()->GetClientID(), m_Chat.c_str());
-			}
-		}
-
-		void OnActiveImpl() override
-		{
-			if(!m_pEntDroppedItem)
-			{
-				Finish();
-				return;
-			}
-
-			if(!GS()->m_World.ExistEntity(m_pEntDroppedItem))
-			{
-				m_pEntDroppedItem = nullptr;
-				Finish();
-				return;
-			}
-
-			m_pEntDroppedItem->SetLifetime(Server()->TickSpeed() * g_Config.m_SvDroppedItemLifetime);
-			if(!m_Broadcast.empty())
-				GS()->Broadcast(Scenario()->GetClientID(), BroadcastPriority::GameAlert, Server()->TickSpeed(), m_Broadcast.c_str());
-		}
-	};
-
-	class UniversalShootmarkersComponent final : public Component<CUniversalScenario, UniversalShootmarkersComponent>
-	{
-		std::vector<std::pair<vec2, int>> m_vMarkers {};
-
-	public:
-		explicit UniversalShootmarkersComponent(const nlohmann::json& j)
-		{
-			InitBaseJsonField(j);
-			if(j.contains("markers") && j["markers"].is_array())
-			{
-				for(const auto& Marker : j["markers"])
-					m_vMarkers.emplace_back(Marker.value("position", vec2 {}), Marker.value("health", 1));
-			}
-		}
-
-		DECLARE_COMPONENT_NAME("universal_shootmarkers")
-
-	private:
-		void OnStartImpl() override
-		{
-			Scenario()->ResetShootmarkers();
-			for(const auto& [Pos, Health] : m_vMarkers)
-				Scenario()->CreateShootmarker(Pos, Health);
-		}
-
-		void OnActiveImpl() override
-		{
-			GS()->Broadcast(Scenario()->GetClientID(), BroadcastPriority::GameAlert, Server()->TickSpeed(), "Shoot the targets!");
-			if(Scenario()->IsShootmarkersDestroyed())
-				Finish();
-		}
-	};
-
 }
 
 template struct ComponentRegistrar<UniversalDoorControlComponent>;
 template struct ComponentRegistrar<UniversalConditionItemComponent>;
-template struct ComponentRegistrar<UniversalPickItemTaskComponent>;
-template struct ComponentRegistrar<UniversalShootmarkersComponent>;
 
 CUniversalScenario::CUniversalScenario(const nlohmann::json& jsonData)
 	: PlayerScenarioBase()
@@ -204,7 +98,6 @@ CUniversalScenario::CUniversalScenario(const nlohmann::json& jsonData)
 CUniversalScenario::~CUniversalScenario()
 {
 	m_vpPersonalDoors.clear();
-	m_vpShootmarkers.clear();
 }
 
 bool CUniversalScenario::OnStopConditions()
@@ -254,49 +147,3 @@ void CUniversalScenario::RemovePersonalDoor(const std::string& key)
 		m_vpPersonalDoors.erase(key);
 }
 
-bool CUniversalScenario::IsShootmarkersDestroyed() const
-{
-	return std::ranges::all_of(m_vpShootmarkers, [](const std::weak_ptr<CEntityGroup>& weakPtr)
-	{
-		return weakPtr.expired();
-	});
-}
-
-void CUniversalScenario::CreateShootmarker(const vec2& pos, int health)
-{
-	auto groupPtr = CEntityGroup::NewGroup(&GS()->m_World, CGameWorld::ENTTYPE_ACTION, GetClientID());
-	groupPtr->SetConfig("health", health);
-
-	const auto pEntity = groupPtr->CreatePickup(pos);
-	pEntity->SetMask(CmaskOne(GetClientID()));
-	pEntity->RegisterEvent(CBaseEntity::EventTick, [](CBaseEntity* pBase)
-	{
-		int& Health = pBase->GetGroup()->GetRefConfig("health", 0);
-		if(Health <= 0)
-		{
-			pBase->GS()->CreateCircleExplosion(6, 64.f, pBase->GetPos(), -1, WEAPON_WORLD, 0);
-			pBase->MarkForDestroy();
-			return;
-		}
-
-		for(auto* pProj = (CProjectile*)pBase->GameWorld()->FindFirst(CGameWorld::ENTTYPE_PROJECTILE); pProj; pProj = (CProjectile*)pProj->TypeNext())
-		{
-			if(!CmaskIsSet(pBase->GetMask(), pProj->GetOwnerCID()))
-				continue;
-
-			if(distance(pBase->GetPos(), pProj->GetCurrentPos()) < 48.f)
-			{
-				Health -= 1;
-				pBase->GS()->CreateDamage(pBase->GetPos(), pBase->GetClientID(), 1, random_angle(), pBase->GetMask());
-				pProj->MarkForDestroy();
-			}
-		}
-	});
-
-	m_vpShootmarkers.emplace_back(groupPtr);
-}
-
-void CUniversalScenario::ResetShootmarkers()
-{
-	m_vpShootmarkers.clear();
-}

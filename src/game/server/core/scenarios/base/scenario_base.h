@@ -4,10 +4,22 @@
 #include <base/types.h>
 #include "component.h"
 
+#include <functional>
+#include <memory>
+#include <vector>
+
 class CGS;
 class IServer;
 class CPlayer;
 
+/**
+ * @brief Common part of every scenario blueprint runner.
+ *
+ * The class does not know whether it drives one player (tutorial, quest scene) or a
+ * group (dungeon, world). Everything the scenario kinds differ in is expressed with
+ * virtual queries below (GetPlayers/ForEachClientID/GetClientsMask), so components and
+ * shared objective entities never need to inspect the concrete scenario type.
+ */
 class ScenarioBase
 {
 	friend class CScenarioPlayerManager;
@@ -30,7 +42,7 @@ protected:
 		{
 			m_ID = std::move(ID);
 			m_DelayTick = delayTick;
-			m_MsgInfo = msgInfo;
+			m_MsgInfo = std::move(msgInfo);
 		}
 
 		void AddComponent(std::unique_ptr<IStepComponent> pComponent)
@@ -74,7 +86,26 @@ private:
 public:
 	CGS* GS() const;
 	IServer* Server() const;
-	int64_t GetClientsMask() const;
+
+	/**
+	 * @brief Players this scenario currently drives.
+	 *
+	 * Empty for a scenario without participants (a group that was registered before the
+	 * players were added, for example). Derived kinds override it once instead of every
+	 * caller repeating a dynamic_cast.
+	 */
+	virtual std::vector<CPlayer*> GetPlayers() const { return {}; }
+	//! Client ids of the players above, without building a player list.
+	virtual void ForEachClientID(const std::function<void(int)>& /*Func*/) const { }
+	//! Bit mask of the participating clients, used for broadcasts and objective entities.
+	virtual int64_t GetClientsMask() const;
+	/**
+	 * @brief Client id to bind scenario objective entities to.
+	 *
+	 * A single-player scenario owns its entities by that player (they disappear with him),
+	 * a group scenario returns -1: an objective has to survive the leave of one member.
+	 */
+	virtual int GetObjectiveOwnerID() const { return -1; }
 
 	enum Flags { FLAG_NONE = 0, FLAG_REPEATABLE = 1 << 0 };
 	explicit ScenarioBase(int Flags = FLAG_NONE) noexcept : m_Flags(Flags) { }

@@ -7,10 +7,15 @@
 
 #include <game/server/core/tools/event_listener.h>
 
-class CEntityDropItem;
-class CEntityGroup;
 class CEntityPersonalDoor;
 
+/**
+ * @brief Single-participant scenario built from a JSON blueprint (tutorial, quest scene).
+ *
+ * Owns the player specific pieces only (personal doors). Steps that are useful for any
+ * scenario kind -- collect items, destroy markers, messages, conditions -- are registered
+ * from components/default.h and components/objectives.h and are not bound to this class.
+ */
 class CUniversalScenario : public PlayerScenarioBase, public IEventListener
 {
 	nlohmann::json m_JsonData {};
@@ -21,17 +26,13 @@ class CUniversalScenario : public PlayerScenarioBase, public IEventListener
 		std::unique_ptr<CEntityPersonalDoor> m_EntPtr {};
 	};
 	std::map<std::string, PersonalDoor> m_vpPersonalDoors {};
-	std::vector<std::weak_ptr<CEntityGroup>> m_vpShootmarkers {};
 
 public:
 	CUniversalScenario(const nlohmann::json& jsonData);
-	~CUniversalScenario();
+	~CUniversalScenario() override;
 
 	void CreatePersonalDoor(const std::string& key, const vec2& pos);
 	void RemovePersonalDoor(const std::string& key);
-	void ResetShootmarkers();
-	bool IsShootmarkersDestroyed() const;
-	void CreateShootmarker(const vec2& pos, int health);
 
 protected:
 	bool OnStopConditions() override;

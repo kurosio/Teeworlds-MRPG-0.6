@@ -3,6 +3,12 @@
 
 #include "scenario_base.h"
 
+/**
+ * @brief Scenario of a single participant (tutorial, quest scene).
+ *
+ * Everything the base class asks about participants is answered by the one client id
+ * the scenario is bound to.
+ */
 class PlayerScenarioBase : public ScenarioBase
 {
 	friend class CScenarioPlayerManager;
@@ -16,6 +22,11 @@ public:
 	explicit PlayerScenarioBase(int Flags = FLAG_NONE) : ScenarioBase(Flags) { }
 	CPlayer* GetPlayer() const;
 	int GetClientID() const { return m_ClientID; }
+
+	std::vector<CPlayer*> GetPlayers() const override;
+	void ForEachClientID(const std::function<void(int)>& Func) const override;
+	int64_t GetClientsMask() const override;
+	int GetObjectiveOwnerID() const override { return m_ClientID; }
 };
 
 #endif
