@@ -74,6 +74,7 @@ class ComponentRegistry
 		static const std::vector<SAlias> s_Aliases = {
 			{"universal_door_control", "door_control"},
 			{"dungeon_door_control", "door_control"},
+			{"dungeon_activate_point", "activate_point"},
 			{"universal_condition_item", "item_condition"},
 			{"universal_pick_item_task", "pick_item_task"},
 			{"universal_shootmarkers", "shootmarkers"},
@@ -200,7 +201,21 @@ public:
 			}
 		}
 
-		std::unique_ptr<IStepComponent> pComponent = It->second.m_Factory(*pJson);
+		// A blueprint may name a known component and give it the wrong field type (a string where
+		// a number belongs, a list where an object belongs). The constructor of the component
+		// reads the JSON and may throw: that is bad data, not a bug in the server, so the entry is
+		// reported and dropped like any other invalid component.
+		std::unique_ptr<IStepComponent> pComponent;
+		try
+		{
+			pComponent = It->second.m_Factory(*pJson);
+		}
+		catch(const std::exception& e)
+		{
+			dbg_msg("scenario", "component type '%s' has invalid fields and is skipped: %s", std::string(Name).c_str(), e.what());
+			return nullptr;
+		}
+
 		if(pComponent)
 			pComponent->AttachTo(pScenario);
 

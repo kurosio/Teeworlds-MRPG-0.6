@@ -248,14 +248,15 @@ JSON шага остаётся прежним:
 | `group_set_flags` | `actions.h` | `ScenarioGroupFlagsComponent` | `PlayerAwareComponent` |
 | `group_set_lives` | `actions.h` | `ScenarioGroupLivesComponent` | `PlayerAwareComponent` |
 | `group_set_spawn` | `actions.h` | `ScenarioGroupSpawnComponent` | `PlayerAwareComponent` |
-| `dungeon_activate_point` | `objectives.h` | `DungeonActivatePointComponent` | `PlayerAwareComponent` |
+| `activate_point` | `objectives.h` | `ActivatePointComponent` | `PlayerAwareComponent` |
 | `dungeon_complete` | `actions.h` | `DungeonCompleteComponent` | `ScenarioCompleteComponent` (пресет) |
 
 Раскладка раунда 4 дала 26 JSON-имён; после §16 их 23: три имени-пресета (`dungeon_door_control`,
 `world_group_lives`, `quest_condition`) стали алиасами одного типа.
 
 Виды и формы каждого типа перечислены в §14: 21 тип создаётся в любом виде, 2 целенаправленных
-(`dungeon_activate_point`, `dungeon_complete`) относятся только к подземелью.
+(`dungeon_activate_point`, `dungeon_complete`) относятся только к подземелью (позже точка
+захвата стала универсальной — см. §17).
 
 ### 6.1. Что улучшено по ходу раскладки
 
@@ -280,10 +281,10 @@ JSON шага остаётся прежним:
   `condition_movement` собирала список три раза за тик (проверка, прогресс, таймаут),
   `dynamic_condition` — два раза.
 - **Нет деления на ноль при низком `sv_timestamps`/`TickSpeed`**: `TickSpeed()/2` и
-  `TickSpeed()/5` в `condition_movement`/`dungeon_activate_point` обёрнуты в
+  `TickSpeed()/5` в `condition_movement`/`activate_point` обёрнуты в
   `std::max(1, ...)`.
 - **Broadcast без временного вектора игроков**: `ForEachClientID` вместо
-  `Scenario()->GetPlayers()` в `dungeon_activate_point` и `world_complete`
+  `Scenario()->GetPlayers()` в `activate_point` и `scenario_complete`
   (и `ForEachScenarioPlayer` вместо ручного цикла по копии вектора в presentation/
   player_actions/conditions/combat).
 - **`branch_random`** бросает `random_float(100.0f)` того же RNG вместо `rand() % 100`.
@@ -865,7 +866,7 @@ cid; ни один компонент не знает ни одного из э�
   награждает группу), а звук и награды `world_complete` выдаёт одинаково везде. Завершение
   срабатывает в тот же тик: шаг закрывается (`OnEnd` у всех его компонентов), затем сценарий
   останавливается — то есть `complete` не ждёт остальных компонентов шага;
-- `dungeon_activate_point` — тот же код, что и раньше, теперь честно работает в любом виде.
+- `activate_point` — тот же код, что и раньше, теперь честно работает в любом виде.
 
 ### 10.4. Упрощения по ходу
 
@@ -996,7 +997,7 @@ final : public WorldCompleteComponent` с выключенными эффект�
 | таймер гейта | `ConditionBranchComponent` | `OnStartImpl()` у базы `final`: забыть `StartBranchTimer()` больше нельзя |
 
 Отсюда: `dynamic_condition`, `condition_movement`, `quest_condition` и
-`dungeon_activate_point` отличаются только предикатом и текстом, а не каркасом. Проверки
+`activate_point` отличаются только предикатом и текстом, а не каркасом. Проверки
 квеста, «все/любой участник», «N из M в зоне» и текст с таймером написаны один раз.
 
 ### 12.3. Общие поля шага и компонента
@@ -1220,7 +1221,7 @@ grep -rn "PruneVanishedMobs" src/game/server/core/scenarios
 
 | JSON `type` | вид | почему |
 | --- | --- | --- |
-| `dungeon_activate_point` | dungeon | точка захвата подземелья |
+| `activate_point` | любой вид (было: dungeon) | точка захвата; форма любая, `entire_group` решает |
 | `dungeon_complete` | dungeon | Dungeon Finish: финиш подземелья без звука и наград |
 | остальные 21 | все три вида | работают через участников сценария (§10, §11) |
 
@@ -1237,7 +1238,7 @@ grep -rn "PruneVanishedMobs" src/game/server/core/scenarios
 | форма | типы |
 | --- | --- |
 | одиночный и групповой (`SCENARIOFORM_ANY`) | 18 типов: действия, условия, цели, `scenario_complete` |
-| только групповой (`SCENARIOFORM_GROUP`) | `group_set_flags`, `group_set_lives`, `group_set_spawn`, `dungeon_activate_point`, `dungeon_complete` |
+| только групповой (`SCENARIOFORM_GROUP`) | `group_set_flags`, `group_set_lives`, `group_set_spawn`; точка захвата и завершение подземелья — по виду, см. §17 |
 
 Проверка в реестре одна на оба измерения: `SceneKinds & GetSceneKind()` и
 `SceneForms & (IsGroupScenario() ? GROUP : SINGLE)`; чужая запись пишется в лог и пропускается.
@@ -1246,7 +1247,7 @@ grep -rn "PruneVanishedMobs" src/game/server/core/scenarios
 встречаются только в dungeon-blueprint-ах (16 записей), `dungeon_complete` — только там же (2),
 `scenario_complete` — в world (3) и остаётся доступным везде; групповые
 (`group_set_flags/lives/spawn`) — в одном подземелье и двух мировых событиях, то есть ровно там,
-где они и работают; `dungeon_activate_point` в текущих данных не встречается.
+где они и работают; `activate_point` в текущих данных не встречается.
 
 Проверка при ревью:
 
@@ -1262,7 +1263,7 @@ grep -rn "ComponentRegistry::GetInstance().Create" src/game
 ## 15. Раунд 14: один переключатель «любой / все участники»
 
 Проверки участников в группе делали это по-разному: `condition_movement` и
-`dungeon_activate_point` спрашивали `entire_group`, `item_condition` всегда требовал
+`activate_point` спрашивали `entire_group`, `item_condition` всегда требовал
 всех, у `dynamic_condition` для предметов был свой третий переключатель (`item_scope:
 all_players`), а `use_chat_code` завершался на первом написавшем. Один и тот же вопрос — «кто
 именно должен пройти» — имел три разных ответа в трёх компонентах.
@@ -1276,7 +1277,7 @@ all_players`), а `use_chat_code` завершался на первом нап�
 | `dynamic_condition` (`item_count`) | у кого есть предмет | `false` (как было); старый `item_scope: all_players` = `true` |
 | `dynamic_condition` (`quest_state`; сюда же ведёт старое имя `quest_condition`) | у кого квест в нужном состоянии | `false` |
 | `condition_movement` | кто стоит в зоне | `false` (и радиус зоны 128 / 256) |
-| `dungeon_activate_point` | кто держит точку | `false` |
+| `activate_point` | кто держит точку | `false` |
 | `item_condition` | у кого есть предмет | `true` — этот тип и раньше требовал всех |
 | `pick_item_task` | кто забрал свой дроп | `true` — как раньше, дроп персональный |
 | `use_chat_code` | кто написал код | `false` — как раньше, достаточно первого |
@@ -1317,7 +1318,7 @@ grep -rn "Participants.All(\|Participants.Any(" src/game/server/core/scenarios/i
 | --- | --- | --- |
 | нет | любой вид, любая форма | `message`, `emote`, `follow_camera`, `teleport`, `moving_disable`, `restore_resources`, `quest_action`, `door_control`, `scenario_complete`, `wait`, `dynamic_condition`, `condition_movement`, `branch_random`, `use_chat_code`, `item_condition`, `shootmarkers`, `pick_item_task`, `defeat_mobs` |
 | `group_` | только групповой сценарий | `group_set_flags`, `group_set_lives`, `group_set_spawn` |
-| `dungeon_` | только подземелье | `dungeon_activate_point`, `dungeon_complete` |
+| `dungeon_` | только подземелье | `dungeon_complete` (точка захвата стала `activate_point`, §17) |
 
 `world_` остался свободен: мировых типов не осталось — `world_group_lives` оказался групповым
 состоянием, а `world_complete` — обычным завершением.
@@ -1375,3 +1376,97 @@ grep -n "Aliases()" -A 16 src/game/server/core/scenarios/base/component_registry
 grep -rn "universal_door_control\|universal_condition_item\|universal_shootmarkers\|universal_pick_item_task\|world_complete\|world_group_lives\|set_group_" src/ | grep -v Aliases
 ```
 
+## 17. Раунд 20: стабильность, прогресс группы и проверка при сохранении
+
+Раунд 19 закрыл имена и формы. Этот — про то, что происходит с компонентом, когда сценарий
+содержит то, чего сервер не ждёт, и про прогресс цели, который видит каждый участник.
+
+### 17.1. Завершённый компонент не работает второй раз
+
+`StepComponent::OnActive()` сначала уменьшал `execution_time`, потом проверял `IsFinished()`.
+`IsFinished()` — это «работа сделана **и** время вышло», поэтому компонент с `execution_time`
+после своей работы оставался «незавершённым» и получал `OnActiveImpl()` каждый тик до конца
+задержки: сообщение уходило повторно, `Finish()` срабатывал второй раз. Теперь проверка стоит на
+флаге работы (`m_Finished`), а `execution_time` только держит шаг открытым:
+
+```cpp
+if(m_Finished)
+    return;
+OnActiveImpl();
+```
+
+### 17.2. Битый blueprint не роняет сервер
+
+`ScenarioStep::Setup()` создаёт компонент без `try`: конструктор читает JSON (`j.value(...)`,
+`j.get_to(...)`) и на неверном типе поля бросает исключение — то есть одна кривая строка в БД
+убивала серверу тик. Теперь исключение ловится в одном месте, в `ComponentRegistry::Create()`:
+неверный компонент пишется в лог и пропускается, как и неизвестный тип.
+
+```cpp
+catch(const std::exception& e)
+{
+    dbg_msg("scenario", "component type '%s' has invalid fields and is skipped: %s", ...);
+    return nullptr;
+}
+```
+
+Тот же принцип уже работал для `ScenarioData` предметов (`mystd::json::parse` ловит
+`parse_error`), поэтому предмет-сценарий с именем вместо JSON («EIDOL Box») грузится, пишет одну
+строку в лог и остаётся предметом.
+
+### 17.3. Мишени: прогресс один на всех
+
+`shootmarkers` создавал мишени на весь сценарий (маска — все участники), но не показывал счёт:
+`GetTotal()` не вызывался, попадания не считались, и группа видела только «Shoot the targets!».
+Теперь цель отдаёт `GetTotal()`, `GetRemaining()`, `GetTotalHits()` и `GetHits()`, а компонент
+пишет одну строку на всех:
+
+```
+Objective: shoot the targets. Targets: 2/5 | Hits: 8/15
+```
+
+Что из этого следует:
+
+- здоровье мишени живёт в её entity group, поэтому попадание любого участника видно всем;
+- счётчики читаются из мишеней, а не из состояния игрока: поздно подключившийся участник видит
+  текущие числа на следующем обновлении (маска обновляется в `OnActiveImpl`);
+- снаряд, который уже забрал мишень, не засчитывается второй раз (`IsMarkedForDestroy`), так что
+  одно попадание — один хит;
+- чужая пуля мишень не трогает: проверка маски осталась на месте.
+
+### 17.4. Точка захвата стала универсальной
+
+`dungeon_activate_point` использовал только участников запуска (`ScenarioParticipants`), то есть
+работал и на одного игрока, и на группу — префикс `dungeon_` был неправдой. Тип переименован в
+`activate_point` (вид — любой, форма — любая, `entire_group` решает, кто держит точку),
+`dungeon_activate_point` остался алиасом. Заодно исправлен прогресс: `translate_to_percent`
+получал `(m_TargetTick, Server()->Tick())`, то есть «сколько прошло от начала сервера», и полоса
+никогда не была честной. Теперь считается от начала захвата:
+
+```cpp
+translate_to_percent(m_TargetTick - m_ActivationTick, Server()->Tick() - m_ActivationTick)
+```
+
+### 17.5. Редактор не даёт сохранить то, что сервер выбросит
+
+Палитра режима фильтровала только меню добавления: загруженный файл с компонентом чужого вида
+показывал предупреждение, но сохранялся как есть. Теперь то же правило работает на трёх шагах:
+загрузка (предупреждение), смена режима (предупреждение с типом и количеством), сохранение
+(отказ с перечислением `тип ×N`). Ключ двери при `action: remove` выбирается из ключей, которые
+сценарий сам создаёт (`collectAllDoorKeys`), а не набирается руками.
+
+### 17.6. Проверка при ревью
+
+```bash
+# завершённый компонент не перезапускается
+grep -n "m_Finished" -A 3 src/game/server/core/scenarios/base/component.h | head
+
+# создание компонента не может бросить исключение наружу
+grep -n "catch(const std::exception" -B 3 src/game/server/core/scenarios/base/component_registry.h
+
+# точка захвата: одно имя, бар от начала захвата
+grep -rn "activate_point" src/game/server/core/scenarios/ | head
+
+# мишени: четыре счётчика и строка прогресса
+grep -n "GetTotalHits\|GetHits\|Objective: shoot the targets" -r src/game/server/core/scenarios/
+```

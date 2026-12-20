@@ -47,4 +47,4 @@ template struct ComponentRegistrar<ScenarioGroupSpawnComponent>;
 template struct ComponentRegistrar<DungeonCompleteComponent>;
 
 // objectives.h
-template struct ComponentRegistrar<DungeonActivatePointComponent>;
+template struct ComponentRegistrar<ActivatePointComponent>;
