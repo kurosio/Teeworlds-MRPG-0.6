@@ -130,17 +130,17 @@ protected:
 	 * @brief Reads the fields every component shares.
 	 *
 	 * `execution_time` (ticks): delay the active phase; `next_step_id` (string): default
-	 * branch target. Both are optional, a blueprint without them behaves as before.
+	 * branch target. Both are optional, a blueprint without them behaves as before, and an
+	 * empty `next_step_id` means "no jump" — the same rule the gates use for their branches.
 	 */
 	void InitCommonFields(const nlohmann::json& j)
 	{
-		if(j.contains("execution_time"))
-			m_StartExecutionTimeTick = j.value("execution_time", 0);
+		m_StartExecutionTimeTick = j.value("execution_time", 0);
 
 		m_ExecutionTimeTick = m_StartExecutionTimeTick;
 
-		if(j.contains("next_step_id"))
-			m_ConfiguredNextStepId = j.value("next_step_id", "");
+		if(const auto NextStepId = j.value("next_step_id", std::string {}); !NextStepId.empty())
+			m_ConfiguredNextStepId = NextStepId;
 	}
 
 public:

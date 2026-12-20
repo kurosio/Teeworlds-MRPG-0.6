@@ -27,14 +27,21 @@ public:
 	GroupScenarioBase() = default;
 
 	bool HasPlayer(CPlayer* pPlayer) const;
-	std::vector<CPlayer*> GetPlayers() const override;
 	void ForEachClientID(const std::function<void(int)>& Func) const override;
-	int64_t GetClientsMask() const override;
 	bool IsParticipant(int ClientID) const override { return m_vParticipantIDs.contains(ClientID); }
 	bool IsGroupScenario() const override { return true; }
 
 	virtual bool AddParticipant(int ClientID);
 	virtual bool RemoveParticipant(int ClientID);
+	/**
+	 * @brief Spends one group life for a participant; without lives left he leaves the group.
+	 *
+	 * The rule is the same for every group kind (dungeon, world), so it lives here instead of
+	 * being written again in each mode: a death costs a life while the group still has one,
+	 * otherwise the dead participant is dropped and the scenario ends once nobody is left.
+	 * @return true when a life was spent, false when the participant had to be removed.
+	 */
+	bool SpendParticipantLife(int ClientID);
 	const std::set<int>& GetParticipants() const { return m_vParticipantIDs; }
 };
 

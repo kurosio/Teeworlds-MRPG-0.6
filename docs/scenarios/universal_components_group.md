@@ -704,7 +704,8 @@ class UniversalConditionItemComponent final : public StepComponent<PlayerScenari
 
 | Возможность | API | Кто это делает |
 | --- | --- | --- |
-| участники | `GetPlayers` / `ForEachClientID` / `IsParticipant` / `GetClientsMask` | переопределено в `Player`/`Group`/`World` |
+| участники | `ForEachClientID` / `IsParticipant` | переопределено в `Player`/`Group`/`World` |
+| список и маска участников | `GetPlayers` / `GetClientsMask` | выводятся из `ForEachClientID` в базе (§11) |
 | двери | `CreateDoor` / `RemoveDoor` / `HasDoor` | общая модель (§8) |
 | жизни | `GetLives` / `SetLives` / `AddLives` / `ConsumeLife` | расходует режим (подземелье, мир) |
 | флаги взаимодействия | `SetScenarioFlags` / `HasScenarioFlag` | читает `CCharacter` для любого сценария |
@@ -755,4 +756,70 @@ grep -rn "StepComponent<\|SupportsScenario" src/game/server/core/scenarios
 grep -rh "static constexpr std::string_view Name = " src/game/server/core/scenarios/impl/components/*.h | sort
 # состояние сценария живёт в базе
 grep -n "GetLives\|GetSpawnPos\|GetCompletionRewards\|CompleteScenario" src/game/server/core/scenarios/base/scenario_base.h
+```
+
+## 11. Оптимизация API: один примитив участия и обход без аллокаций (раунд 7)
+
+### 11.1. Было
+
+- каждый вид сценария переопределял **четыре** вопроса об участниках
+  (`GetPlayers`, `ForEachClientID`, `GetClientsMask`, `IsParticipant`) — три из них были
+  копиями одного и того же обхода;
+- условие шага (`dynamic_condition`, `condition_movement`, `quest_condition`) на каждом тике
+  собирало `std::vector<CPlayer*>` и потом гоняло по нему `std::count_if` / `std::all_of` /
+  `std::any_of`, то есть аллоцировало в горячем пути и обходило участников по нескольку раз
+  ради «есть ли хоть один» и «все ли»;
+- проверка состояния квеста была написана дважды (в `dynamic_condition` и в
+  `quest_condition`) вместе со своим `enum` и своим парсером;
+- `ScenarioBase::Tick()` каждый тик считал маску участников ради синхронизации дверей — даже
+  когда дверей у сценария нет вообще;
+- `ScenarioStep` трижды повторял одну и ту же ветку «все компоненты / только активный»
+  (`Start`, `Tick`, `End`);
+- правило «смерть тратит жизнь группы, иначе участник выбывает» было скопировано в
+  подземелье и в мир.
+
+### 11.2. Стало
+
+| Что | Как теперь |
+| --- | --- |
+| вопросы об участниках | вид переопределяет только `ForEachClientID` (и `IsParticipant`); `GetPlayers` / `GetClientsMask` считаются один раз в `ScenarioBase` |
+| обход участников в компонентах | `GetParticipants()` → `ScenarioParticipants` — view из двух указателей: `ForEach`, `Count`, `CountIf`, `Any`, `All`, `Empty`; ни одной аллокации |
+| условия шага | `EvaluateCondition(const ScenarioParticipants&)` и `TickBranch(...)`: один и тот же view на условие, таймаут и текст прогресса |
+| состояние квеста | один `EQuestConditionState` + `ParseQuestConditionState()` + `IsQuestInState()` на оба компонента |
+| двери | маска считается только когда двери есть (`GetCount() > 0`) |
+| жизненный цикл шага | `ScenarioStep::ForEachRunningComponent()` — одно правило на `Start`/`Tick`/`End` |
+| жизни группы | `GroupScenarioBase::SpendParticipantLife()` — правило живёт в одном месте, режим только пишет в чат |
+
+### 11.3. Что это меняет для того, кто пишет компонент
+
+```cpp
+void OnActiveImpl() override
+{
+	const auto Participants = GetParticipants();   // без аллокаций
+	if(Participants.Empty())                       // пустой состав не закрывает шаг
+		return;
+
+	if(Participants.All([](CPlayer* pPlayer) { return pPlayer->GetItem(ITEM_ID)->HasItem(); }))
+		Finish();
+}
+```
+
+`GetPlayers()` остался для тех случаев, где нужен именно список (например, выдать каждому
+участнику свой дроп) — но его зовут один раз за шаг, а не каждый тик.
+
+### 11.4. Что не изменилось
+
+- имена и поля JSON: все 26 `type` и их поля прежние;
+- поведение шагов, таймаутов, ветвлений, дверей, наград и завершения;
+- формат логов реестра (`unknown component type`, дубликат имени).
+
+### 11.5. Что проверить
+
+```bash
+# вид переопределяет только примитив участия
+grep -rn "ForEachClientID\|GetPlayers() const override\|GetClientsMask() const override" src/game/server/core/scenarios/base
+# в горячем пути условий нет вектора участников
+grep -rn "const std::vector<CPlayer\*>& vpPlayers" src/game/server/core/scenarios/impl
+# один источник правды для состояния квеста
+grep -rn "IsQuestInState" src/game/server/core/scenarios/impl/components
 ```

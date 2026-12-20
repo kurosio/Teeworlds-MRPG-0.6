@@ -64,6 +64,45 @@ private:
 // -------------------------------------------------------
 
 /**
+ * @brief Quest state a gate can wait for (`quest_condition`, `dynamic_condition`).
+ */
+enum class EQuestConditionState
+{
+	Accepted,
+	Finished,
+	StepFinished,
+};
+
+//! Parses the JSON `quest_state` / `condition` value; unknown values mean "accepted".
+inline EQuestConditionState ParseQuestConditionState(const std::string& State)
+{
+	if(State == "finished")
+		return EQuestConditionState::Finished;
+	if(State == "step_finished")
+		return EQuestConditionState::StepFinished;
+	return EQuestConditionState::Accepted;
+}
+
+/**
+ * @brief Whether the player's quest is in the wanted state.
+ * @param Step step the quest has to be past for EQuestConditionState::StepFinished.
+ */
+inline bool IsQuestInState(const CPlayer* pPlayer, int QuestID, EQuestConditionState State, int Step)
+{
+	const auto* pQuest = (pPlayer && QuestID > 0) ? pPlayer->GetQuest(QuestID) : nullptr;
+	if(!pQuest)
+		return false;
+
+	switch(State)
+	{
+		case EQuestConditionState::Accepted: return pQuest->IsAccepted();
+		case EQuestConditionState::Finished: return pQuest->IsCompleted();
+		case EQuestConditionState::StepFinished: return pQuest->GetStepPos() > Step;
+	}
+	return false;
+}
+
+/**
  * @class ScenarioDynamicConditionComponent
  * @brief Step gate: compares a scenario counter (players, alive players, items, quest).
  *
@@ -108,17 +147,10 @@ class ScenarioDynamicConditionComponent final : public ConditionBranchComponent
 		Total,
 	};
 
-	enum class EQuestState
-	{
-		Accepted,
-		Finished,
-		StepFinished,
-	};
-
 	EConditionType m_ConditionType { EConditionType::PlayersCount };
 	ECompare m_Compare { ECompare::GreaterOrEqual };
 	EItemScope m_ItemScope { EItemScope::AnyPlayer };
-	EQuestState m_QuestState { EQuestState::Accepted };
+	EQuestConditionState m_QuestState { EQuestConditionState::Accepted };
 	int m_Value { 1 };
 	int m_ItemID { 0 };
 	int m_QuestID { -1 };
@@ -163,15 +195,6 @@ class ScenarioDynamicConditionComponent final : public ConditionBranchComponent
 		return EItemScope::AnyPlayer;
 	}
 
-	static EQuestState ParseQuestState(const std::string& State)
-	{
-		if(State == "finished")
-			return EQuestState::Finished;
-		if(State == "step_finished")
-			return EQuestState::StepFinished;
-		return EQuestState::Accepted;
-	}
-
 	bool CompareInt(int Left, int Right) const
 	{
 		switch(m_Compare)
@@ -195,53 +218,32 @@ class ScenarioDynamicConditionComponent final : public ConditionBranchComponent
 		return pItem ? pItem->GetValue() : 0;
 	}
 
-	bool CheckQuest(CPlayer* pPlayer) const
+	bool EvaluatePlayers(const ScenarioParticipants& Participants) const
 	{
-		if(!pPlayer || m_QuestID <= 0)
-			return false;
-
-		const auto* pQuest = pPlayer->GetQuest(m_QuestID);
-		if(!pQuest)
-			return false;
-
-		switch(m_QuestState)
-		{
-			case EQuestState::Accepted: return pQuest->IsAccepted();
-			case EQuestState::Finished: return pQuest->IsCompleted();
-			case EQuestState::StepFinished: return pQuest->GetStepPos() > m_Step;
-		}
-		return false;
+		return CompareInt(Participants.Count(), m_Value);
 	}
 
-	int CountAlivePlayers(const std::vector<CPlayer*>& vpPlayers) const
+	bool EvaluateAlivePlayers(const ScenarioParticipants& Participants) const
 	{
-		return static_cast<int>(std::count_if(vpPlayers.begin(), vpPlayers.end(), [](CPlayer* pPlayer)
+		return CompareInt(Participants.CountIf([](CPlayer* pPlayer)
 		{
 			const auto* pChr = pPlayer ? pPlayer->GetCharacter() : nullptr;
 			return pChr && pChr->IsAlive();
-		}));
+		}), m_Value);
 	}
 
-	bool EvaluatePlayers(const std::vector<CPlayer*>& vpPlayers) const
+	bool EvaluateItems(const ScenarioParticipants& Participants) const
 	{
-		return CompareInt(static_cast<int>(vpPlayers.size()), m_Value);
-	}
-
-	bool EvaluateAlivePlayers(const std::vector<CPlayer*>& vpPlayers) const
-	{
-		return CompareInt(CountAlivePlayers(vpPlayers), m_Value);
-	}
-
-	bool EvaluateItems(const std::vector<CPlayer*>& vpPlayers) const
-	{
-		if(vpPlayers.empty() || m_ItemID <= 0)
+		if(m_ItemID <= 0 || Participants.Empty())
 			return false;
 
 		if(m_ItemScope == EItemScope::Total)
 		{
 			int64_t Total = 0;
-			for(auto* pPlayer : vpPlayers)
+			Participants.ForEach([this, &Total](CPlayer* pPlayer)
+			{
 				Total += GetPlayerItemCount(pPlayer);
+			});
 
 			return CompareInt(static_cast<int>(std::clamp<int64_t>(Total, INT32_MIN, INT32_MAX)), m_Value);
 		}
@@ -251,26 +253,24 @@ class ScenarioDynamicConditionComponent final : public ConditionBranchComponent
 			return CompareInt(GetPlayerItemCount(pPlayer), m_Value);
 		};
 
-		if(m_ItemScope == EItemScope::AllPlayers)
-			return std::all_of(vpPlayers.begin(), vpPlayers.end(), HasRequiredItems);
-
-		return std::any_of(vpPlayers.begin(), vpPlayers.end(), HasRequiredItems);
+		return m_ItemScope == EItemScope::AllPlayers
+			? Participants.All(HasRequiredItems)
+			: Participants.Any(HasRequiredItems);
 	}
 
-	bool EvaluateQuests(const std::vector<CPlayer*>& vpPlayers) const
+	bool EvaluateQuests(const ScenarioParticipants& Participants) const
 	{
-		if(vpPlayers.empty() || m_QuestID <= 0)
+		if(m_QuestID <= 0 || Participants.Empty())
 			return false;
 
-		auto CompletedQuest = [this](CPlayer* pPlayer)
+		auto ReachedState = [this](CPlayer* pPlayer)
 		{
-			return CheckQuest(pPlayer);
+			return IsQuestInState(pPlayer, m_QuestID, m_QuestState, m_Step);
 		};
 
-		if(m_EntireGroup)
-			return std::all_of(vpPlayers.begin(), vpPlayers.end(), CompletedQuest);
-
-		return std::any_of(vpPlayers.begin(), vpPlayers.end(), CompletedQuest);
+		return m_EntireGroup
+			? Participants.All(ReachedState)
+			: Participants.Any(ReachedState);
 	}
 
 	void AnnounceProgress() const
@@ -291,15 +291,15 @@ class ScenarioDynamicConditionComponent final : public ConditionBranchComponent
 	}
 
 protected:
-	bool EvaluateCondition(const std::vector<CPlayer*>& vpPlayers) const override
+	bool EvaluateCondition(const ScenarioParticipants& Participants) const override
 	{
 		bool Result = false;
 		switch(m_ConditionType)
 		{
-			case EConditionType::PlayersCount: Result = EvaluatePlayers(vpPlayers); break;
-			case EConditionType::AlivePlayersCount: Result = EvaluateAlivePlayers(vpPlayers); break;
-			case EConditionType::ItemCount: Result = EvaluateItems(vpPlayers); break;
-			case EConditionType::QuestState: Result = EvaluateQuests(vpPlayers); break;
+			case EConditionType::PlayersCount: Result = EvaluatePlayers(Participants); break;
+			case EConditionType::AlivePlayersCount: Result = EvaluateAlivePlayers(Participants); break;
+			case EConditionType::ItemCount: Result = EvaluateItems(Participants); break;
+			case EConditionType::QuestState: Result = EvaluateQuests(Participants); break;
 		}
 
 		return m_Invert ? !Result : Result;
@@ -313,7 +313,7 @@ public:
 		m_ConditionType = ParseConditionType(j.value("condition_type", "players_count"));
 		m_Compare = ParseCompare(j.value("compare", ">="));
 		m_ItemScope = ParseItemScope(j.value("item_scope", "any_player"));
-		m_QuestState = ParseQuestState(j.value("quest_state", j.value("condition", "accepted")));
+		m_QuestState = ParseQuestConditionState(j.value("quest_state", j.value("condition", "accepted")));
 		m_Value = j.value("value", j.value("required", 1));
 		m_ItemID = j.value("item_id", 0);
 		m_QuestID = j.value("quest_id", -1);
@@ -335,19 +335,19 @@ private:
 
 	void OnActiveImpl() override
 	{
-		const auto vpPlayers = GetPlayers();
+		const auto Participants = GetParticipants();
 
 		// A one-shot decision chooses the failure path immediately; the default still waits.
 		if(m_CheckOnce)
 		{
-			if(EvaluateCondition(vpPlayers))
+			if(EvaluateCondition(Participants))
 				FinishPassed();
 			else
 				FinishTimedOut();
 			return;
 		}
 
-		if(TickBranch(vpPlayers))
+		if(TickBranch(Participants))
 			return;
 
 		if(m_ShowProgress && Scenario()->IsSecondBoundary())
@@ -384,16 +384,17 @@ class ScenarioMovementConditionComponent final : public ConditionBranchComponent
 		return m_EntireGroup ? ENTIRE_GROUP_RADIUS : ANY_PLAYER_RADIUS;
 	}
 
-	void AnnounceProgress(const std::vector<CPlayer*>& vpPlayers) const
+	void AnnounceProgress(const ScenarioParticipants& Participants) const
 	{
 		const float Radius = ENTIRE_GROUP_RADIUS;
-		const size_t InZone = std::count_if(vpPlayers.begin(), vpPlayers.end(), [this, Radius](CPlayer* pPlayer)
+		const int InZone = Participants.CountIf([this, Radius](CPlayer* pPlayer)
 		{
 			return IsInside(pPlayer, m_Position, Radius);
 		});
+		const int Total = Participants.Count();
 		const int SecondsLeft = GetTimeoutSecondsLeft();
 
-		ForEachScenarioPlayer([this, InZone, Total = vpPlayers.size(), SecondsLeft](CPlayer* pPlayer)
+		ForEachScenarioPlayer([this, InZone, Total, SecondsLeft](CPlayer* pPlayer)
 		{
 			if(SecondsLeft >= 0)
 			{
@@ -420,21 +421,17 @@ public:
 	static constexpr std::string_view Name = "condition_movement";
 
 protected:
-	bool EvaluateCondition(const std::vector<CPlayer*>& vpPlayers) const override
+	bool EvaluateCondition(const ScenarioParticipants& Participants) const override
 	{
-		if(vpPlayers.empty())
-			return false;
-
 		const float Radius = GetZoneRadius();
-		auto IsInsideFunc = [this, Radius](CPlayer* pPlayer)
+		auto IsInsideZone = [this, Radius](CPlayer* pPlayer)
 		{
 			return IsInside(pPlayer, m_Position, Radius);
 		};
 
-		if(m_EntireGroup)
-			return std::all_of(vpPlayers.begin(), vpPlayers.end(), IsInsideFunc);
-
-		return std::any_of(vpPlayers.begin(), vpPlayers.end(), IsInsideFunc);
+		return m_EntireGroup
+			? Participants.All(IsInsideZone)
+			: Participants.Any(IsInsideZone);
 	}
 
 private:
@@ -445,8 +442,8 @@ private:
 
 	void OnActiveImpl() override
 	{
-		const auto vpPlayers = GetPlayers();
-		if(vpPlayers.empty())
+		const auto Participants = GetParticipants();
+		if(Participants.Empty())
 			return;
 
 		// the marker and the progress text are cosmetic, one update per half second is enough
@@ -454,9 +451,9 @@ private:
 			GS()->CreateHammerHit(m_Position, Scenario()->GetClientsMask());
 
 		if(m_EntireGroup && Scenario()->IsSecondBoundary())
-			AnnounceProgress(vpPlayers);
+			AnnounceProgress(Participants);
 
-		TickBranch(vpPlayers);
+		TickBranch(Participants);
 	}
 };
 
@@ -471,37 +468,10 @@ private:
  */
 class ScenarioQuestConditionComponent final : public ConditionBranchComponent
 {
-	enum class ECondition { Accepted, Finished, StepFinished };
-
 	int m_QuestID {};
 	int m_Step {};
-	ECondition m_Condition { ECondition::Accepted };
+	EQuestConditionState m_Condition { EQuestConditionState::Accepted };
 	bool m_EntireGroup {};
-
-	static ECondition ParseCondition(const std::string& Condition)
-	{
-		if(Condition == "finished")
-			return ECondition::Finished;
-		if(Condition == "step_finished")
-			return ECondition::StepFinished;
-		return ECondition::Accepted;
-	}
-
-	bool CheckQuest(CPlayer* pPlayer) const
-	{
-		const auto* pQuest = pPlayer ? pPlayer->GetQuest(m_QuestID) : nullptr;
-		if(!pQuest)
-			return false;
-
-		switch(m_Condition)
-		{
-			case ECondition::Accepted: return pQuest->IsAccepted();
-			case ECondition::Finished: return pQuest->IsCompleted();
-			case ECondition::StepFinished: return pQuest->GetStepPos() > m_Step;
-		}
-
-		return false;
-	}
 
 public:
 	explicit ScenarioQuestConditionComponent(const nlohmann::json& j)
@@ -511,26 +481,26 @@ public:
 		m_QuestID = j.value("quest_id", -1);
 		m_Step = j.value("step", -1);
 		m_EntireGroup = j.value("entire_group", false);
-		m_Condition = ParseCondition(j.value("condition", "accepted"));
+		m_Condition = ParseQuestConditionState(j.value("condition", "accepted"));
 	}
 
 	//! JSON `type` of this component in a scenario blueprint.
 	static constexpr std::string_view Name = "quest_condition";
 
 protected:
-	bool EvaluateCondition(const std::vector<CPlayer*>& vpPlayers) const override
+	bool EvaluateCondition(const ScenarioParticipants& Participants) const override
 	{
-		if(m_QuestID <= 0 || vpPlayers.empty())
+		if(m_QuestID <= 0 || Participants.Empty())
 			return false;
 
-		auto IsConditionComplete = [this](CPlayer* pPlayer)
+		auto ReachedState = [this](CPlayer* pPlayer)
 		{
-			return CheckQuest(pPlayer);
+			return IsQuestInState(pPlayer, m_QuestID, m_Condition, m_Step);
 		};
 
 		return m_EntireGroup
-			? std::all_of(vpPlayers.begin(), vpPlayers.end(), IsConditionComplete)
-			: std::any_of(vpPlayers.begin(), vpPlayers.end(), IsConditionComplete);
+			? Participants.All(ReachedState)
+			: Participants.Any(ReachedState);
 	}
 
 private:
@@ -541,7 +511,7 @@ private:
 
 	void OnActiveImpl() override
 	{
-		TickBranch(GetPlayers());
+		TickBranch(GetParticipants());
 	}
 };
 

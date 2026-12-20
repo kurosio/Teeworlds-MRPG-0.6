@@ -34,9 +34,9 @@ class CPlayer;
  * @endcode
  *
  * The class does not know whether it drives one player (tutorial, quest scene), a group
- * (dungeon) or a whole world. That difference is expressed by the virtual questions below
- * (GetPlayers / ForEachClientID / GetClientsMask / IsParticipant), so a component or a shared
- * objective entity never has to inspect the concrete scenario type.
+ * (dungeon) or a whole world. That difference is expressed by the two virtual questions below
+ * (ForEachClientID / IsParticipant); the player list and the client mask are derived from them
+ * once, here, so a component or a shared objective entity never inspects the scenario type.
  *
  * Scenario kinds (see scenario_base_player.h, scenario_base_group.h, scenario_base_world.h)
  * usually only add their state, they do not touch the step machinery.
@@ -193,19 +193,24 @@ public:
 	// --- participants: the only thing scenario kinds differ in -------------------------
 
 	/**
-	 * @brief Players this scenario currently drives.
+	 * @brief Visits the client ids of the participants. The only primitive a kind overrides.
 	 *
-	 * Empty for a scenario without participants (a group that was registered before the
-	 * players were added, for example). Prefer ForEachClientID() in per-tick code: this
-	 * method builds a vector, the other one does not.
+	 * A single-player scenario answers with its one client, a group with its member set and a
+	 * world with the members that are still in the scenario world, so every other participant
+	 * question below is answered once, here in the base class.
 	 */
-	virtual std::vector<CPlayer*> GetPlayers() const { return {}; }
-	//! Client ids of the players above, without building a player list.
 	virtual void ForEachClientID(const std::function<void(int)>& /*Func*/) const { }
-	//! Bit mask of the participating clients (0 when there is nobody), for broadcasts and objectives.
-	virtual int64_t GetClientsMask() const { return 0; }
 	//! Whether the client takes part in the scenario right now.
 	virtual bool IsParticipant(int ClientID) const { return false; }
+	/**
+	 * @brief Players this scenario currently drives.
+	 *
+	 * Allocates: use it where the list itself is needed (weights, a one-time setup), and
+	 * ForEachClientID() in per-tick code.
+	 */
+	std::vector<CPlayer*> GetPlayers() const;
+	//! Bit mask of the participating clients (0 when there is nobody), for broadcasts and objectives.
+	int64_t GetClientsMask() const;
 	//! Whether the scenario drives a group (dungeon, world) instead of a single player.
 	virtual bool IsGroupScenario() const { return false; }
 	/**

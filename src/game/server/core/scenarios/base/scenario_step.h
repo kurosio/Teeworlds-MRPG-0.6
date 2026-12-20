@@ -62,6 +62,27 @@ public:
 private:
 	//! Component whose turn it is in "sequential" mode, nullptr when there is none left.
 	IStepComponent* GetActiveComponent() const;
+	/**
+	 * @brief Visits the components the lifecycle hook belongs to.
+	 *
+	 * "all_of"/"any_of" steps run every component, a "sequential" step only the one whose turn
+	 * it is, so Start/Tick/End share this one rule instead of repeating the branch three times.
+	 */
+	template<typename F>
+	void ForEachRunningComponent(F&& Func)
+	{
+		if(m_CompletionLogic != StepCompletionLogic::SEQUENTIAL)
+		{
+			for(const auto& pComponent : m_vComponents)
+				Func(pComponent);
+
+			return;
+		}
+
+		if(IStepComponent* pComponent = GetActiveComponent())
+			Func(pComponent);
+	}
+
 	//! Ends the finished component of a "sequential" step and starts the next one.
 	void AdvanceSequentialComponent();
 

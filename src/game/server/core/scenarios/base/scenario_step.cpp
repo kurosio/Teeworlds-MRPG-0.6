@@ -55,50 +55,24 @@ void ScenarioStep::Start()
 	m_StartTick = pServer ? pServer->Tick() : 0;
 	m_ActiveComponentIndex = 0;
 
-	if(m_CompletionLogic != StepCompletionLogic::SEQUENTIAL)
-	{
-		for(const auto& pComponent : m_vComponents)
-			pComponent->OnStart();
-
-		return;
-	}
-
 	// "sequential": only the first component runs, the next one starts when it finishes
-	if(IStepComponent* pComponent = GetActiveComponent())
-		pComponent->OnStart();
+	ForEachRunningComponent([](const auto& pComponent) { pComponent->OnStart(); });
 }
 
 void ScenarioStep::Tick()
 {
 	BroadcastMessage();
+	ForEachRunningComponent([](const auto& pComponent) { pComponent->OnActive(); });
 
-	if(m_CompletionLogic != StepCompletionLogic::SEQUENTIAL)
-	{
-		for(const auto& pComponent : m_vComponents)
-			pComponent->OnActive();
-
-		return;
-	}
-
-	if(IStepComponent* pComponent = GetActiveComponent())
-		pComponent->OnActive();
-
-	AdvanceSequentialComponent();
+	// "sequential": the finished component hands the step over to the next one
+	if(m_CompletionLogic == StepCompletionLogic::SEQUENTIAL)
+		AdvanceSequentialComponent();
 }
 
 void ScenarioStep::End()
 {
-	if(m_CompletionLogic != StepCompletionLogic::SEQUENTIAL)
-	{
-		for(const auto& pComponent : m_vComponents)
-			pComponent->OnEnd();
-
-		return;
-	}
-
 	// "sequential": the components before the active one were ended when they finished
-	if(IStepComponent* pComponent = GetActiveComponent())
-		pComponent->OnEnd();
+	ForEachRunningComponent([](const auto& pComponent) { pComponent->OnEnd(); });
 }
 
 IStepComponent* ScenarioStep::GetActiveComponent() const

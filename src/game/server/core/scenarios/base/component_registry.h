@@ -62,13 +62,15 @@ public:
 			return;
 		}
 
-		const auto [It, Inserted] = m_Factories.try_emplace(std::string(Name), [](const nlohmann::json& j) -> std::unique_ptr<IStepComponent>
+		// the key is built once: the map owns it, the log message reuses it on a duplicate
+		const std::string Key(Name);
+		const auto [It, Inserted] = m_Factories.try_emplace(Key, [](const nlohmann::json& j) -> std::unique_ptr<IStepComponent>
 		{
 			return std::make_unique<T>(j);
 		});
 
 		if(!Inserted)
-			dbg_msg("scenario", "component type '%s' is already registered, the duplicate is ignored", std::string(Name).c_str());
+			dbg_msg("scenario", "component type '%s' is already registered, the duplicate is ignored", Key.c_str());
 	}
 
 	/**

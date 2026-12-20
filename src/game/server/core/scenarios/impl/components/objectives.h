@@ -146,9 +146,17 @@ private:
 	bool TryStartObjective()
 	{
 		// a group scenario is registered before its participants are added
-		const auto vpPlayers = GetPlayers();
-		if(vpPlayers.empty())
+		const auto Participants = GetParticipants();
+		if(Participants.Empty())
 			return false;
+
+		// the objective keeps the list itself, so it is built once, when the step starts
+		std::vector<CPlayer*> vpPlayers;
+		vpPlayers.reserve(Participants.Count());
+		Participants.ForEach([&vpPlayers](CPlayer* pPlayer)
+		{
+			vpPlayers.push_back(pPlayer);
+		});
 
 		m_ObjectiveStarted = true;
 		if(!m_Objective.Setup(GS(), m_Pos, m_Item, vpPlayers))
@@ -536,19 +544,16 @@ class DungeonActivatePointComponent final : public PlayerAwareComponent
 		Broadcast("{}\n< {~} > {~} - Action", m_Action, aTimeFormat, ProgressBar);
 	}
 
-	bool IsConditionMet(const std::vector<CPlayer*>& vpPlayers) const
+	bool IsConditionMet(const ScenarioParticipants& Participants) const
 	{
-		if(vpPlayers.empty())
-			return false;
-
-		auto IsCapturingPlayer = [this](const CPlayer* pPlayer)
+		auto IsCapturingPlayer = [this](CPlayer* pPlayer)
 		{
 			return IsCapturing(pPlayer, m_Position);
 		};
 
 		return m_EntireGroup
-			? std::all_of(vpPlayers.begin(), vpPlayers.end(), IsCapturingPlayer)
-			: std::any_of(vpPlayers.begin(), vpPlayers.end(), IsCapturingPlayer);
+			? Participants.All(IsCapturingPlayer)
+			: Participants.Any(IsCapturingPlayer);
 	}
 
 public:
@@ -577,8 +582,7 @@ private:
 		if(Scenario()->IsHalfSecondBoundary())
 			GS()->CreateHammerHit(m_Position, Scenario()->GetClientsMask());
 
-		const auto vpPlayers = GetPlayers();
-		if(!IsConditionMet(vpPlayers))
+		if(!IsConditionMet(GetParticipants()))
 		{
 			// losing the point cancels the capture, the group has to start over
 			if(m_ActivationTick != 0)

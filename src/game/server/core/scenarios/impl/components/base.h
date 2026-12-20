@@ -6,6 +6,9 @@
 #include <game/server/gamecontext.h>
 #include <game/server/player.h>
 
+#include <utility>
+#include <vector>
+
 /**
  * @file base.h
  * @brief The bases a scenario component derives from. No JSON `type` lives here.
@@ -18,6 +21,84 @@
  *  - PlayerAwareComponent    — participants of any scenario kind (player, group, world);
  *  - ConditionBranchComponent — the same, plus pass_step_id / timeout / fail_step_id.
  */
+
+/**
+ * @class ScenarioParticipants
+ * @brief Allocation-free view of the players a scenario drives right now.
+ *
+ * The view keeps the two handles its iteration needs (the scenario and the game server), so a
+ * condition can walk the participants as often as it wants — count, any, all, progress text —
+ * without building a player list and without allocating. Copying it is copying two pointers.
+ *
+ * @code
+ * void OnActiveImpl() override
+ * {
+ *     const auto Participants = GetParticipants();
+ *     if(Participants.Empty())
+ *         return;
+ *
+ *     if(Participants.All([](CPlayer* pPlayer) { return pPlayer->IsReady(); }))
+ *         Finish();
+ * }
+ * @endcode
+ */
+class ScenarioParticipants
+{
+	const ScenarioBase* m_pScenario {};
+	CGS* m_pGS {};
+
+public:
+	ScenarioParticipants() = default;
+	ScenarioParticipants(const ScenarioBase* pScenario, CGS* pGS) : m_pScenario(pScenario), m_pGS(pGS) {}
+
+	//! Visits every participant that is connected right now. No allocation, no stored list.
+	template<typename F>
+	void ForEach(F&& Func) const
+	{
+		if(!m_pScenario || !m_pGS)
+			return;
+
+		m_pScenario->ForEachClientID([this, &Func](int ClientID)
+		{
+			if(CPlayer* pPlayer = m_pGS->GetPlayer(ClientID))
+				Func(pPlayer);
+		});
+	}
+
+	//! Number of participants that satisfy `Pred`.
+	template<typename P>
+	int CountIf(P&& Pred) const
+	{
+		int Count = 0;
+		ForEach([&Count, &Pred](CPlayer* pPlayer)
+		{
+			if(Pred(pPlayer))
+				++Count;
+		});
+		return Count;
+	}
+
+	//! Number of participants that are connected right now.
+	int Count() const
+	{
+		return CountIf([](CPlayer*) { return true; });
+	}
+
+	//! True when nobody takes part right now: a gate must not complete on an empty set.
+	bool Empty() const { return Count() == 0; }
+
+	//! True when at least one participant satisfies `Pred` (false without participants).
+	template<typename P>
+	bool Any(P&& Pred) const { return CountIf(std::forward<P>(Pred)) > 0; }
+
+	//! True when every participant satisfies `Pred` (false without participants).
+	template<typename P>
+	bool All(P&& Pred) const
+	{
+		const int Total = Count();
+		return Total > 0 && CountIf(std::forward<P>(Pred)) == Total;
+	}
+};
 
 /**
  * @class PlayerAwareComponent
@@ -37,14 +118,20 @@
  * };
  * @endcode
  *
- * Iteration helpers are templates on purpose: the lambdas stay inline, and a per-tick loop
- * neither builds a player vector nor pays the std::function indirection. Use GetPlayers()
- * only when the list itself is needed (counting, std::all_of / std::any_of).
+ * The helpers are templates on purpose: the lambdas stay inline, and a per-tick loop neither
+ * builds a player vector nor pays the std::function indirection. GetPlayers() is for the cases
+ * that need the list itself, and only once per step.
  */
 class PlayerAwareComponent : public StepComponent
 {
 protected:
-	//! Participants as a list. Allocates; prefer ForEachScenarioPlayer() in per-tick code.
+	//! Participants, resolved on demand. No allocation; use it in every per-tick path.
+	ScenarioParticipants GetParticipants() const
+	{
+		return ScenarioParticipants(Scenario(), GS());
+	}
+
+	//! Participants as a list. Allocates: only for a one-time setup that needs the list.
 	std::vector<CPlayer*> GetPlayers() const
 	{
 		const ScenarioBase* pScenario = Scenario();
@@ -55,19 +142,7 @@ protected:
 	template<typename F>
 	void ForEachScenarioPlayer(F&& Func) const
 	{
-		const ScenarioBase* pScenario = Scenario();
-		if(!pScenario)
-			return;
-
-		CGS* pGS = pScenario->GS();
-		if(!pGS)
-			return;
-
-		pScenario->ForEachClientID([&Func, pGS](int ClientID)
-		{
-			if(CPlayer* pPlayer = pGS->GetPlayer(ClientID))
-				Func(pPlayer);
-		});
+		GetParticipants().ForEach(std::forward<F>(Func));
 	}
 
 	//! Visits the client ids of the participants (for broadcasts that do not need a player).
@@ -100,15 +175,15 @@ protected:
  * class ScenarioQuestConditionComponent final : public ConditionBranchComponent
  * {
  * protected:
- *     bool EvaluateCondition(const std::vector<CPlayer*>& vpPlayers) const override;
+ *     bool EvaluateCondition(const ScenarioParticipants& Participants) const override;
  *
  * private:
  *     void OnStartImpl() override { StartBranchTimer(); }
- *     void OnActiveImpl() override { TickBranch(GetPlayers()); }
+ *     void OnActiveImpl() override { TickBranch(GetParticipants()); }
  * };
  * @endcode
  *
- * The participant list is passed in, so one tick fetches it once and reuses it for the
+ * The participants are passed in, so one tick resolves them once and reuses the view for the
  * condition, the timeout and the progress text.
  */
 class ConditionBranchComponent : public PlayerAwareComponent
@@ -176,12 +251,12 @@ protected:
 	}
 
 	//! The condition itself, evaluated for the given participants.
-	virtual bool EvaluateCondition(const std::vector<CPlayer*>& vpPlayers) const = 0;
+	virtual bool EvaluateCondition(const ScenarioParticipants& Participants) const = 0;
 
 	//! Evaluates the condition and the timeout for one tick. Returns true when the gate ended.
-	bool TickBranch(const std::vector<CPlayer*>& vpPlayers)
+	bool TickBranch(const ScenarioParticipants& Participants)
 	{
-		if(EvaluateCondition(vpPlayers))
+		if(EvaluateCondition(Participants))
 		{
 			FinishPassed();
 			return true;

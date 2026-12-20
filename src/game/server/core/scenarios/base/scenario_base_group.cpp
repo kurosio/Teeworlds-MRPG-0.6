@@ -3,35 +3,18 @@
 #include <game/server/gamecontext.h>
 #include <game/server/player.h>
 
-// GroupScenarioBase
+#include <algorithm>
+#include <vector>
+
 bool GroupScenarioBase::HasPlayer(CPlayer* pPlayer) const
 {
 	return pPlayer && IsParticipant(pPlayer->GetCID());
-}
-
-std::vector<CPlayer*> GroupScenarioBase::GetPlayers() const
-{
-	auto view = m_vParticipantIDs
-				| std::views::transform([this](int CID) { return GS()->GetPlayer(CID); })
-				| std::views::filter([](CPlayer* pPtr) { return pPtr != nullptr; });
-	return { view.begin(), view.end() };
 }
 
 void GroupScenarioBase::ForEachClientID(const std::function<void(int)>& Func) const
 {
 	for(const int ClientID : m_vParticipantIDs)
 		Func(ClientID);
-}
-
-int64_t GroupScenarioBase::GetClientsMask() const
-{
-	int64_t Mask = 0;
-	for(const int ClientID : m_vParticipantIDs)
-	{
-		if(ClientID >= 0 && ClientID < MAX_PLAYERS)
-			Mask |= CmaskOne(ClientID);
-	}
-	return Mask;
 }
 
 bool GroupScenarioBase::OnPauseConditions()
@@ -52,22 +35,30 @@ void GroupScenarioBase::OnScenarioEnd()
 }
 bool GroupScenarioBase::AddParticipant(int ClientID)
 {
-	if(ClientID < 0 || ClientID >= MAX_PLAYERS || m_vParticipantIDs.contains(ClientID))
+	if(ClientID < 0 || ClientID >= MAX_PLAYERS)
 		return false;
 
-	auto [it, inserted] = m_vParticipantIDs.insert(ClientID);
-	if(inserted)
-		OnPlayerJoin(ClientID);
+	// one lookup: insert reports whether the client was not a member yet
+	if(!m_vParticipantIDs.insert(ClientID).second)
+		return false;
 
-	return inserted;
+	OnPlayerJoin(ClientID);
+	return true;
 }
 bool GroupScenarioBase::RemoveParticipant(int ClientID)
 {
-	if(m_vParticipantIDs.erase(ClientID) > 0)
-	{
-		OnPlayerLeave(ClientID, !IsRunning());
-		return true;
-	}
+	if(m_vParticipantIDs.erase(ClientID) == 0)
+		return false;
 
+	OnPlayerLeave(ClientID, !IsRunning());
+	return true;
+}
+
+bool GroupScenarioBase::SpendParticipantLife(int ClientID)
+{
+	if(ConsumeLife())
+		return true;
+
+	RemoveParticipant(ClientID);
 	return false;
 }

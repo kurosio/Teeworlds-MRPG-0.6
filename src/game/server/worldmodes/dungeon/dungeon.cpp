@@ -204,13 +204,10 @@ void CGameControllerDungeon::OnCharacterDeath(CPlayer* pVictim, CPlayer* pKiller
 	// remove dungeon lives
 	if(State >= CDungeonData::STATE_ACTIVE && m_SafeSpawnTick < Server()->Tick())
 	{
-		auto pScenario = GS()->ScenarioGroupManager()->GetScenario(m_ScenarioID);
-		if(pScenario)
+		if(const auto pScenario = GS()->ScenarioGroupManager()->GetScenario(m_ScenarioID);
+			pScenario && pScenario->SpendParticipantLife(VictimCID))
 		{
-			if(pScenario->ConsumeLife())
-				GS()->ChatWorld(GS()->GetWorldID(), "Dungeon scenario", "Group lives left: {}.", pScenario->GetLives());
-			else
-				pScenario->RemoveParticipant(VictimCID);
+			GS()->ChatWorld(GS()->GetWorldID(), "Dungeon scenario", "Group lives left: {}.", pScenario->GetLives());
 		}
 	}
 

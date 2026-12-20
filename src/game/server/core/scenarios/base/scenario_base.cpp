@@ -40,12 +40,42 @@ IServer* ScenarioBase::Server() const noexcept
 
 bool ScenarioBase::CreateDoor(const std::string& Key, vec2 Position)
 {
-	return m_vDoors.Create(&GS()->m_World, Key, Position, GetClientsMask());
+	CGS* pGS = GS();
+	if(!pGS)
+		return false;
+
+	return m_vDoors.Create(&pGS->m_World, Key, Position, GetClientsMask());
 }
 
 bool ScenarioBase::RemoveDoor(std::string_view Key)
 {
 	return m_vDoors.Remove(Key);
+}
+
+std::vector<CPlayer*> ScenarioBase::GetPlayers() const
+{
+	std::vector<CPlayer*> vpPlayers;
+	CGS* pGS = GS();
+	if(!pGS)
+		return vpPlayers;
+
+	ForEachClientID([pGS, &vpPlayers](int ClientID)
+	{
+		if(CPlayer* pPlayer = pGS->GetPlayer(ClientID))
+			vpPlayers.push_back(pPlayer);
+	});
+	return vpPlayers;
+}
+
+int64_t ScenarioBase::GetClientsMask() const
+{
+	int64_t Mask = 0;
+	ForEachClientID([&Mask](int ClientID)
+	{
+		if(ClientID >= 0 && ClientID < MAX_PLAYERS)
+			Mask |= CmaskOne(ClientID);
+	});
+	return Mask;
 }
 
 bool ScenarioBase::ConsumeLife()
@@ -183,8 +213,10 @@ void ScenarioBase::Tick()
 		return;
 
 	// participants can join or leave while the scenario runs; the doors follow them even while
-	// the steps are paused, so a door never blocks the wrong players
-	m_vDoors.SetClientMask(GetClientsMask());
+	// the steps are paused, so a door never blocks the wrong players. Without doors there is
+	// nothing to sync, so the mask is not built at all (most steps never create one).
+	if(m_vDoors.GetCount() > 0)
+		m_vDoors.SetClientMask(GetClientsMask());
 
 	if(OnStopConditions())
 	{
