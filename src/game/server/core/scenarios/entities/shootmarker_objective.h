@@ -15,8 +15,9 @@ class CGS;
  *
  * Owns the marker entities of one scenario step and knows nothing about the step
  * machinery: the component feeds it a marker list, keeps the visibility mask in sync and
- * asks for completion. Markers are assigned to the whole scenario (mask), so both a
- * single player and every member of a dungeon group can shoot them.
+ * asks for completion and for progress. Markers are assigned to the whole scenario (mask),
+ * so both a single player and every member of a dungeon group can shoot them, and every
+ * member sees the same counters.
  *
  * The class only keeps weak references to the entity groups: the world owns the groups,
  * a group owns its markers, and an expired reference means the marker was destroyed.
@@ -48,13 +49,27 @@ public:
 	//! Destroys the markers that are still alive (step finished or aborted).
 	void Reset();
 
+	//! Markers created by the last Setup(); a marker that cannot be created is not counted.
 	int GetTotal() const { return m_Total; }
+	//! Markers still standing. A destroyed marker expired its group and is no longer counted.
 	int GetRemaining() const;
+	//! Whether every marker of the step was destroyed.
 	bool IsCompleted() const { return GetRemaining() == 0; }
+	//! Health the markers had when the step started, i.e. the hits needed to finish it.
+	int GetTotalHits() const;
+	//! Health already taken from the markers. One projectile takes one hit.
+	int GetHits() const;
 
 private:
+	//! A marker and the health it started with: the current health lives in its entity group.
+	struct Target
+	{
+		std::weak_ptr<CEntityGroup> m_Group {};
+		int m_InitialHealth {};
+	};
+
 	CGS* m_pGS {};
-	std::vector<std::weak_ptr<CEntityGroup>> m_vGroups {};
+	std::vector<Target> m_vGroups {};
 	int64_t m_Mask {};
 	int m_Total {};
 };

@@ -88,8 +88,8 @@ public:
 	 * @brief Scenario forms the component may be created in, as a mask of ScenarioForm.
 	 *
 	 * Default is both: a component that works for a participant works for one player and for a
-	 * group alike. A component that owns group state (`group_set_lives`) or a group objective
-	 * (`dungeon_activate_point`) redefines it with `SCENARIOFORM_GROUP`.
+	 * group alike. A component that owns state of a group (`group_set_lives`) redefines it
+	 * with `SCENARIOFORM_GROUP`.
 	 */
 	static constexpr int SceneForms = SCENARIOFORM_ANY;
 
@@ -143,7 +143,7 @@ public:
  */
 class StepComponent : public IStepComponent
 {
-	//! Delay from the optional `execution_time` field: OnActive is not called while it lasts.
+	//! The optional `execution_time`: the component keeps its step open at least this many ticks.
 	int m_StartExecutionTimeTick {};
 	std::optional<StepId> m_ConfiguredNextStepId {};
 
@@ -170,7 +170,8 @@ protected:
 	/**
 	 * @brief Reads the fields every component shares.
 	 *
-	 * `execution_time` (ticks): delay the active phase; `next_step_id` (string): default
+	 * `execution_time` (ticks): how long the step stays open after the work is done;
+	 * `next_step_id` (string): default
 	 * branch target; `entire_group` (bool): whether a participant check needs everyone or one.
 	 * All of them are optional, a blueprint without them behaves as before, and an empty
 	 * `next_step_id` means "no jump" — the same rule the gates use for their branches.
@@ -206,7 +207,10 @@ public:
 		if(m_ExecutionTimeTick > 0)
 			m_ExecutionTimeTick--;
 
-		if(IsFinished())
+		// The work of a component happens once: a component that finished keeps the step open
+		// for the rest of `execution_time`, but it must not run its active phase again (a
+		// completion would fire twice, a message would be sent twice).
+		if(m_Finished)
 			return;
 
 		OnActiveImpl();

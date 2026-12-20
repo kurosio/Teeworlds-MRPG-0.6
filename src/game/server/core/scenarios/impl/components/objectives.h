@@ -35,6 +35,12 @@
  *
  * JSON: { "type": "shootmarkers", "markers": [ { "position": {x, y}, "health": 3 } ] }
  *
+ * The markers belong to the whole scenario, so every participant of a group can damage them
+ * and every participant sees the same progress — the counters are read from the markers, not
+ * from a per-player state, which is what makes a late joiner see the current numbers at once.
+ * A group therefore shares one objective; `entire_group` is not a field of this type, the
+ * remaining health of the markers is what decides when the step is done.
+ *
  * The JSON name is the original one and is kept for backwards compatibility: existing
  * blueprints and stored ScenarioData reference it.
  */
@@ -65,9 +71,13 @@ public:
 	static constexpr std::string_view Name = "shootmarkers";
 
 private:
+	//! Destroyed markers first, taken hits second: a marker with health 3 needs three hits.
 	void AnnounceObjective() const
 	{
-		BroadcastToParticipants(BroadcastPriority::GameAlert, "Shoot the targets!");
+		const int Total = m_Objective.GetTotal();
+		BroadcastToParticipants(BroadcastPriority::GameAlert,
+			"Objective: shoot the targets. Targets: {}/{} | Hits: {}/{}",
+			Total - m_Objective.GetRemaining(), Total, m_Objective.GetHits(), m_Objective.GetTotalHits());
 	}
 
 	void OnStartImpl() override
@@ -76,12 +86,18 @@ private:
 
 		// nothing to shoot: the step must not stall on an empty or invalid marker list
 		if(m_Objective.IsCompleted())
+		{
 			Finish();
+			return;
+		}
+
+		AnnounceObjective();
 	}
 
 	void OnActiveImpl() override
 	{
-		// participants of a group scenario can join after the markers were created
+		// participants of a group scenario can join after the markers were created: the mask
+		// brings them into the objective, and the counter line below shows them where it stands
 		m_Objective.SetMask(Scenario()->GetClientsMask());
 
 		if(Scenario()->IsSecondBoundary())
@@ -523,20 +539,20 @@ private:
 };
 
 // -------------------------------------------------------
-// Dungeon
+// Capture point
 // -------------------------------------------------------
 
 /**
- * @class DungeonActivatePointComponent
- * @brief The dungeon capture point: the group (or one member) stands in the area for N seconds.
+ * @class ActivatePointComponent
+ * @brief A capture point: one participant or the whole group stands in the area for N seconds.
  *
- * The name is a dungeon one, so the type is a dungeon type; the capture itself uses only the
- * participants of the run (see ScenarioBase), which is why the same class serves one player and
- * a group alike — a dungeon may run either.
+ * The capture uses only the participants of the run (see ScenarioBase), so one class serves a
+ * tutorial, a dungeon and a world event: `entire_group` decides whether one participant or all
+ * of them have to hold the point.
  *
  * JSON fields: position (vec2), entire_group (bool), duration (int seconds), action_text (string).
  */
-class DungeonActivatePointComponent final : public PlayerAwareComponent
+class ActivatePointComponent final : public PlayerAwareComponent
 {
 	static constexpr float CAPTURE_RADIUS = 128.f;
 	static constexpr int PROGRESS_UPDATES_PER_SECOND = 5;
@@ -559,7 +575,9 @@ class DungeonActivatePointComponent final : public PlayerAwareComponent
 		const int TicksLeft = m_TargetTick - Server()->Tick();
 		const int SecLeft = std::max(0, TicksLeft / TickSpeed);
 		const int CentiSecLeft = std::max(0, (TicksLeft % TickSpeed) * 100 / TickSpeed);
-		const auto Progress = translate_to_percent(m_TargetTick, Server()->Tick());
+
+		// the bar counts from the moment the capture started, not from the server start
+		const auto Progress = translate_to_percent(m_TargetTick - m_ActivationTick, Server()->Tick() - m_ActivationTick);
 
 		char aTimeFormat[32] {};
 		str_format(aTimeFormat, sizeof(aTimeFormat), "%d.%.2ds", SecLeft, CentiSecLeft);
@@ -576,7 +594,7 @@ class DungeonActivatePointComponent final : public PlayerAwareComponent
 	}
 
 public:
-	explicit DungeonActivatePointComponent(const nlohmann::json& j)
+	explicit ActivatePointComponent(const nlohmann::json& j)
 	{
 		InitCommonFields(j);
 		m_Position = j.value("position", vec2 {});
@@ -585,11 +603,7 @@ public:
 	}
 
 	//! JSON `type` of this component in a scenario blueprint.
-	static constexpr std::string_view Name = "dungeon_activate_point";
-	//! Dungeon only, see scenario_kind.h.
-	static constexpr int SceneKinds = SCENEKIND_DUNGEON;
-	//! A capture point is taken by a group.
-	static constexpr int SceneForms = SCENARIOFORM_GROUP;
+	static constexpr std::string_view Name = "activate_point";
 
 private:
 	void OnStartImpl() override

@@ -14,18 +14,17 @@
  *  - conditions.h  waits and decides: wait, dynamic_condition, condition_movement,
  *                  branch_random, use_chat_code, item_condition
  *  - objectives.h  owns a goal in the world: shootmarkers, pick_item_task, defeat_mobs,
- *                  dungeon_activate_point
+ *                  activate_point
  *
  * The JSON name says where a component lives (see scenario_kind.h):
  *
  *  - no prefix — created in every kind and every form, so the same blueprint entry serves a
  *    tutorial, a dungeon and a world: `door_control`, `scenario_complete`, `item_condition`,
- *    `pick_item_task`, `shootmarkers` and the actions;
+ *    `pick_item_task`, `shootmarkers`, `activate_point` and the actions;
  *  - `group_` — the type owns state of a group (`SceneForms`, `SCENARIOFORM_GROUP`) and is not
  *    created in a scenario of one participant: `group_set_flags`, `group_set_lives`,
  *    `group_set_spawn`;
- *  - `dungeon_` — the type belongs to the dungeon (`SceneKinds`): `dungeon_activate_point`,
- *    `dungeon_complete`;
+ *  - `dungeon_` — the type belongs to the dungeon (`SceneKinds`): `dungeon_complete`;
  *  - `world_` — reserved for the world types; the world currently keeps none of its own, because
  *    `world_group_lives` and `world_complete` turned out to be group state and the plain
  *    completion.
@@ -49,6 +48,7 @@
  * | `world_group_lives`       | `group_set_lives`                              |
  * | `set_group_spawn`         | `group_set_spawn`                              |
  * | `quest_condition`         | `dynamic_condition` (`quest_state` preset)     |
+ * | `dungeon_activate_point`  | `activate_point`                               |
  *
  * Adding a component is three steps: write the class in the header of its kind, give it a
  * `static constexpr std::string_view Name` (the JSON `type` the editor writes), and add one
