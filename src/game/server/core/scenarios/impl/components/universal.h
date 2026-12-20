@@ -3,63 +3,17 @@
 
 #include <scenarios/base/scenario_base.h>
 #include <scenarios/base/scenario_base_player.h>
-#include <scenarios/impl/scenario_universal.h>
 
 #include <game/server/gamecontext.h>
 #include <game/server/player.h>
 
 /**
  * @file universal.h
- * @brief Components that belong to the single-participant universal scenario
- *        (personal doors, item gates of the tutorial/quest scenes).
+ * @brief Components that belong to the single-participant universal scenario (tutorial, quest).
  *
- * The generic components (message, teleport, conditions, objectives) are shared with every
- * other scenario kind and live in components/default.h and components/objectives.h.
+ * The generic components (message, teleport, doors, conditions, objectives) are shared with
+ * every other scenario kind and live in their own headers next to this one.
  */
-
-/**
- * @class UniversalDoorControlComponent
- * @brief Creates or removes a personal door of the universal scenario.
- *
- * JSON fields: key (string), action (create/remove), position (vec2).
- */
-class UniversalDoorControlComponent final : public StepComponent<CUniversalScenario>
-{
-	enum class EDoorAction { Create, Remove };
-
-	std::string m_Key {};
-	vec2 m_Pos {};
-	EDoorAction m_Action { EDoorAction::Create };
-
-public:
-	explicit UniversalDoorControlComponent(const nlohmann::json& j)
-	{
-		InitCommonFields(j);
-		m_Key = j.value("key", "");
-		m_Pos = j.value("position", vec2 {});
-		m_Action = j.value("action", "create") == "remove" ? EDoorAction::Remove : EDoorAction::Create;
-	}
-
-	//! JSON `type` of this component in a scenario blueprint.
-	static constexpr std::string_view Name = "universal_door_control";
-
-private:
-	void OnStartImpl() override
-	{
-		if(m_Key.empty())
-		{
-			Finish();
-			return;
-		}
-
-		if(m_Action == EDoorAction::Create)
-			Scenario()->CreatePersonalDoor(m_Key, m_Pos);
-		else
-			Scenario()->RemovePersonalDoor(m_Key);
-
-		Finish();
-	}
-};
 
 /**
  * @class UniversalConditionItemComponent

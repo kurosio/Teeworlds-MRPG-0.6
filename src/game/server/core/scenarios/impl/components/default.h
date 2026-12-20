@@ -19,16 +19,18 @@
  *  - quests.h           quest_action, quest_condition
  *  - logic.h            branch_random, use_chat_code
  *  - combat.h           defeat_mobs
+ *  - doors.h            universal_door_control (+ the legacy dungeon_door_control name)
  *  - group.h            set_group_flags, set_group_lives, set_group_spawn
  *  - objectives.h       universal_shootmarkers, universal_pick_item_task
- *  - universal.h        universal_door_control, universal_condition_item
- *  - dungeon.h          dungeon_door_control, dungeon_activate_point, dungeon_complete
+ *  - universal.h        universal_condition_item
+ *  - dungeon.h          dungeon_activate_point, dungeon_complete
  *  - world.h            world_group_lives, world_complete
  */
 
 #include "combat.h"
 #include "condition_branch.h"
 #include "conditions.h"
+#include "doors.h"
 #include "group.h"
 #include "logic.h"
 #include "objectives.h"

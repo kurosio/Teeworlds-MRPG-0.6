@@ -34,8 +34,9 @@ scenarios/
     scenario_base_player.h/.cpp   один игрок: GetPlayers/ForEachClientID/GetClientsMask/OwnerID
     scenario_base_group.h/.cpp    состав участников: те же ответы из std::set<int>
     scenario_base_world.h/.cpp    состав + фильтр по миру
+    scenario_doors.h/.cpp         ScenarioDoors: двери сценария по ключу blueprint
   entities/
-    personal_door.h/.cpp          (было) персональная дверь
+    scenario_door.h/.cpp          (новое) CEntityScenarioDoor: одна дверь для всех видов сценария
     shootmarker_objective.h/.cpp  (новое) CShootmarkerObjective: мишени одного шага
     item_pickup_objective.h/.cpp  (новое) CItemPickupObjective: дропы одного шага
   impl/
@@ -50,12 +51,13 @@ scenarios/
       combat.h                    defeat_mobs
       group.h                     set_group_flags, set_group_lives, set_group_spawn
       objectives.h/.cpp           universal_shootmarkers + universal_pick_item_task
-      universal.h/.cpp            universal_door_control, universal_condition_item
-      dungeon.h/.cpp              dungeon_door_control, dungeon_activate_point, dungeon_complete
+      doors.h/.cpp                universal_door_control (+ dungeon_door_control тем же классом)
+      universal.h/.cpp            universal_condition_item
+      dungeon.h/.cpp              dungeon_activate_point, dungeon_complete
       world.h/.cpp                world_group_lives, world_complete
       default.h/.cpp              умбрелла-заголовок + регистрация общих компонентов
-    scenario_universal.h/.cpp     только одиночная механика: персональные двери
-    scenario_dungeon.h/.cpp       только механика подземелья: групповые двери
+    scenario_universal.h/.cpp     blueprint одиночного сценария, своих сущностей нет
+    scenario_dungeon.h/.cpp       blueprint подземелья, своих сущностей нет
     scenario_world.h/.cpp         только механика мира: жизни группы, награды, шаги
     scenario_eidolon.h/.cpp       keep-alive сценарий эйдолона (без шагов)
 ```
@@ -233,9 +235,9 @@ JSON шага остаётся прежним:
 | `set_group_spawn` | `group.h` | `ScenarioGroupSpawnComponent` | `StepComponent<GroupScenarioBase>` |
 | `universal_shootmarkers` | `objectives.h` | `ScenarioShootmarkersComponent` | `PlayerAwareComponent` |
 | `universal_pick_item_task` | `objectives.h` | `ScenarioPickItemTaskComponent` | `PlayerAwareComponent` |
-| `universal_door_control` | `universal.h` | `UniversalDoorControlComponent` | `StepComponent<CUniversalScenario>` |
+| `universal_door_control` | `doors.h` | `ScenarioDoorComponent` | `PlayerAwareComponent` |
 | `universal_condition_item` | `universal.h` | `UniversalConditionItemComponent` | `StepComponent<PlayerScenarioBase>` |
-| `dungeon_door_control` | `dungeon.h` | `DungeonDoorControlComponent` | `StepComponent<CDungeonScenario>` |
+| `dungeon_door_control` | `doors.h` | `DungeonDoorControlComponent` (наследник `ScenarioDoorComponent`) | `PlayerAwareComponent` |
 | `dungeon_activate_point` | `dungeon.h` | `DungeonActivatePointComponent` | `PlayerAwareComponent` |
 | `dungeon_complete` | `dungeon.h` | `DungeonCompleteComponent` | `StepComponent<CDungeonScenario>` |
 | `world_group_lives` | `world.h` | `WorldGroupLivesComponent` | `ScenarioGroupLivesComponent` |
@@ -257,9 +259,9 @@ JSON шага остаётся прежним:
 - **`world_group_lives` больше не копия `set_group_lives`**: класс наследует
   `ScenarioGroupLivesComponent` и меняет только имя (`Name`). Дублирование логики убрано,
   JSON-контракт прежний.
-- **Двери сценариев инкапсулированы**: `CDungeonScenario` открывает
-  `CreateGroupDoor/RemoveGroupDoor`, карта дверей стала `private` (как у
-  `CUniversalScenario::CreatePersonalDoor`). Компонент больше не лезет во внутреннее поле.
+- **Двери сценариев инкапсулированы**: сценарий сам владеет своими дверями
+  (`CreateDoor/RemoveDoor/HasDoor`), компонент не лезет во внутреннее поле. В раунде 5 обе
+  реализации (персональная и групповая) заменены одной моделью — см. §8.
 - **`defeat_mobs` (250 строк) разложен на шаги**: `SpawnMobs`, `ApplyBehaviors`,
   `ApplyDebuffs`, `ApplyDrops` (`JoinStringValues` для строковых списков),
   `DestroyScenarioMob`, `BroadcastObjective` (variadic-хелпер вместо трёх копий цикла
@@ -424,3 +426,164 @@ TryAdvanceSequentialComponent/CanConcludeCurrentStep/SetupStep` — вместо
    завершение — `Finish()`.
 5. Периодические сообщения — через `Scenario()->IsSecondBoundary()`, маркеры — через
    `Scenario()->IsHalfSecondBoundary()`.
+
+## 8. Единая модель дверей (раунд 5)
+
+### 8.1. Было
+
+Дверей в сценариях было две штуки, и обе делали одно и то же:
+
+| | одиночный сценарий | подземелье |
+| --- | --- | --- |
+| сущность | `CEntityPersonalDoor` | `CEntityGroupDoor` |
+| владелец | `std::map` внутри `CUniversalScenario` | `std::map` внутри `CDungeonScenario` |
+| кому мешает | одному `ClientID` (проверка в `Snap`/`Tick` по полю `m_ClientID`) | всем участникам (`std::set` группы) |
+| API сценария | `CreatePersonalDoor/RemovePersonalDoor` | `CreateGroupDoor/RemoveGroupDoor` |
+
+Различий по сути два: «кто именно» и «где лежит карта». Остальное — построение стены
+(`FillLengthWall` + `SetDoorFromToCollisionAt`), пометка персонажа (`SetDoorHit`) и лазер
+двери — было скопировано. Мир (`CWorldScenario`) дверей не имел вовсе, хотя это ровно тот
+же случай, что и подземелье.
+
+Третья, «общая» копия лежала отдельно — `CEntityBaseDoor` в
+`core/entities/logic/base_door.{h,cpp}`; именно её создавало подземелье
+(`CDungeonScenario::CreateGroupDoor`). При этом три схемы расходились в деталях:
+
+| | `CEntityPersonalDoor` | `CEntityBaseDoor` (подземелье) |
+| --- | --- | --- |
+| тип сущности | `ENTTYPE_BOT_DOOR` | `ENTTYPE_DEFAULT_DOOR` |
+| номер тайла | `TEAM_ALL` (общий) | `GetID()` (свой у двери) |
+| пометка персонажа | `SetDoorHit()` → `TEAM_ALL` | `SetDoorHit(GetID())` |
+| кто помечается | только владелец (`m_ClientID`) | все персонажи рядом |
+| снятие тайлов | нет | нет |
+
+`TEAM_ALL` как номер тайла — это общий канал: любая другая дверь, помеченная тем же
+значением, становится солидной для того же персонажа. `CEntityBaseDoor` удалён вместе с
+`CEntityPersonalDoor`: их роль играет один `CEntityScenarioDoor`, у которого номер тайла
+всегда `GetID()`.
+
+Единственное наблюдаемое следствие смены типа сущности: дверь сценария теперь видна
+скиллу атаки-телепорта (`CGameWorld::IntersectClosestDoorEntity` ищет
+`ENTTYPE_DUNGEON_DOOR`/`ENTTYPE_DEFAULT_DOOR`, а `ENTTYPE_BOT_DOOR` не искал). Это
+последовательнее: сквозь солидную для игрока дверь телепорт и не должен проходить.
+
+### 8.2. Стало: одна сущность, маска вместо вида сценария
+
+```cpp
+// entities/scenario_door.h
+class CEntityScenarioDoor final : public CEntity
+{
+    int64_t m_ClientMask {};
+public:
+    CEntityScenarioDoor(CGameWorld* pGameWorld, vec2 Pos, int64_t ClientMask);
+    ~CEntityScenarioDoor() override;      // снимает свои тайлы коллизии
+    void SetClientMask(int64_t ClientMask);
+    void Tick() override;                 // SetDoorHit только персонажам из маски
+    void Snap(int SnappingClient) override; // лазер только клиентам из маски
+};
+```
+
+Ключевое свойство: сущность **не знает**, в каком сценарии она живёт. Она получает
+`int64_t`-маску клиентов и всё поведение выводит из неё. Маску даёт сценарий через уже
+существующий виртуальный вопрос `ScenarioBase::GetClientsMask()`:
+
+| вид сценария | `GetClientsMask()` | что получается |
+| --- | --- | --- |
+| `PlayerScenarioBase` (учебник) | маска одного игрока | персональная дверь |
+| `GroupScenarioBase` (подземелье) | маска участников группы | групповая дверь |
+| `WorldScenarioBase` (мир) | маска участников мира | двери в мире работают так же |
+
+Поэтому `universal_door_control` теперь работает в любом виде сценария, и это не «фича на
+будущее»: компонент просто стал `PlayerAwareComponent` и перестал требовать конкретный класс.
+
+### 8.3. Кто владеет дверями
+
+Дверь принадлежит сценарию, а не шагу: шаг создаёт её по `key`, следующий шаг удаляет по
+тому же `key`. Владение вынесено в `ScenarioDoors` (`base/scenario_doors.{h,cpp}`):
+
+```cpp
+class ScenarioDoors
+{
+public:
+    bool Create(CGameWorld* pGameWorld, const std::string& Key, vec2 Position, int64_t ClientMask);
+    bool Remove(std::string_view Key);
+    bool Has(std::string_view Key) const;
+    void Clear();                                  // Stop() сценария
+    void SetClientMask(int64_t ClientMask);        // состав изменился: дверь догоняет
+    size_t GetCount() const;
+private:
+    std::map<std::string, std::unique_ptr<CEntityScenarioDoor>, std::less<>> m_vDoors;
+    int64_t m_ClientMask = 0;
+};
+```
+
+- карта одна и лежит в `ScenarioBase` (`m_vDoors`), поэтому `Player/Group/World`-сценарии
+  больше не держат по своей копии;
+- `ScenarioBase::CreateDoor/RemoveDoor/HasDoor` — единственный публичный вход, маску
+  сценарий подставляет сам;
+- в `ScenarioBase::Tick()` перед шагами идёт `m_vDoors.SetClientMask(GetClientsMask())`:
+  игрок вошёл в группу — дверь стала ему видна и солидна, вышел — перестала. Учебник
+  проходит ту же строку, просто его маска не меняется, и вызов ничего не делает
+  (`SetClientMask` сравнивает маску и выходит);
+- `ScenarioBase::Stop()` вызывает `m_vDoors.Clear()`: после сценария на карте не остаётся
+  ни сущностей, ни тайлов.
+
+### 8.4. Тайлы коллизии убирает сама дверь
+
+Дверь — это `TILE_STOPA` с номером, равным `GetID()` сущности. Учебник сценариев ломался на
+этом дважды: тайлы живут дольше сущности, и после `RemoveDoor` в карте оставался «фантомный»
+блок, а новая дверь с переиспользованным snap-id становилась солидной ещё и на старом месте.
+
+Поэтому единственное место, где дверь снимается, — её деструктор:
+
+```cpp
+CEntityScenarioDoor::~CEntityScenarioDoor()
+{
+    if(auto* pGS = GS(); pGS && pGS->Collision())
+        pGS->Collision()->ClearDoorFromToCollisionAt(m_Pos, m_PosTo, GetID());
+}
+```
+
+`CCollision::ClearDoorFromToCollisionAt(From, To, Number)` — новый метод рядом с
+`SetDoorFromToCollisionAt`: он проходит по ограничивающему прямоугольнику отрезка и снимает
+только тайлы с этим `Number`, не трогая чужие двери и стены. Любой путь удаления
+(`RemoveDoor`, замена двери по тому же `key`, `Stop()` сценария, разрушение сценария)
+проходит через деструктор, поэтому «забыть почистить» больше нельзя.
+
+### 8.5. Геометрия берётся из карты
+
+Blueprint задаёт только позицию: `position`. Форма двери (вниз до ближайшей стены) — это
+свойство карты, а не сценария, и она одинакова у дверей домов и входа в подземелье.
+Поэтому сканирование (`FillLengthWall(vec2(0, -1), …)`) зашито в сущность, а поля
+`direction`/`length` в JSON не появлялись.
+
+### 8.6. JSON-контракт не изменился
+
+```json
+{ "type": "universal_door_control", "key": "door_1_1",
+  "position": { "x": 1049, "y": 1009 }, "action": "create" }
+{ "type": "universal_door_control", "key": "door_1_1", "action": "remove",
+  "next_step_id": "part_1_2" }
+{ "type": "dungeon_door_control", "key": "door_2", "action": "remove" }
+```
+
+- поля те же: `key` (обязательное), `position` (для `create`), `action` (`create` по
+  умолчанию / `remove`), плюс общие `next_step_id`/`timeout` из `InitCommonFields`;
+- `dungeon_door_control` остался отдельным именем, но это наследник без собственной логики
+  (`DungeonDoorControlComponent : ScenarioDoorComponent`, меняется только `Name`) — два
+  имени не могут разъехаться;
+- пустой `key` по-прежнему означает «ничего не делать» и сразу `Finish()`: анонимную дверь
+  нельзя было бы удалить.
+
+### 8.7. Что проверить
+
+```bash
+# сущностей двери и «базовых» дверей ровно одна
+grep -rn "SetDoorFromToCollisionAt" src/game/server/core/scenarios
+
+# обе JSON-имена регистрируются, дублей нет
+grep -rn "ComponentRegistrar<.*Door" src/game/server/core/scenarios
+
+# тайлы снимаются вместе с сущностью
+grep -rn "ClearDoorFromToCollisionAt" src/
+```

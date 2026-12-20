@@ -3,6 +3,7 @@
 
 #include <base/types.h>
 
+#include <scenarios/base/scenario_doors.h>
 #include <scenarios/base/scenario_step.h>
 
 #include <functional>
@@ -48,6 +49,8 @@ private:
 	StepId m_StartStepId {};
 	StepId m_CurrentStepId {};
 	bool m_Running {};
+	//! Doors of the scenario, keyed by the blueprint key; they outlive the step that created them.
+	ScenarioDoors m_vDoors;
 
 protected:
 	// --- hooks for the scenario kinds --------------------------------------------------
@@ -104,6 +107,20 @@ public:
 	void Tick();
 	//! Ends the current step and the scenario (OnScenarioEnd). Ignores a repeat call.
 	void Stop();
+
+	// --- doors: one model for every scenario kind ---------------------------------------
+
+	/**
+	 * @brief Creates a door under the blueprint key, or replaces the existing one.
+	 *
+	 * The door blocks and is visible exactly for the current participants, so the same call
+	 * serves a single-player scenario (one client) and a dungeon or world (the whole group).
+	 * Doors follow the participants for the rest of the scenario until a step removes them.
+	 */
+	bool CreateDoor(const std::string& Key, vec2 Position);
+	//! Removes the door created under the key; does nothing when there is none.
+	bool RemoveDoor(std::string_view Key);
+	bool HasDoor(std::string_view Key) const { return m_vDoors.Has(Key); }
 
 	// --- shared server access ----------------------------------------------------------
 

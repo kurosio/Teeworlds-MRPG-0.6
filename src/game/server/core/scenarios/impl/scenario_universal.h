@@ -3,34 +3,21 @@
 
 #include <scenarios/base/scenario_base.h>
 #include <scenarios/base/scenario_base_player.h>
-#include <scenarios/entities/personal_door.h>
-
-class CEntityPersonalDoor;
 
 /**
  * @brief Single-participant scenario built from a JSON blueprint (tutorial, quest scene).
  *
- * Owns the player specific pieces only (personal doors). Steps that are useful for any
- * scenario kind -- collect items, destroy markers, messages, conditions -- are registered
- * from components/default.h and components/objectives.h and are not bound to this class.
+ * Holds the blueprint and the stop rule only. Everything a step does (messages, doors,
+ * objectives, conditions, mobs) is a component registered from components/, and the doors and
+ * objective entities are owned by the scenario base, so this class has no per-kind state to
+ * maintain.
  */
 class CUniversalScenario final : public PlayerScenarioBase
 {
 	nlohmann::json m_JsonData {};
 
-	struct PersonalDoor
-	{
-		vec2 m_Pos {};
-		std::unique_ptr<CEntityPersonalDoor> m_EntPtr {};
-	};
-	std::map<std::string, PersonalDoor> m_vpPersonalDoors {};
-
 public:
-	CUniversalScenario(const nlohmann::json& jsonData);
-	~CUniversalScenario() override;
-
-	void CreatePersonalDoor(const std::string& key, const vec2& pos);
-	void RemovePersonalDoor(const std::string& key);
+	explicit CUniversalScenario(const nlohmann::json& jsonData) : m_JsonData(jsonData) { }
 
 protected:
 	bool OnStopConditions() override;

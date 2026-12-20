@@ -38,6 +38,16 @@ IServer* ScenarioBase::Server() const noexcept
 	return m_pGS ? m_pGS->Server() : nullptr;
 }
 
+bool ScenarioBase::CreateDoor(const std::string& Key, vec2 Position)
+{
+	return m_vDoors.Create(&GS()->m_World, Key, Position, GetClientsMask());
+}
+
+bool ScenarioBase::RemoveDoor(std::string_view Key)
+{
+	return m_vDoors.Remove(Key);
+}
+
 ScenarioStep* ScenarioBase::GetCurrentStep()
 {
 	const auto it = m_mSteps.find(m_CurrentStepId);
@@ -142,6 +152,9 @@ void ScenarioBase::Stop()
 			pStep->End();
 	}
 
+	// the doors belong to the scenario, not to a step: they disappear with it
+	m_vDoors.Clear();
+
 	m_Running = false;
 	m_CurrentStepId = END_SCENARIO_STEP_ID;
 	OnScenarioEnd();
@@ -151,6 +164,10 @@ void ScenarioBase::Tick()
 {
 	if(!m_Running || IsFinished())
 		return;
+
+	// participants can join or leave while the scenario runs; the doors follow them even while
+	// the steps are paused, so a door never blocks the wrong players
+	m_vDoors.SetClientMask(GetClientsMask());
 
 	if(OnStopConditions())
 	{

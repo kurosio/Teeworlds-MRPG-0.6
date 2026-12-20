@@ -13,51 +13,9 @@
 /**
  * @file dungeon.h
  * @brief Step components that only make sense inside the dungeon mode.
- */
-
-/**
- * @class DungeonDoorControlComponent
- * @brief Creates or removes a door owned by the dungeon scenario.
  *
- * JSON fields: key (string), action (create/remove), position (vec2).
+ * Doors are not here: components/doors.h serves every scenario kind with one component.
  */
-class DungeonDoorControlComponent final : public StepComponent<CDungeonScenario>
-{
-	enum class EDoorAction { Create, Remove };
-
-	std::string m_Key {};
-	vec2 m_Pos {};
-	EDoorAction m_Action { EDoorAction::Create };
-
-public:
-	explicit DungeonDoorControlComponent(const nlohmann::json& j)
-	{
-		InitCommonFields(j);
-		m_Key = j.value("key", "");
-		m_Pos = j.value("position", vec2 {});
-		m_Action = j.value("action", "create") == "remove" ? EDoorAction::Remove : EDoorAction::Create;
-	}
-
-	//! JSON `type` of this component in a scenario blueprint.
-	static constexpr std::string_view Name = "dungeon_door_control";
-
-private:
-	void OnStartImpl() override
-	{
-		if(m_Key.empty())
-		{
-			Finish();
-			return;
-		}
-
-		if(m_Action == EDoorAction::Create)
-			Scenario()->CreateGroupDoor(m_Key, m_Pos);
-		else
-			Scenario()->RemoveGroupDoor(m_Key);
-
-		Finish();
-	}
-};
 
 /**
  * @class DungeonActivatePointComponent
