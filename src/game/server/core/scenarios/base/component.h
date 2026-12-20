@@ -174,7 +174,8 @@ public:
 		if(m_ExecutionTimeTick > 0)
 			m_ExecutionTimeTick--;
 
-		if(IsFinished())
+		// The minimum time delays advancement, never repeats a completed action.
+		if(m_Finished)
 			return;
 
 		OnActiveImpl();
@@ -185,7 +186,7 @@ public:
 		OnEndImpl();
 	}
 
-	//! Ticks left before the active phase starts (`execution_time`, 0 = no delay).
+	//! Ticks left before completion is allowed (`execution_time`, 0 = no delay).
 	int GetExecutionTimeTick() const noexcept { return m_ExecutionTimeTick; }
 
 	bool IsFinished() const noexcept override

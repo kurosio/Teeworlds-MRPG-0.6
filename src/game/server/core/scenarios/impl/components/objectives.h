@@ -12,6 +12,8 @@
 
 #include "base.h"
 
+#include <unordered_map>
+
 /**
  * @file objectives.h
  * @brief Components that own a goal in the world and report when the participants reached it.
@@ -65,30 +67,32 @@ public:
 	static constexpr std::string_view Name = "universal_shootmarkers";
 
 private:
-	void AnnounceObjective() const
+	int64_t m_LastHits { -1 };
+
+	void UpdateProgress(bool AudienceChanged)
 	{
-		BroadcastToParticipants(BroadcastPriority::GameAlert, "Shoot the targets!");
+		const auto& Progress = m_Objective.GetProgress();
+		if(Progress.m_Targets > 0 && (AudienceChanged || m_LastHits != Progress.m_Hits || Scenario()->IsSecondBoundary()))
+		{
+			BroadcastToParticipants(BroadcastPriority::GameAlert, "Targets: {}/{} | Hits: {}/{}",
+				Progress.m_Destroyed, Progress.m_Targets, Progress.m_Hits, Progress.m_RequiredHits);
+			m_LastHits = Progress.m_Hits;
+		}
+
+		if(m_Objective.IsCompleted())
+			Finish();
 	}
 
 	void OnStartImpl() override
 	{
 		m_Objective.Setup(GS(), m_vMarkers, Scenario()->GetObjectiveOwnerID(), Scenario()->GetClientsMask());
-
-		// nothing to shoot: the step must not stall on an empty or invalid marker list
-		if(m_Objective.IsCompleted())
-			Finish();
+		UpdateProgress(true);
 	}
 
 	void OnActiveImpl() override
 	{
-		// participants of a group scenario can join after the markers were created
-		m_Objective.SetMask(Scenario()->GetClientsMask());
-
-		if(Scenario()->IsSecondBoundary())
-			AnnounceObjective();
-
-		if(m_Objective.IsCompleted())
-			Finish();
+		// A late joiner gets the current score immediately, without restarting targets.
+		UpdateProgress(m_Objective.SetMask(Scenario()->GetClientsMask()));
 	}
 
 	void OnEndImpl() override
@@ -105,8 +109,8 @@ private:
  * JSON: { "type": "universal_pick_item_task", "position": {x, y}, "item": { "id": 5, "value": 1 },
  *         "chat": "...", "broadcast": "..." }
  *
- * Every participant gets own drop, so in a group the objective can not be completed by a
- * teammate. The JSON name is the original one and is kept for backwards compatibility.
+ * Every participant gets a personal drop. By default everyone must collect it.
+ * With entire_group=false the first completed pickup ends the objective.
  */
 class ScenarioPickItemTaskComponent final : public PlayerAwareComponent
 {
@@ -117,11 +121,13 @@ class ScenarioPickItemTaskComponent final : public PlayerAwareComponent
 
 	CItemPickupObjective m_Objective {};
 	bool m_ObjectiveStarted {};
+	int m_InitialParticipants {};
 
 public:
 	explicit ScenarioPickItemTaskComponent(const nlohmann::json& j)
 	{
 		InitCommonFields(j);
+		m_EntireGroup = j.value("entire_group", true);
 		m_Pos = j.value("position", vec2 {});
 		m_Chat = j.value("chat", "");
 		m_Broadcast = j.value("broadcast", "");
@@ -153,6 +159,7 @@ private:
 			vpPlayers.push_back(pPlayer);
 		});
 
+		m_InitialParticipants = Participants.Count();
 		m_ObjectiveStarted = true;
 		if(!m_Objective.Setup(GS(), m_Pos, m_Item, vpPlayers))
 		{
@@ -185,6 +192,7 @@ private:
 
 	void OnStartImpl() override
 	{
+		m_ObjectiveStarted = false;
 		if(!m_Item.IsValid())
 			Finish();
 	}
@@ -205,7 +213,8 @@ private:
 		if(Scenario()->IsSecondBoundary())
 			AnnounceObjective();
 
-		if(m_Objective.IsCompleted())
+		// Participants already owning a unique item also count as ready.
+		if(m_Objective.IsCompleted() || (!m_EntireGroup && m_Objective.GetRemaining() < m_InitialParticipants))
 			Finish();
 	}
 
@@ -245,17 +254,24 @@ class ScenarioDefeatMobsComponent final : public PlayerAwareComponent, public IE
 
 	ScopedEventListener m_ListenerScope {};
 	EMode m_Mode { EMode::Annihilation };
+	int m_ConfiguredKills {};
 	int m_TargetKills {};
 	int m_Duration {};
 	int m_KillsMade {};
-	int m_TargetTick {};
-	std::unordered_set<int> m_SpawnedBotIds {};
-	std::unordered_set<int> m_AllSpawnedBotIds {};
+	int64_t m_TargetTick {};
+	// A client slot may be reused while a step is running. Pair it with the
+	// reserved spawn ID so cleanup cannot remove another scenario's bot.
+	std::unordered_map<int, int> m_SpawnedBotIds {};
 	vec2 m_Position {};
 	float m_Radius {};
 	float m_ActiveRadius {};
 	float m_WanderRadius {};
-	nlohmann::json m_MobsData {};
+	struct MobGroup
+	{
+		MobBotInfo m_Info {};
+		int m_Count {};
+	};
+	std::vector<MobGroup> m_vMobs {};
 	static inline std::atomic<int> ms_NextReservedMobID { -1 };
 
 	static std::string JoinStringValues(const nlohmann::json& JsonValues)
@@ -319,11 +335,16 @@ class ScenarioDefeatMobsComponent final : public PlayerAwareComponent, public IE
 		}
 	}
 
-	void DestroyScenarioMob(int ClientID, bool KillCharacter) const
+	static bool MatchesSpawn(const CPlayer* pPlayer, int SpawnID)
 	{
-		auto* pPlayer = GS()->GetPlayer(ClientID);
-		if(!pPlayer)
-			return;
+		if(!pPlayer || !pPlayer->IsBot())
+			return false;
+		const auto* pBot = static_cast<const CPlayerBot*>(pPlayer);
+		return pBot->GetBotType() == TYPE_BOT_MOB && pBot->GetBotMobID() == SpawnID;
+	}
+
+	static void DestroyScenarioMob(CPlayer* pPlayer, bool KillCharacter)
+	{
 
 		// forbid a respawn before the character is killed, otherwise the bot comes back
 		pPlayer->m_WantSpawn = false;
@@ -342,9 +363,9 @@ class ScenarioDefeatMobsComponent final : public PlayerAwareComponent, public IE
 	void Reset()
 	{
 		m_KillsMade = 0;
-		m_TargetTick = Server()->Tick() + m_Duration * Server()->TickSpeed();
+		m_TargetKills = m_ConfiguredKills;
+		m_TargetTick = Server()->Tick() + int64_t(m_Duration) * Server()->TickSpeed();
 		m_SpawnedBotIds.clear();
-		m_AllSpawnedBotIds.clear();
 	}
 
 	/**
@@ -358,29 +379,42 @@ class ScenarioDefeatMobsComponent final : public PlayerAwareComponent, public IE
 	 */
 	void PruneVanishedMobs()
 	{
-		std::erase_if(m_SpawnedBotIds, [this](int ClientID)
+		std::erase_if(m_SpawnedBotIds, [this](const auto& Entry)
 		{
-			const auto* pPlayer = GS()->GetPlayer(ClientID);
-			return !pPlayer || !pPlayer->IsBot()
-				|| static_cast<const CPlayerBot*>(pPlayer)->GetBotType() != TYPE_BOT_MOB;
+			return !MatchesSpawn(GS()->GetPlayer(Entry.first), Entry.second);
 		});
+	}
+
+	// Decode nested JSON while validating the blueprint. No JSON reads on spawn.
+	void ReadMobs(const nlohmann::json::array_t& Mobs)
+	{
+		m_vMobs.reserve(Mobs.size());
+		for(const auto& Data : Mobs)
+		{
+			auto& Group = m_vMobs.emplace_back();
+			Group.m_Count = Data.value("count", 1);
+			auto& Info = Group.m_Info;
+			Info.m_BotID = Data.value("bot_id", (int)NOPE);
+			Info.m_Level = Data.value("level", 1);
+			Info.m_Power = Data.value("power", 1);
+			Info.m_Boss = Data.value("boss", false);
+			ApplyBehaviors(Info, Data);
+			ApplyDebuffs(Info, Data);
+			ApplyDrops(Info, Data);
+		}
 	}
 
 	void SpawnMobs(const std::vector<CPlayer*>& vpPlayers)
 	{
 		const bool IsGroup = Scenario()->IsGroupScenario();
-		for(const auto& MobData : m_MobsData)
+		for(const auto& Group : m_vMobs)
 		{
-			const int BotID = MobData.value("bot_id", (int)NOPE);
-			if(!DataBotInfo::IsDataBotValid(BotID))
+			if(!DataBotInfo::IsDataBotValid(Group.m_Info.m_BotID))
 				continue;
 
 			const int SpawnMobID = ms_NextReservedMobID.fetch_sub(1);
-			MobBotInfo MobInfo {};
-			MobInfo.m_BotID = BotID;
-			MobInfo.m_Level = MobData.value("level", 1);
-			MobInfo.m_Power = Balance::Get().CalculateScenarioMobPower(vpPlayers, MobData.value("power", 1), IsGroup);
-			MobInfo.m_Boss = MobData.value("boss", false);
+			auto MobInfo = Group.m_Info;
+			MobInfo.m_Power = Balance::Get().CalculateScenarioMobPower(vpPlayers, Group.m_Info.m_Power, IsGroup);
 			MobInfo.m_Position = m_Position;
 			MobInfo.m_Radius = m_Radius;
 			MobInfo.m_LimitMoving = true;
@@ -388,19 +422,14 @@ class ScenarioDefeatMobsComponent final : public PlayerAwareComponent, public IE
 			MobInfo.m_WanderRadius = m_WanderRadius;
 			MobInfo.m_WorldID = GS()->GetWorldID();
 
-			ApplyBehaviors(MobInfo, MobData);
-			ApplyDebuffs(MobInfo, MobData);
-			ApplyDrops(MobInfo, MobData);
-
-			for(int i = 0, Count = MobData.value("count", 1); i < Count; ++i)
+			for(int i = 0; i < Group.m_Count; ++i)
 			{
 				auto* pPlayerBot = GS()->CreateBot(TYPE_BOT_MOB, MobInfo.m_BotID, SpawnMobID);
 				if(!pPlayerBot)
-					continue;
+					break;
 
 				pPlayerBot->InitBotMobInfo(MobInfo);
-				m_SpawnedBotIds.insert(pPlayerBot->GetCID());
-				m_AllSpawnedBotIds.insert(pPlayerBot->GetCID());
+				m_SpawnedBotIds.emplace(pPlayerBot->GetCID(), SpawnMobID);
 			}
 		}
 
@@ -423,8 +452,9 @@ public:
 		// wander radius: max distance from the spawn point, 0 disables the teleport back
 		m_WanderRadius = j.value("wanderradius", 0.f);
 		m_Position = j.value("position", vec2 {});
-		m_MobsData = j.value("mobs", nlohmann::json::array());
-		m_TargetKills = j.value("kill_target", (int)NOPE);
+		if(j.contains("mobs"))
+			ReadMobs(j.at("mobs").get_ref<const nlohmann::json::array_t&>());
+		m_ConfiguredKills = j.value("kill_target", 0);
 		m_Duration = j.value("duration", 0);
 		m_ListenerScope.Init(this, IEventListener::CharacterDeath);
 	}
@@ -442,13 +472,16 @@ private:
 
 	void OnCharacterDeath(CPlayer* pVictim, CPlayer* pKiller, int Weapon) override
 	{
-		if(!pVictim || !m_SpawnedBotIds.contains(pVictim->GetCID()))
+		if(!pVictim)
+			return;
+		const auto It = m_SpawnedBotIds.find(pVictim->GetCID());
+		if(It == m_SpawnedBotIds.end() || !MatchesSpawn(pVictim, It->second))
 			return;
 
 		if(m_Mode == EMode::Annihilation)
 		{
-			m_SpawnedBotIds.erase(pVictim->GetCID());
-			DestroyScenarioMob(pVictim->GetCID(), false);
+			m_SpawnedBotIds.erase(It);
+			DestroyScenarioMob(pVictim, false);
 			return;
 		}
 
@@ -482,7 +515,7 @@ private:
 
 			case EMode::Survival:
 			{
-				const int TimeLeft = (m_TargetTick - Server()->Tick()) / Server()->TickSpeed();
+				const auto TimeLeft = (m_TargetTick - Server()->Tick()) / Server()->TickSpeed();
 				if(ShouldBroadcast && TimeLeft >= 0)
 					BroadcastObjective("Objective: Survive! Time left: {}s", TimeLeft);
 
@@ -498,32 +531,34 @@ private:
 	void OnEndImpl() override
 	{
 		m_ListenerScope.Unregister();
-		for(const int ClientID : m_AllSpawnedBotIds)
-			DestroyScenarioMob(ClientID, true);
+		for(const auto& [ClientID, SpawnID] : m_SpawnedBotIds)
+		{
+			if(auto* pPlayer = GS()->GetPlayer(ClientID); MatchesSpawn(pPlayer, SpawnID))
+				DestroyScenarioMob(pPlayer, true);
+		}
 
 		m_SpawnedBotIds.clear();
-		m_AllSpawnedBotIds.clear();
 	}
 };
 
 // -------------------------------------------------------
-// Dungeon
+// Capture point
 // -------------------------------------------------------
 
 /**
- * @class DungeonActivatePointComponent
+ * @class ScenarioActivatePointComponent
  * @brief Capture point: the group (or one member) has to stand in the area for N seconds.
  *
  * JSON fields: position (vec2), entire_group (bool), duration (int seconds), action_text (string).
  */
-class DungeonActivatePointComponent final : public PlayerAwareComponent
+class ScenarioActivatePointComponent final : public PlayerAwareComponent
 {
 	static constexpr float CAPTURE_RADIUS = 128.f;
 	static constexpr int PROGRESS_UPDATES_PER_SECOND = 5;
 
 	vec2 m_Position {};
 	int m_Duration {};
-	int m_TargetTick {};
+	int64_t m_TargetTick {};
 	int m_ActivationTick {};
 	std::string m_ActionText {};
 
@@ -536,10 +571,10 @@ class DungeonActivatePointComponent final : public PlayerAwareComponent
 	void AnnounceCaptureProgress() const
 	{
 		const int TickSpeed = Server()->TickSpeed();
-		const int TicksLeft = m_TargetTick - Server()->Tick();
-		const int SecLeft = std::max(0, TicksLeft / TickSpeed);
-		const int CentiSecLeft = std::max(0, (TicksLeft % TickSpeed) * 100 / TickSpeed);
-		const auto Progress = translate_to_percent(m_TargetTick, Server()->Tick());
+		const int64_t TicksLeft = m_TargetTick - Server()->Tick();
+		const int SecLeft = static_cast<int>(TicksLeft / TickSpeed);
+		const int CentiSecLeft = static_cast<int>((TicksLeft % TickSpeed) * 100 / TickSpeed);
+		const auto Progress = 100LL * (Server()->Tick() - m_ActivationTick) / (m_TargetTick - m_ActivationTick);
 
 		char aTimeFormat[32] {};
 		str_format(aTimeFormat, sizeof(aTimeFormat), "%d.%.2ds", SecLeft, CentiSecLeft);
@@ -556,7 +591,7 @@ class DungeonActivatePointComponent final : public PlayerAwareComponent
 	}
 
 public:
-	explicit DungeonActivatePointComponent(const nlohmann::json& j)
+	explicit ScenarioActivatePointComponent(const nlohmann::json& j)
 	{
 		InitCommonFields(j);
 		m_Position = j.value("position", vec2 {});
@@ -565,7 +600,8 @@ public:
 	}
 
 	//! JSON `type` of this component in a scenario blueprint.
-	static constexpr std::string_view Name = "dungeon_activate_point";
+	static constexpr std::string_view Name = "activate_point";
+	static constexpr std::string_view LegacyName = "dungeon_activate_point";
 
 private:
 	void OnStartImpl() override
@@ -601,7 +637,7 @@ private:
 		if(m_ActivationTick == 0)
 		{
 			m_ActivationTick = Server()->Tick();
-			m_TargetTick = m_ActivationTick + m_Duration * TickSpeed;
+			m_TargetTick = m_ActivationTick + int64_t(m_Duration) * TickSpeed;
 		}
 
 		if(Server()->Tick() >= m_TargetTick)

@@ -14,6 +14,8 @@ class CDungeonScenario final : public GroupScenarioBase
 public:
 	explicit CDungeonScenario(const nlohmann::json& Blueprint) { SetBlueprint(Blueprint); }
 
+	std::string_view CompletionComponent() const override { return "dungeon_complete"; }
+
 protected:
 	//! "Completed" means finished for the dungeon mode: it stops the run and awards the group.
 	void OnScenarioComplete() override;

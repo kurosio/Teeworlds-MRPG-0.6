@@ -124,7 +124,7 @@ protected:
 	 *                "completion_logic": "all_of", "components": [ ... ] } ] }
 	 * @endcode
 	 */
-	void SetupFromBlueprint(const nlohmann::json& Blueprint);
+	bool SetupFromBlueprint(const nlohmann::json& Blueprint);
 
 	// --- step machinery ----------------------------------------------------------------
 
@@ -227,6 +227,8 @@ public:
 	std::vector<CPlayer*> GetPlayers() const;
 	//! Bit mask of the participating clients (0 when there is nobody), for broadcasts and objectives.
 	int64_t GetClientsMask() const;
+	//! Mode-specific finish trigger accepted by this scenario.
+	virtual std::string_view CompletionComponent() const { return {}; }
 	//! Whether the scenario drives a group (dungeon, world) instead of a single player.
 	virtual bool IsGroupScenario() const { return false; }
 	/**

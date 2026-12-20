@@ -21,32 +21,37 @@ void ScenarioStep::AddComponent(std::unique_ptr<IStepComponent> pComponent)
 		m_vComponents.push_back(std::move(pComponent));
 }
 
-void ScenarioStep::Setup(const nlohmann::json& StepJson)
+bool ScenarioStep::Setup(const nlohmann::json& StepJson)
 {
-	if(!StepJson.is_object())
-		return;
+	if(!m_pScenario || !StepJson.is_object())
+		return false;
 
-	// completion_logic: "all_of" (default), "any_of", "sequential"
 	const auto Logic = StepJson.value("completion_logic", "all_of");
 	if(Logic == "any_of")
 		m_CompletionLogic = StepCompletionLogic::ANY_OF;
 	else if(Logic == "sequential")
 		m_CompletionLogic = StepCompletionLogic::SEQUENTIAL;
+	else if(Logic != "all_of")
+		return false;
 
-	if(m_pScenario && StepJson.contains("components") && StepJson["components"].is_array())
+	const auto It = StepJson.find("components");
+	if(It == StepJson.end())
+		return m_CompletionLogic != StepCompletionLogic::ANY_OF;
+	if(!It->is_array() || (It->empty() && m_CompletionLogic == StepCompletionLogic::ANY_OF))
+		return false;
+
+	m_vComponents.reserve(It->size());
+	for(const auto& Json : *It)
 	{
-		for(const auto& ComponentJson : StepJson["components"])
-		{
-			if(!ComponentJson.is_object())
-				continue;
-
-			const auto Type = ComponentJson.value("type", "");
-			if(Type.empty())
-				continue;
-
-			AddComponent(ComponentRegistry::GetInstance().Create(Type, ComponentJson, m_pScenario));
-		}
+		if(!Json.is_object())
+			return false;
+		const auto Type = Json.value("type", "");
+		auto pComponent = ComponentRegistry::GetInstance().Create(Type, Json, m_pScenario);
+		if(!pComponent)
+			return false;
+		AddComponent(std::move(pComponent));
 	}
+	return true;
 }
 
 void ScenarioStep::Start()

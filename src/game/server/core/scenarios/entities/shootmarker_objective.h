@@ -19,7 +19,7 @@ class CGS;
  * single player and every member of a dungeon group can shoot them.
  *
  * The class only keeps weak references to the entity groups: the world owns the groups,
- * a group owns its markers, and an expired reference means the marker was destroyed.
+ * and a group owns its markers. Callbacks share progress without owning the scenario.
  */
 class CShootmarkerObjective
 {
@@ -28,6 +28,18 @@ public:
 	{
 		vec2 m_Pos {};
 		int m_Health { 1 };
+	};
+
+	// One counter for the whole step. Each entity keeps its own remaining health.
+	struct Progress
+	{
+		int m_Targets {};
+		int m_Destroyed {};
+		int64_t m_RequiredHits {};
+		int64_t m_Hits {};
+
+		void AddTarget(int Health);
+		bool Hit(int ClientID, int64_t Mask, int& Health);
 	};
 
 	CShootmarkerObjective() = default;
@@ -44,19 +56,17 @@ public:
 	 */
 	void Setup(CGS* pGS, const std::vector<Marker>& vMarkers, int OwnerID, int64_t Mask);
 	//! Applies a new visibility mask; a no-op when the mask did not change.
-	void SetMask(int64_t Mask);
+	bool SetMask(int64_t Mask);
 	//! Destroys the markers that are still alive (step finished or aborted).
 	void Reset();
 
-	int GetTotal() const { return m_Total; }
-	int GetRemaining() const;
-	bool IsCompleted() const { return GetRemaining() == 0; }
+	const Progress& GetProgress() const { return *m_pProgress; }
+	bool IsCompleted() const { return m_pProgress->m_Destroyed == m_pProgress->m_Targets; }
 
 private:
-	CGS* m_pGS {};
+	std::shared_ptr<Progress> m_pProgress { std::make_shared<Progress>() };
 	std::vector<std::weak_ptr<CEntityGroup>> m_vGroups {};
 	int64_t m_Mask {};
-	int m_Total {};
 };
 
 #endif

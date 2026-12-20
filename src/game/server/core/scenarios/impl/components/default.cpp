@@ -15,11 +15,9 @@ template struct ComponentRegistrar<ScenarioMovingDisableComponent>;
 template struct ComponentRegistrar<ScenarioRestoreResourcesComponent>;
 template struct ComponentRegistrar<ScenarioQuestActionComponent>;
 template struct ComponentRegistrar<ScenarioDoorComponent>;
-template struct ComponentRegistrar<DungeonDoorControlComponent>;
 template struct ComponentRegistrar<ScenarioGroupFlagsComponent>;
 template struct ComponentRegistrar<ScenarioGroupLivesComponent>;
 template struct ComponentRegistrar<ScenarioGroupSpawnComponent>;
-template struct ComponentRegistrar<WorldGroupLivesComponent>;
 template struct ComponentRegistrar<DungeonCompleteComponent>;
 template struct ComponentRegistrar<WorldCompleteComponent>;
 
@@ -36,4 +34,4 @@ template struct ComponentRegistrar<UniversalConditionItemComponent>;
 template struct ComponentRegistrar<ScenarioShootmarkersComponent>;
 template struct ComponentRegistrar<ScenarioPickItemTaskComponent>;
 template struct ComponentRegistrar<ScenarioDefeatMobsComponent>;
-template struct ComponentRegistrar<DungeonActivatePointComponent>;
+template struct ComponentRegistrar<ScenarioActivatePointComponent>;

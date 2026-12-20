@@ -38,7 +38,14 @@ void CInventoryManager::OnPreInit()
 		const auto GroupSet = DBSet(Items.GetString("Group"));
 		const auto TypeSet = DBSet(Items.GetString("Type"));
 		const auto FlagsSet = DBSet(Items.GetString("Flags"));
-		const auto ScenarioData = Items.GetString("ScenarioData");
+		auto ScenarioData = Items.GetString("ScenarioData");
+		// Older rows can contain a plain item label in the scenario column.
+		// Ignore placeholders once at load time, without altering the database.
+		if(!ScenarioData.empty() && !nlohmann::json::accept(ScenarioData))
+		{
+			dbg_msg("scenario", "item %d: ignoring non-JSON ScenarioData", static_cast<int>(ItemID));
+			ScenarioData.clear();
+		}
 		const auto ScenarioMode = Items.GetString("ScenarioMode");
 		const auto InitialPrice = Items.GetInt("InitialPrice");
 		const auto Data = Items.GetString("Data");

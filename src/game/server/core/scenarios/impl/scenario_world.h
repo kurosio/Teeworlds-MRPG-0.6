@@ -17,6 +17,8 @@ class CWorldScenario : public WorldScenarioBase, public IEventListener
 public:
 	explicit CWorldScenario(const nlohmann::json& Blueprint) { SetBlueprint(Blueprint); }
 
+	std::string_view CompletionComponent() const override { return "world_complete"; }
+
 protected:
 	void OnScenarioStart() override;
 	void OnScenarioEnd() override;

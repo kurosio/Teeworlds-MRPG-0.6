@@ -53,9 +53,8 @@ public:
 	 * registration is reported and keeps the first class.
 	 */
 	template<IsComponent T>
-	void Register()
+	void Register(std::string_view Name = T::Name)
 	{
-		const std::string_view Name = T::Name;
 		if(Name.empty())
 		{
 			dbg_msg("scenario", "component class with an empty JSON name is not registered");
@@ -76,11 +75,25 @@ public:
 	/**
 	 * @brief Creates the component for one entry of a step's `components` array.
 	 *
-	 * @return nullptr for an unknown type (logged): the step simply runs without that
-	 *         component. A blueprint must never be able to take the server down.
+	 * @return nullptr for an unknown or incompatible type. The loader rejects the blueprint.
 	 */
 	std::unique_ptr<IStepComponent> Create(std::string_view Name, const nlohmann::json& ComponentJson, ScenarioBase* pScenario) const
 	{
+		if((Name == "world_complete" || Name == "dungeon_complete") &&
+			(!pScenario || pScenario->CompletionComponent() != Name))
+		{
+			dbg_msg("scenario", "incompatible completion component '%s'", std::string(Name).c_str());
+			return nullptr;
+		}
+
+		// Lives are consumed only by group and world death handlers.
+		if((Name == "set_group_lives" || Name == "world_group_lives") &&
+			(!pScenario || !pScenario->IsGroupScenario()))
+		{
+			dbg_msg("scenario", "group lives require a group scenario");
+			return nullptr;
+		}
+
 		const auto It = m_Factories.find(Name);
 		if(It == m_Factories.end())
 		{
@@ -112,6 +125,8 @@ struct ComponentRegistrar
 	static inline const bool ms_registered = []
 	{
 		ComponentRegistry::GetInstance().Register<T>();
+		if constexpr(requires { T::LegacyName; })
+			ComponentRegistry::GetInstance().Register<T>(T::LegacyName);
 		return true;
 	}();
 };

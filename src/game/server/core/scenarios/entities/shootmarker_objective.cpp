@@ -4,44 +4,51 @@
 #include <game/server/entities/projectile.h>
 #include <game/server/core/entities/group/entitiy_group.h>
 
+void CShootmarkerObjective::Progress::AddTarget(int Health)
+{
+	++m_Targets;
+	m_RequiredHits += Health;
+}
+
+bool CShootmarkerObjective::Progress::Hit(int ClientID, int64_t Mask, int& Health)
+{
+	// Check the owner before constructing a bit mask. World projectiles have no player.
+	if(Health <= 0 || ClientID < 0 || ClientID >= MAX_PLAYERS || !CmaskIsSet(Mask, ClientID))
+		return false;
+
+	++m_Hits;
+	if(--Health == 0)
+		++m_Destroyed;
+	return true;
+}
+
 namespace
 {
 	constexpr int MARKER_HIT_RADIUS = 48;
-	constexpr int MARKER_EXPLOSION_PARTICLES = 6;
-	constexpr float MARKER_EXPLOSION_RADIUS = 64.f;
 
-	/**
-	 * @brief One tick of a marker entity: explodes when its health is gone, otherwise
-	 * absorbs projectiles of the scenario participants.
-	 */
-	void TickMarker(CBaseEntity* pBase)
+	void TickMarker(CBaseEntity* pBase, CShootmarkerObjective::Progress& Progress, int& Health)
 	{
-		const auto groupPtr = pBase->GetGroup();
-		if(!groupPtr)
-		{
-			pBase->MarkForDestroy();
+		if(pBase->IsMarkedForDestroy() || Health <= 0)
 			return;
-		}
 
-		int& Health = groupPtr->GetRefConfig("health", 0);
-		if(Health <= 0)
+		const auto Mask = pBase->GetMask();
+		for(auto* pProj = static_cast<CProjectile*>(pBase->GameWorld()->FindFirst(CGameWorld::ENTTYPE_PROJECTILE));
+			pProj; pProj = static_cast<CProjectile*>(pProj->TypeNext()))
 		{
-			pBase->GS()->CreateCircleExplosion(MARKER_EXPLOSION_PARTICLES, MARKER_EXPLOSION_RADIUS, pBase->GetPos(), -1, WEAPON_WORLD, 0);
-			pBase->MarkForDestroy();
-			return;
-		}
-
-		for(auto* pProj = (CProjectile*)pBase->GameWorld()->FindFirst(CGameWorld::ENTTYPE_PROJECTILE); pProj; pProj = (CProjectile*)pProj->TypeNext())
-		{
-			if(!CmaskIsSet(pBase->GetMask(), pProj->GetOwnerCID()))
+			if(pProj->IsMarkedForDestroy() || distance(pBase->GetPos(), pProj->GetCurrentPos()) >= MARKER_HIT_RADIUS)
+				continue;
+			if(!Progress.Hit(pProj->GetOwnerCID(), Mask, Health))
 				continue;
 
-			if(distance(pBase->GetPos(), pProj->GetCurrentPos()) >= MARKER_HIT_RADIUS)
-				continue;
-
-			--Health;
-			pBase->GS()->CreateDamage(pBase->GetPos(), pBase->GetClientID(), 1, random_angle(), pBase->GetMask());
 			pProj->MarkForDestroy();
+			pBase->GS()->CreateDamage(pBase->GetPos(), pProj->GetOwnerCID(), 1, random_angle(), Mask);
+			if(Health == 0)
+			{
+				// Keep the destruction effect inside this scenario as well.
+				pBase->GS()->CreateHammerHit(pBase->GetPos(), Mask);
+				pBase->MarkForDestroy();
+				break;
+			}
 		}
 	}
 }
@@ -50,8 +57,7 @@ void CShootmarkerObjective::Setup(CGS* pGS, const std::vector<Marker>& vMarkers,
 {
 	Reset();
 
-	m_pGS = pGS;
-	if(!m_pGS)
+	if(!pGS)
 		return;
 
 	m_Mask = Mask;
@@ -60,28 +66,29 @@ void CShootmarkerObjective::Setup(CGS* pGS, const std::vector<Marker>& vMarkers,
 		if(Marker.m_Health <= 0)
 			continue;
 
-		auto groupPtr = CEntityGroup::NewGroup(&m_pGS->m_World, CGameWorld::ENTTYPE_ACTION, OwnerID);
+		auto groupPtr = CEntityGroup::NewGroup(&pGS->m_World, CGameWorld::ENTTYPE_ACTION, OwnerID);
 		if(!groupPtr)
 			continue;
-
-		groupPtr->SetConfig("health", Marker.m_Health);
 
 		const auto pEntity = groupPtr->CreatePickup(Marker.m_Pos);
 		if(!pEntity)
 			continue;
 
 		pEntity->SetMask(m_Mask);
-		pEntity->RegisterEvent(CBaseEntity::EventTick, TickMarker);
+		m_pProgress->AddTarget(Marker.m_Health);
+		pEntity->RegisterEvent(CBaseEntity::EventTick, [Progress = m_pProgress, Health = Marker.m_Health](CBaseEntity* pBase) mutable
+		{
+			TickMarker(pBase, *Progress, Health);
+		});
 
 		m_vGroups.emplace_back(groupPtr);
-		++m_Total;
 	}
 }
 
-void CShootmarkerObjective::SetMask(int64_t Mask)
+bool CShootmarkerObjective::SetMask(int64_t Mask)
 {
 	if(m_Mask == Mask)
-		return;
+		return false;
 
 	m_Mask = Mask;
 	for(const auto& weakGroup : m_vGroups)
@@ -94,6 +101,7 @@ void CShootmarkerObjective::SetMask(int64_t Mask)
 			});
 		}
 	}
+	return true;
 }
 
 void CShootmarkerObjective::Reset()
@@ -110,13 +118,6 @@ void CShootmarkerObjective::Reset()
 	}
 
 	m_vGroups.clear();
-	m_Total = 0;
-}
-
-int CShootmarkerObjective::GetRemaining() const
-{
-	return static_cast<int>(std::count_if(m_vGroups.begin(), m_vGroups.end(), [](const std::weak_ptr<CEntityGroup>& weakGroup)
-	{
-		return !weakGroup.expired();
-	}));
+	// A deferred entity callback from the previous run must never update a new run.
+	m_pProgress = std::make_shared<Progress>();
 }

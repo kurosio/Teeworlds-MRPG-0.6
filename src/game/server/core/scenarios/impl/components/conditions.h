@@ -10,6 +10,8 @@
 
 #include "base.h"
 
+#include <unordered_set>
+
 /**
  * @file conditions.h
  * @brief Components that wait: they watch the players and decide whether the step continues.
@@ -111,6 +113,7 @@ inline bool IsQuestInState(const CPlayer* pPlayer, int QuestID, EQuestConditionS
  * @param compare (string): ==, !=, >=, <=, >, <.
  * @param value (int): right-hand value for numeric conditions.
  * @param item_id (int): item id for item_count.
+ * @param count_scope (string): total (compare the count), any_player or all_players.
  * @param item_scope (string): any_player, all_players, total for item_count.
  * @param quest_id (int), quest_state (string), step (int), entire_group (bool): quest condition fields.
  * @param invert (bool): invert final result.
@@ -143,7 +146,7 @@ class ScenarioDynamicConditionComponent : public ConditionBranchComponent
 		LessOrEqual,
 	};
 
-	enum class EItemScope
+	enum class EScope
 	{
 		AnyPlayer,
 		AllPlayers,
@@ -152,7 +155,7 @@ class ScenarioDynamicConditionComponent : public ConditionBranchComponent
 
 	EConditionType m_ConditionType { EConditionType::PlayersCount };
 	ECompare m_Compare { ECompare::GreaterOrEqual };
-	EItemScope m_ItemScope { EItemScope::AnyPlayer };
+	EScope m_Scope { EScope::AnyPlayer };
 	EQuestConditionState m_QuestState { EQuestConditionState::Accepted };
 	int m_Value { 1 };
 	int m_ItemID { 0 };
@@ -188,13 +191,13 @@ class ScenarioDynamicConditionComponent : public ConditionBranchComponent
 		return ECompare::GreaterOrEqual;
 	}
 
-	static EItemScope ParseItemScope(const std::string& Scope)
+	static EScope ParseScope(const std::string& Scope)
 	{
 		if(Scope == "all_players")
-			return EItemScope::AllPlayers;
+			return EScope::AllPlayers;
 		if(Scope == "total")
-			return EItemScope::Total;
-		return EItemScope::AnyPlayer;
+			return EScope::Total;
+		return EScope::AnyPlayer;
 	}
 
 	bool CompareInt(int Left, int Right) const
@@ -220,18 +223,27 @@ class ScenarioDynamicConditionComponent : public ConditionBranchComponent
 		return pItem ? pItem->GetValue() : 0;
 	}
 
-	bool EvaluatePlayers(const ScenarioParticipants& Participants) const
+	bool EvaluatePlayers(const ScenarioParticipants& Participants, bool AliveOnly) const
 	{
-		return CompareInt(Participants.Count(), m_Value);
-	}
-
-	bool EvaluateAlivePlayers(const ScenarioParticipants& Participants) const
-	{
-		return CompareInt(Participants.CountIf([](CPlayer* pPlayer)
+		const auto Matches = [AliveOnly](CPlayer* pPlayer)
 		{
-			const auto* pChr = pPlayer ? pPlayer->GetCharacter() : nullptr;
+			if(!AliveOnly)
+				return true;
+			const auto* pChr = pPlayer->GetCharacter();
 			return pChr && pChr->IsAlive();
-		}), m_Value);
+		};
+
+		if(m_Scope == EScope::Total)
+			return CompareInt(Participants.CountIf(Matches), m_Value);
+
+		if(m_EntireGroup)
+		{
+			// A registered client who is currently disconnected cannot satisfy All.
+			int Registered = 0;
+			Scenario()->ForEachClientID([&Registered](int) { ++Registered; });
+			return Registered > 0 && Participants.CountIf(Matches) == Registered;
+		}
+		return Participants.Any(Matches);
 	}
 
 	bool EvaluateItems(const ScenarioParticipants& Participants) const
@@ -239,7 +251,7 @@ class ScenarioDynamicConditionComponent : public ConditionBranchComponent
 		if(m_ItemID <= 0 || Participants.Empty())
 			return false;
 
-		if(m_ItemScope == EItemScope::Total)
+		if(m_Scope == EScope::Total)
 		{
 			int64_t Total = 0;
 			Participants.ForEach([this, &Total](CPlayer* pPlayer)
@@ -255,9 +267,7 @@ class ScenarioDynamicConditionComponent : public ConditionBranchComponent
 			return CompareInt(GetPlayerItemCount(pPlayer), m_Value);
 		};
 
-		return m_ItemScope == EItemScope::AllPlayers
-			? Participants.All(HasRequiredItems)
-			: Participants.Any(HasRequiredItems);
+		return MatchesParticipants(Participants, HasRequiredItems);
 	}
 
 	bool EvaluateQuests(const ScenarioParticipants& Participants) const
@@ -274,11 +284,15 @@ class ScenarioDynamicConditionComponent : public ConditionBranchComponent
 protected:
 	bool EvaluateCondition(const ScenarioParticipants& Participants) const override
 	{
+		if(Participants.Empty() && (m_ConditionType == EConditionType::QuestState ||
+			m_ConditionType == EConditionType::ItemCount || m_Scope != EScope::Total))
+			return false;
+
 		bool Result = false;
 		switch(m_ConditionType)
 		{
-			case EConditionType::PlayersCount: Result = EvaluatePlayers(Participants); break;
-			case EConditionType::AlivePlayersCount: Result = EvaluateAlivePlayers(Participants); break;
+			case EConditionType::PlayersCount: Result = EvaluatePlayers(Participants, false); break;
+			case EConditionType::AlivePlayersCount: Result = EvaluatePlayers(Participants, true); break;
 			case EConditionType::ItemCount: Result = EvaluateItems(Participants); break;
 			case EConditionType::QuestState: Result = EvaluateQuests(Participants); break;
 		}
@@ -293,7 +307,13 @@ public:
 		InitBranchFields(j);
 		m_ConditionType = ParseConditionType(j.value("condition_type", "players_count"));
 		m_Compare = ParseCompare(j.value("compare", ">="));
-		m_ItemScope = ParseItemScope(j.value("item_scope", "any_player"));
+		if(m_ConditionType != EConditionType::QuestState)
+		{
+			m_Scope = m_ConditionType == EConditionType::ItemCount
+				? ParseScope(j.value("item_scope", m_EntireGroup ? "all_players" : "any_player"))
+				: ParseScope(j.value("count_scope", "total"));
+			m_EntireGroup = m_Scope == EScope::AllPlayers;
+		}
 		m_QuestState = ParseQuestConditionState(j.value("quest_state", j.value("condition", "accepted")));
 		m_Value = j.value("value", j.value("required", 1));
 		m_ItemID = j.value("item_id", 0);
@@ -349,7 +369,7 @@ class ScenarioMovementConditionComponent final : public ConditionBranchComponent
 
 	float GetZoneRadius() const
 	{
-		return m_EntireGroup ? ENTIRE_GROUP_RADIUS : ANY_PLAYER_RADIUS;
+		return m_EntireGroup && Scenario()->IsGroupScenario() ? ENTIRE_GROUP_RADIUS : ANY_PLAYER_RADIUS;
 	}
 
 	//! "1 of 3 in the zone" line; the time left is appended by the gate base.
@@ -395,7 +415,7 @@ private:
 		if(Scenario()->IsHalfSecondBoundary())
 			GS()->CreateHammerHit(m_Position, Scenario()->GetClientsMask());
 
-		if(m_EntireGroup && Scenario()->IsSecondBoundary())
+		if(m_EntireGroup && Scenario()->IsGroupScenario() && Scenario()->IsSecondBoundary())
 			AnnounceProgress(Participants);
 
 		TickBranch(Participants);
@@ -479,7 +499,10 @@ private:
 	{
 		// one roll of the shared RNG instead of a modulo of rand()
 		const bool Passed = random_float(100.0f) < static_cast<float>(m_ChancePercent);
-		m_NextStepId = Passed ? m_TrueStepId : m_FalseStepId;
+		const auto& Target = Passed ? m_TrueStepId : m_FalseStepId;
+		// An unconnected output follows the normal step order. Only ::end stops it.
+		if(!Target.empty())
+			m_NextStepId = Target;
 		Finish();
 	}
 };
@@ -497,6 +520,16 @@ class ScenarioUseChatComponent final : public PlayerAwareComponent, public IEven
 	ScopedEventListener m_ListenerScope {};
 	std::string m_ChatCode {};
 	bool m_Hidden {};
+	std::unordered_set<int> m_Respondents;
+
+	void CheckResponses()
+	{
+		if(MatchesParticipants([this](CPlayer* pPlayer)
+		{
+			return m_Respondents.contains(pPlayer->Account()->GetID());
+		}))
+			Finish();
+	}
 
 public:
 	explicit ScenarioUseChatComponent(const nlohmann::json& j)
@@ -513,11 +546,16 @@ public:
 private:
 	void OnStartImpl() override
 	{
+		m_Respondents.clear();
 		m_ListenerScope.Register();
 	}
 
 	void OnActiveImpl() override
 	{
+		// Re-evaluate when a participant leaves during the step.
+		if(!m_Respondents.empty())
+			CheckResponses();
+
 		if(m_Hidden || !Scenario()->IsSecondBoundary())
 			return;
 
@@ -531,7 +569,10 @@ private:
 
 		// the author has to be a participant: no player list is built for that check
 		if(Scenario()->IsParticipant(pFrom->GetCID()))
-			Finish();
+		{
+			m_Respondents.insert(pFrom->Account()->GetID());
+			CheckResponses();
+		}
 	}
 
 	void OnEndImpl() override
@@ -542,13 +583,7 @@ private:
 
 /**
  * @class UniversalConditionItemComponent
- * @brief Waits until every participant owns a required amount of an item.
- *
- * For a single player that is exactly "the player has the item"; in a dungeon or a world the
- * same component waits for the whole group, so the blueprint does not care which kind it runs
- * in. With `remove` the items are taken from the participants that have them.
- *
- * JSON fields: item_id (int), required (int), remove (bool), show_progress (bool).
+ * @brief Require items from all participants (legacy default) or one contributor.
  */
 class UniversalConditionItemComponent final : public PlayerAwareComponent
 {
@@ -562,6 +597,7 @@ public:
 	{
 		InitCommonFields(j);
 		m_ItemID = j.value("item_id", -1);
+		m_EntireGroup = j.value("entire_group", true);
 		// omitted required means "at least one": zero used to finish the step instantly
 		m_Required = std::max(1, j.value("required", 0));
 		m_Remove = j.value("remove", false);
@@ -584,7 +620,8 @@ private:
 			return;
 
 		const bool ShowProgress = m_ShowProgress && Scenario()->IsSecondBoundary();
-		const bool EveryParticipantReady = Participants.All([this, ShowProgress](CPlayer* pPlayer)
+		CPlayer* pContributor = nullptr;
+		const bool Ready = MatchesParticipants(Participants, [this, ShowProgress, &pContributor](CPlayer* pPlayer)
 		{
 			const auto* pItem = pPlayer->GetItem(m_ItemID);
 			if(!pItem)
@@ -596,13 +633,19 @@ private:
 					"Objective: to get {} ({} of {}).", pItem->Info()->GetName(), pItem->GetValue(), m_Required);
 			}
 
-			return pItem->GetValue() >= m_Required;
+			if(pItem->GetValue() < m_Required)
+				return false;
+			if(!pContributor)
+				pContributor = pPlayer;
+			return true;
 		});
 
-		if(!EveryParticipantReady)
+		if(!Ready)
 			return;
 
-		if(m_Remove)
+		if(m_Remove && !m_EntireGroup)
+			pContributor->GetItem(m_ItemID)->Remove(m_Required);
+		else if(m_Remove)
 			ForEachScenarioPlayer([this](CPlayer* pPlayer)
 			{
 				if(auto* pItem = pPlayer->GetItem(m_ItemID))

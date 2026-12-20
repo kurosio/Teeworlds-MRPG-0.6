@@ -1115,33 +1115,36 @@ const CTeeInfo& CPlayer::GetTeeInfo() const
 	return Account()->GetTeeInfo();
 }
 
+namespace
+{
+	nlohmann::json ReadScenarioBlock(const std::string& Data, ScenarioBlock Block)
+	{
+		const auto Root = nlohmann::json::parse(Data, nullptr, false);
+		if(!Root.is_object())
+			return nullptr;
+
+		const auto It = Block.empty() ? Root.end() : Root.find(Block);
+		if(!Block.empty() && It == Root.end())
+			return nullptr;
+		const auto& Selected = Block.empty() ? Root : *It;
+		const auto Steps = Selected.find("steps");
+		if(Steps == Selected.end() || !Steps->is_array() || Steps->empty())
+			return nullptr;
+		return Selected;
+	}
+}
+
 void CPlayer::StartUniversalScenario(const std::string& ScenarioData, ScenarioBlock Block) const
 {
-	nlohmann::json JsonData;
-	mystd::json::parse(ScenarioData, [&Block, &JsonData](const nlohmann::json& Json)
-	{
-		if(Block.empty())
-			JsonData = Json;
-		else if(const auto It = Json.find(Block); It != Json.end() && !It->is_null())
-			JsonData = *It;
-	});
-
-	if(!JsonData.is_null() && !JsonData.empty())
+	const auto JsonData = ReadScenarioBlock(ScenarioData, Block);
+	if(!JsonData.is_null())
 		GS()->ScenarioPlayerManager()->RegisterScenario<CUniversalScenario>(m_ClientID, JsonData);
 }
 
 bool CPlayer::StartWorldScenario(const std::string& ScenarioData, ScenarioBlock Block, int WorldID, int Single, int DurationSeconds) const
 {
-	nlohmann::json JsonData;
-	mystd::json::parse(ScenarioData, [&](const nlohmann::json& Json)
-	{
-		if(Block.empty())
-			JsonData = Json;
-		else if(const auto It = Json.find(Block); It != Json.end() && !It->is_null())
-			JsonData = *It;
-	});
-
-	if(!JsonData.is_null() && !JsonData.empty())
+	const auto JsonData = ReadScenarioBlock(ScenarioData, Block);
+	if(!JsonData.is_null())
 		return GS()->ScenarioWorldManager()->RegisterScenario<CWorldScenario>(m_ClientID, WorldID, Single, DurationSeconds, JsonData) > 0;
 
 	return false;

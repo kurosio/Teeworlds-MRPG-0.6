@@ -111,7 +111,7 @@ ScenarioStep& ScenarioBase::AddStep(StepId ID, std::string Message, int DelayTic
 {
 	// insert_or_assign would need a default-constructible step; try_emplace keeps the
 	// existing one and only records the order once
-	auto [it, Inserted] = m_mSteps.try_emplace(ID, std::move(ID), std::move(Message), DelayTicks);
+	auto [it, Inserted] = m_mSteps.try_emplace(ID, ID, std::move(Message), DelayTicks);
 	if(Inserted)
 	{
 		it->second.AttachTo(this);
@@ -121,37 +121,51 @@ ScenarioStep& ScenarioBase::AddStep(StepId ID, std::string Message, int DelayTic
 	return it->second;
 }
 
-void ScenarioBase::SetupFromBlueprint(const nlohmann::json& Blueprint)
+bool ScenarioBase::SetupFromBlueprint(const nlohmann::json& Blueprint)
 {
-	// parsing replaces the steps: a blueprint is read from scratch, never merged into
-	// a previous run of the same object
 	m_mSteps.clear();
 	m_vStepOrder.clear();
 	m_StartStepId.clear();
 
-	if(!Blueprint.is_object() || !Blueprint.contains("steps") || !Blueprint["steps"].is_array())
-		return;
+	const auto Steps = Blueprint.find("steps");
+	if(Steps == Blueprint.end() || !Steps->is_array() || Steps->empty())
+		return false;
 
-	const auto& Steps = Blueprint["steps"];
-	if(Steps.empty())
-		return;
-
-	for(const auto& StepJson : Steps)
+	// Build all steps before starting any effects. Skipping a broken gate would
+	// let the next step (including completion and rewards) run unconditionally.
+	std::map<StepId, ScenarioStep, std::less<>> Parsed;
+	std::vector<StepId> Order;
+	Order.reserve(Steps->size());
+	for(const auto& Json : *Steps)
 	{
-		if(!StepJson.is_object())
-			continue;
-
-		const auto ID = StepJson.value("id", "");
-		if(ID.empty())
-			continue;
-
-		ScenarioStep& Step = AddStep(ID, StepJson.value("msg_info", ""), StepJson.value("delay", -1));
-		Step.Setup(StepJson);
+		try
+		{
+			const auto ID = Json.value("id", "");
+			if(ID.empty() || ID == END_SCENARIO_STEP_ID || Parsed.contains(ID))
+			{
+				dbg_msg("scenario", "invalid or duplicate step at index %zu", Order.size());
+				return false;
+			}
+			auto It = Parsed.try_emplace(ID, ID, Json.value("msg_info", ""), Json.value("delay", -1)).first;
+			It->second.AttachTo(this);
+			if(!It->second.Setup(Json))
+			{
+				dbg_msg("scenario", "invalid component or completion rule in step '%s'", ID.c_str());
+				return false;
+			}
+			Order.push_back(ID);
+		}
+		catch(const nlohmann::json::exception& Error)
+		{
+			dbg_msg("scenario", "invalid JSON in step %zu: %s", Order.size(), Error.what());
+			return false;
+		}
 	}
 
-	// the first step of the blueprint starts the scenario
-	if(!m_vStepOrder.empty())
-		m_StartStepId = m_vStepOrder.front();
+	m_mSteps = std::move(Parsed);
+	m_vStepOrder = std::move(Order);
+	m_StartStepId = m_vStepOrder.front();
+	return true;
 }
 
 bool ScenarioBase::IsTickOf(int Rate) const

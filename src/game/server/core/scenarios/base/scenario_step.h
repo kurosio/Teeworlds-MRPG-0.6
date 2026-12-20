@@ -46,7 +46,7 @@ public:
 	//! Binds the step to its scenario; ScenarioBase::AddStep() calls it.
 	void AttachTo(ScenarioBase* pScenario) noexcept { m_pScenario = pScenario; }
 	//! Builds the components of the step from its blueprint JSON (`completion_logic` + `components`).
-	void Setup(const nlohmann::json& StepJson);
+	bool Setup(const nlohmann::json& StepJson);
 	void AddComponent(std::unique_ptr<IStepComponent> pComponent);
 
 	// --- running ----------------------------------------------------------------------

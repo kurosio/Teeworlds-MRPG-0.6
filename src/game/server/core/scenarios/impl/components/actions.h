@@ -50,7 +50,7 @@ public:
 	explicit ScenarioMessageComponent(const nlohmann::json& j)
 	{
 		InitCommonFields(j);
-		const auto Mode = j.value("mode", "");
+		const auto Mode = j.value("mode", "full");
 		if(Mode == "broadcast" || Mode == "full")
 			m_Broadcast = j.value("text", "");
 		if(Mode == "chat" || Mode == "full")
@@ -189,7 +189,7 @@ private:
 		const auto Participants = GetParticipants();
 
 		// a participant that is still spawning would be left behind: wait for him
-		if(Participants.Any([](CPlayer* pPlayer) { return pPlayer->GetCharacter() == nullptr; }))
+		if(Participants.Empty() || Participants.Any([](CPlayer* pPlayer) { return pPlayer->GetCharacter() == nullptr; }))
 			return;
 
 		Participants.ForEach([this](CPlayer* pPlayer)
@@ -354,7 +354,7 @@ private:
  * JSON fields: `key` (string, required), `position` (vec2, used by "create"), `action`
  * ("create" default, or "remove").
  */
-class ScenarioDoorComponent : public PlayerAwareComponent
+class ScenarioDoorComponent final : public PlayerAwareComponent
 {
 	enum class EAction { Create, Remove };
 
@@ -373,6 +373,7 @@ public:
 
 	//! JSON `type` of this component in a scenario blueprint.
 	static constexpr std::string_view Name = "universal_door_control";
+	static constexpr std::string_view LegacyName = "dungeon_door_control";
 
 private:
 	void OnStartImpl() override
@@ -391,22 +392,6 @@ private:
 
 		Finish();
 	}
-};
-
-/**
- * @brief The very same door under the JSON name the dungeon blueprints already use.
- *
- * Only the name differs: the fields (`key`, `position`, `action`) and the behaviour are
- * identical, so the two names never drift apart.
- */
-class DungeonDoorControlComponent final : public ScenarioDoorComponent
-{
-public:
-	explicit DungeonDoorControlComponent(const nlohmann::json& j)
-		: ScenarioDoorComponent(j) { }
-
-	//! JSON `type` of this component in a scenario blueprint.
-	static constexpr std::string_view Name = "dungeon_door_control";
 };
 
 // -------------------------------------------------------
@@ -454,10 +439,9 @@ private:
  * @class ScenarioGroupLivesComponent
  * @brief Sets, adds or subtracts the lives of the participants.
  *
- * JSON fields: action (set/add/sub), value (int). Not final on purpose: the legacy world name
- * exposes the same behaviour (see WorldGroupLivesComponent below).
+ * JSON fields: action (set/add/sub), value (int).
  */
-class ScenarioGroupLivesComponent : public PlayerAwareComponent
+class ScenarioGroupLivesComponent final : public PlayerAwareComponent
 {
 	enum class EAction { Set, Add, Subtract };
 
@@ -478,6 +462,7 @@ public:
 
 	//! JSON `type` of this component in a scenario blueprint.
 	static constexpr std::string_view Name = "set_group_lives";
+	static constexpr std::string_view LegacyName = "world_group_lives";
 
 private:
 	void OnStartImpl() override
@@ -524,23 +509,6 @@ private:
 
 		Finish();
 	}
-};
-
-/**
- * @class WorldGroupLivesComponent
- * @brief Sets, adds or subtracts the lives under the legacy world name.
- *
- * Same behaviour as set_group_lives, registered under the legacy name that the world
- * blueprints in server_data already use. The JSON contract is unchanged.
- */
-class WorldGroupLivesComponent final : public ScenarioGroupLivesComponent
-{
-public:
-	explicit WorldGroupLivesComponent(const nlohmann::json& j)
-		: ScenarioGroupLivesComponent(j) { }
-
-	//! JSON `type` of this component in a scenario blueprint.
-	static constexpr std::string_view Name = "world_group_lives";
 };
 
 /**

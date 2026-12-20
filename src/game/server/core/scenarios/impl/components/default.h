@@ -15,10 +15,9 @@
  *  - conditions.h  waits and decides: wait, dynamic_condition, condition_movement,
  *                  quest_condition, branch_random, use_chat_code, universal_condition_item
  *  - objectives.h  owns a goal in the world: universal_shootmarkers, universal_pick_item_task,
- *                  defeat_mobs, dungeon_activate_point
+ *                  defeat_mobs, activate_point
  *
- * Every component works in every scenario kind: a `type` is never bound to a scenario class,
- * so the same blueprint entry serves a tutorial, a dungeon and a world (see base.h).
+ * Only completion triggers are restricted to their owning mode.
  *
  * Names that came from the dungeon and world blueprints are presets of a universal component,
  * not separate implementations — the JSON name is kept, the code is not repeated:
@@ -26,6 +25,7 @@
  * | legacy name            | universal component            | difference                     |
  * | ---------------------- | ------------------------------ | ------------------------------ |
  * | `dungeon_door_control` | `universal_door_control`       | none                           |
+ * | `dungeon_activate_point` | `activate_point`               | none                           |
  * | `world_group_lives`    | `set_group_lives`              | none                           |
  * | `dungeon_complete`     | `world_complete`               | no sound, no rewards           |
  * | `quest_condition`      | `dynamic_condition`            | preset to `quest_state`        |
