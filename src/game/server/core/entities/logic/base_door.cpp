@@ -9,20 +9,18 @@
 
 namespace
 {
-	//! Snap ids are 16-bit and TEAM_ALL/TEAM_SPECTATORS are -1/-2, so the walls of the game live in
-	//! their own negative range: one number per wall instead of one number per door entity.
+	//! Snap ids are 16-bit and TEAM_ALL/TEAM_SPECTATORS are -1/-2: the walls live in their own
+	//! negative range.
 	constexpr int WALL_NUMBER_BASE = -1000;
 
-	//! State of one wall: how many doors stand on it, and how deep its tiles reach.
+	//! Doors that stand on one wall, and the deepest start among their segments: all segments end
+	//! on the same wall, so their union is "deepest start .. wall".
 	struct SWall
 	{
 		int m_RefCount {};
-		//! Start of the deepest door of the wall: the tiles of all doors end on the same wall, so
-		//! the union of the segments is "deepest start .. wall".
 		vec2 m_DeepestPos {};
 	};
 
-	//! The walls that currently hold tiles, keyed by their number.
 	std::map<int, SWall> s_Walls;
 }
 
@@ -43,9 +41,8 @@ CBaseDoor::CBaseDoor(CGameWorld* pGameWorld, int EnttypeID, vec2 Pos, int Radius
 
 void CBaseDoor::BuildWall() const
 {
-	// The number belongs to the wall, not to the entity: every door of this wall writes the same
-	// one, so two doors never overwrite each other's tiles. Who is stopped by the wall is decided
-	// per character in Tick(), through the hit set of the character.
+	// The number belongs to the wall: every door of this wall writes the same one, and who is
+	// stopped is decided per character in Tick().
 	GS()->Collision()->SetDoorFromToCollisionAt(m_Pos, m_PosTo, TILE_STOPA, 0, m_WallNumber);
 }
 
@@ -55,8 +52,7 @@ CBaseDoor::~CBaseDoor()
 	if(!pGS || !pGS->Collision())
 		return;
 
-	// The tiles outlive entities, so the last door of a wall takes it out of the map. A door that
-	// still stands on the same wall wrote the very same number, so the tiles stay untouched.
+	// The tiles outlive entities: the last door of a wall takes it out of the map.
 	const auto It = s_Walls.find(m_WallNumber);
 	if(It == s_Walls.end() || --It->second.m_RefCount > 0)
 		return;
@@ -74,15 +70,13 @@ bool CBaseDoor::IsVisibleFor(int SnappingClient) const
 
 void CBaseDoor::Tick()
 {
-	// A drawn door is a solid door: if the tiles of the wall are gone, the wall is written again.
-	// The check is a single tile lookup per door and tick. A tile that belongs to another wall is
-	// not taken back: that wall is somebody else's (two different walls may cross in one tile).
+	// A drawn door is solid: restore the wall if its tiles are gone. A tile of another wall is
+	// not taken back, two walls may cross in one tile.
 	CDoorTile Tile {};
 	GS()->Collision()->GetDoorTile(GS()->Collision()->GetPureMapIndex(m_Pos), &Tile);
 	if(!Tile.m_Index)
 		BuildWall();
 
-	// One loop for every door of the game: the only difference between them is `Blocks()`.
 	m_StoppedAnyone = false;
 	for(auto* pChar = (CCharacter*)GameWorld()->FindFirst(CGameWorld::ENTTYPE_CHARACTER); pChar; pChar = (CCharacter*)pChar->TypeNext())
 	{

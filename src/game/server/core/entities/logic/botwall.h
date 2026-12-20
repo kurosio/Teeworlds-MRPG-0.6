@@ -8,9 +8,7 @@
 /**
  * @brief A wall that holds the creatures of the world, not the players.
  *
- * A bot wall is a door whose key belongs to a kind of bot: it stops the kinds named by its flags
- * (`WALLLINEFLAG_MOB_BOT`, ...) and lets the players pass. The wall itself is the common door logic
- * of `CBaseDoor`.
+ * It stops the bot kinds named by its flags and lets everybody else pass.
  */
 class CBotWall : public CBaseDoor
 {
@@ -30,9 +28,9 @@ public:
 private:
 	int m_Flags {};
 
-	//! A bot of a stopped kind; the players and the guardian of a quest area pass.
+	//! A bot of a stopped kind: the players and the guardian of a quest area pass.
 	bool Blocks(const CCharacter* pChar) const override;
-	//! The laser is drawn while the wall holds a bot (it is invisible for a player-only scene).
+	//! Drawn only while the wall holds someone.
 	bool DrawLaser() const override { return m_StoppedAnyone; }
 };
 

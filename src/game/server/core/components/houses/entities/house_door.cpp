@@ -12,7 +12,7 @@
 
 namespace
 {
-	//! How close the mouse has to be to the door to use it.
+	//! How close the mouse has to be to use the door.
 	constexpr float DOOR_CONTROL_RADIUS = 24.f;
 }
 
@@ -21,7 +21,6 @@ CEntityHouseDoor::CEntityHouseDoor(CGameWorld* pGameWorld, IHouse* pHouse, const
 {
 	GS()->EntityManager()->LaserOrbit(this, 4, LaserOrbitType::Default, 0.f, 16.f, LASERTYPE_DOOR);
 
-	// initialize variables
 	m_pHouse = pHouse;
 	m_Name = Name;
 	m_PosControll = Pos;
@@ -46,7 +45,6 @@ void CEntityHouseDoor::Tick()
 		return;
 	}
 
-	// the common door logic writes the wall and marks the characters this door stops
 	CBaseDoor::Tick();
 }
 
@@ -131,7 +129,6 @@ bool CEntityHouseDoor::PlayerHouseTick(CHouse* pHouse)
 		return true;
 	}
 
-	// player control
 	if(auto* pPlayer = GS()->GetPlayerByUserID(pHouse->GetAccountID()))
 	{
 		if(auto* pChar = pPlayer->GetCharacter())
@@ -163,20 +160,16 @@ bool CEntityHouseDoor::GuildHouseTick(CGuildHouse* pHouse)
 		return true;
 	}
 
-	// interact with the door
 	for(auto* pChar = (CCharacter*)GameWorld()->FindFirst(CGameWorld::ENTTYPE_CHARACTER); pChar; pChar = (CCharacter*)pChar->TypeNext())
 	{
-		// interaction by mouse
 		if(distance(m_PosControll, pChar->GetMousePos()) < DOOR_CONTROL_RADIUS)
 		{
-			// initialize variables
 			const auto* pPlayer = pChar->GetPlayer();
 			const auto* pAccount = pPlayer->Account();
 			const auto* pGuild = pAccount->GetGuild();
 			const auto* pMember = pAccount->GetGuildMember();
 			const auto ClientID = pPlayer->GetCID();
 
-			// check valid
 			if(pGuild && pMember && HouseIsPurchased && pGuild->GetID() == pHouse->GetGuild()->GetID() &&
 				pMember->CheckAccess(RANKFLAG_RIGHT_HOUSE_DOORS))
 			{

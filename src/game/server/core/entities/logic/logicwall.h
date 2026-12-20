@@ -45,7 +45,7 @@ public:
 	void Tick() override;
 };
 
-//! A wall of the game logic that can be destroyed for a while: it holds everything while it stands.
+//! A wall of the game logic: it holds everything while it stands.
 class CLogicWallWall : public CBaseDoor
 {
 	int m_Health;
