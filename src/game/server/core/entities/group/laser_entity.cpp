@@ -10,6 +10,10 @@ CLaserEntity::CLaserEntity(CGameWorld* pGameWorld, const std::shared_ptr<CEntity
 
 void CLaserEntity::Snap(int SnappingClient)
 {
+	// same rule as the pickups: the scope of the entity is decided before it is drawn
+	if(!IsVisibleFor(SnappingClient))
+		return;
+
 	if(NetworkClipped(SnappingClient) && NetworkClipped(SnappingClient, m_PosTo))
 		return;
 

@@ -6,10 +6,11 @@
 /**
  * @brief A door created by a scenario step.
  *
- * One class for every scenario kind. The door is a solid barrier for the clients in its
- * client mask and invisible for everybody else, so a single-player scenario passes the mask
- * of its one player and a dungeon/world passes the mask of its participants — the door itself
- * does not know which kind of scenario it belongs to.
+ * One class for every scenario kind, and one physical meaning: the door is part of the world,
+ * like the doors of houses and of the dungeon entrance. It is solid for every character that
+ * stands next to it — the participants, a player who walks past, a mob — and visible to every
+ * client. Scoping the barrier to a client mask is what used to let a mob or a second player
+ * walk through a door that existed for somebody else.
  *
  * The shape comes from the map, not from the blueprint: from the given position the door scans
  * down to the next wall and blocks the whole segment, exactly like the other doors of the game
@@ -17,19 +18,13 @@
  */
 class CEntityScenarioDoor final : public CEntity
 {
-	int64_t m_ClientMask {};
-
 public:
-	CEntityScenarioDoor(CGameWorld* pGameWorld, vec2 Pos, int64_t ClientMask);
+	CEntityScenarioDoor(CGameWorld* pGameWorld, vec2 Pos);
 	~CEntityScenarioDoor() override;
 
-	//! Participants changed (a player joined or left): the door follows the new mask.
-	void SetClientMask(int64_t ClientMask) { m_ClientMask = ClientMask; }
-	int64_t GetClientMask() const { return m_ClientMask; }
-
-	//! Stops the characters of the mask that stand on the door segment.
+	//! Keeps every character that stands on the door segment from passing it.
 	void Tick() override;
-	//! Sends the door laser to the clients of the mask only.
+	//! Sends the door laser to the client; every client sees the same door.
 	void Snap(int SnappingClient) override;
 };
 

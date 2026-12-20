@@ -347,6 +347,25 @@ class ScenarioDefeatMobsComponent final : public PlayerAwareComponent, public IE
 		m_AllSpawnedBotIds.clear();
 	}
 
+	/**
+	 * @brief Drops the mobs that no longer exist from the kill count.
+	 *
+	 * A scenario mob can be gone without a death event: the bot despawns, the engine removes
+	 * the character, the player record disappears with the world. Such a mob can never be
+	 * killed, so counting it left the annihilation objective waiting forever — the "one mob
+	 * left and the dungeon is stuck" case. A client id reused by a player or by another kind
+	 * of bot is not a mob of this step either.
+	 */
+	void PruneVanishedMobs()
+	{
+		std::erase_if(m_SpawnedBotIds, [this](int ClientID)
+		{
+			const auto* pPlayer = GS()->GetPlayer(ClientID);
+			return !pPlayer || !pPlayer->IsBot()
+				|| static_cast<const CPlayerBot*>(pPlayer)->GetBotType() != TYPE_BOT_MOB;
+		});
+	}
+
 	void SpawnMobs(const std::vector<CPlayer*>& vpPlayers)
 	{
 		const bool IsGroup = Scenario()->IsGroupScenario();
@@ -439,6 +458,9 @@ private:
 
 	void OnActiveImpl() override
 	{
+		// the kill count has to follow the world: a mob that vanished is not a mob to kill
+		PruneVanishedMobs();
+
 		const bool ShouldBroadcast = Scenario()->IsSecondBoundary();
 		bool ShouldFinish = false;
 

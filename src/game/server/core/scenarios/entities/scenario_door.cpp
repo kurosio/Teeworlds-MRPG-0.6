@@ -8,8 +8,8 @@ namespace
 	const vec2 DOOR_SCAN_DIRECTION { 0.f, -1.f };
 }
 
-CEntityScenarioDoor::CEntityScenarioDoor(CGameWorld* pGameWorld, vec2 Pos, int64_t ClientMask)
-	: CEntity(pGameWorld, CGameWorld::ENTTYPE_DEFAULT_DOOR, Pos, 64), m_ClientMask(ClientMask)
+CEntityScenarioDoor::CEntityScenarioDoor(CGameWorld* pGameWorld, vec2 Pos)
+	: CEntity(pGameWorld, CGameWorld::ENTTYPE_DEFAULT_DOOR, Pos, 64)
 {
 	GS()->Collision()->FillLengthWall(DOOR_SCAN_DIRECTION, &m_Pos, &m_PosTo);
 
@@ -31,15 +31,11 @@ CEntityScenarioDoor::~CEntityScenarioDoor()
 
 void CEntityScenarioDoor::Tick()
 {
-	if(m_ClientMask == 0)
-		return;
-
+	// A door is a wall for everyone: the same rule the doors of houses and of the dungeon
+	// entrance use. A client mask here would leave a hole for every character outside it — a
+	// mob that wanders through a closed dungeon door, a second player on a tutorial gate.
 	for(auto* pChar = (CCharacter*)GameWorld()->FindFirst(CGameWorld::ENTTYPE_CHARACTER); pChar; pChar = (CCharacter*)pChar->TypeNext())
 	{
-		const CPlayer* pPlayer = pChar->GetPlayer();
-		if(!pPlayer || !CmaskIsSet(m_ClientMask, pPlayer->GetCID()))
-			continue;
-
 		if(is_within_distance_to_segment_sq(DOOR_ACTIVATION_RADIUS_SQUARED, m_Pos, m_PosTo, pChar->GetPos()))
 			pChar->SetDoorHit(GetID());
 	}
@@ -47,10 +43,6 @@ void CEntityScenarioDoor::Tick()
 
 void CEntityScenarioDoor::Snap(int SnappingClient)
 {
-	// SnappingClient -1 is the "not tied to a client" snapshot (see CEntity::NetworkClipped)
-	if(SnappingClient >= 0 && !CmaskIsSet(m_ClientMask, SnappingClient))
-		return;
-
 	if(NetworkClipped(SnappingClient))
 		return;
 

@@ -2,15 +2,14 @@
 
 #include <game/server/gamecontext.h>
 
-bool ScenarioDoors::Create(CGameWorld* pGameWorld, const std::string& Key, vec2 Position, int64_t ClientMask)
+bool ScenarioDoors::Create(CGameWorld* pGameWorld, const std::string& Key, vec2 Position)
 {
 	if(!pGameWorld || Key.empty())
 		return false;
 
 	// the entity registers itself in the world, so the unique_ptr that owns it creates it;
 	// a replaced door is destroyed here and clears its collision tiles
-	m_DoorsByKey.insert_or_assign(Key, std::make_unique<CEntityScenarioDoor>(pGameWorld, Position, ClientMask));
-	m_ClientMask = ClientMask;
+	m_DoorsByKey.insert_or_assign(Key, std::make_unique<CEntityScenarioDoor>(pGameWorld, Position));
 	return true;
 }
 
@@ -34,17 +33,4 @@ void ScenarioDoors::Clear()
 {
 	// the destructor of every door removes its collision tiles
 	m_DoorsByKey.clear();
-}
-
-void ScenarioDoors::SetClientMask(int64_t ClientMask)
-{
-	if(m_ClientMask == ClientMask)
-		return;
-
-	m_ClientMask = ClientMask;
-	for(auto& [Key, pDoor] : m_DoorsByKey)
-	{
-		if(pDoor)
-			pDoor->SetClientMask(ClientMask);
-	}
 }

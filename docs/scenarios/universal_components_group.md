@@ -88,7 +88,9 @@ virtual int GetObjectiveOwnerID() const { return -1; }     // владелец o
   вызывающем коде;
 - `Reset()` детерминированно сносит оставшиеся мишени (`MarkForDestroy`).
 - Логика попадания (`MARKER_HIT_RADIUS`, взрыв, `CreateDamage`) вынесена в именованную
-  функцию `TickMarker()` вместо лямбды на 30 строк.
+  функцию `TickMarker()` вместо лямбды на 30 строк;
+- `Snap()` проверяет маску **до** `SnapPickup`/`SnapLaser`, а не после (§13.3): иначе мишень
+  одиночного сценария видел весь сервер.
 
 `CItemPickupObjective` (`entities/item_pickup_objective.{h,cpp}`):
 
@@ -470,34 +472,28 @@ TryAdvanceSequentialComponent/CanConcludeCurrentStep/SetupStep` — вместо
 `ENTTYPE_DUNGEON_DOOR`/`ENTTYPE_DEFAULT_DOOR`, а `ENTTYPE_BOT_DOOR` не искал). Это
 последовательнее: сквозь солидную для игрока дверь телепорт и не должен проходить.
 
-### 8.2. Стало: одна сущность, маска вместо вида сценария
+### 8.2. Стало: одна сущность, дверь — стена мира
 
 ```cpp
 // entities/scenario_door.h
 class CEntityScenarioDoor final : public CEntity
 {
-    int64_t m_ClientMask {};
 public:
-    CEntityScenarioDoor(CGameWorld* pGameWorld, vec2 Pos, int64_t ClientMask);
-    ~CEntityScenarioDoor() override;      // снимает свои тайлы коллизии
-    void SetClientMask(int64_t ClientMask);
-    void Tick() override;                 // SetDoorHit только персонажам из маски
-    void Snap(int SnappingClient) override; // лазер только клиентам из маски
+    CEntityScenarioDoor(CGameWorld* pGameWorld, vec2 Pos);
+    ~CEntityScenarioDoor() override;        // снимает свои тайлы коллизии
+    void Tick() override;                   // SetDoorHit каждому персонажу на отрезке
+    void Snap(int SnappingClient) override; // лазер видят все клиенты
 };
 ```
 
-Ключевое свойство: сущность **не знает**, в каком сценарии она живёт. Она получает
-`int64_t`-маску клиентов и всё поведение выводит из неё. Маску даёт сценарий через уже
-существующий виртуальный вопрос `ScenarioBase::GetClientsMask()`:
+Ключевое свойство: сущность **не знает**, в каком сценарии она живёт, — и для этого ей не
+нужна маска клиентов. Сценарная дверь ведёт себя как остальные двери игры
+(`CEntityHouseDoor`, `CEntityDungeonWaitingDoor` в `worldmodes/dungeon/entities/waiting_door.cpp`):
+помечает `SetDoorHit(GetID())` **каждого** персонажа, который стоит на отрезке, и рисует лазер
+всем клиентам. Поэтому `universal_door_control` работает в любом виде сценария, и это не
+«фича на будущее»: компонент стал `PlayerAwareComponent` и перестал требовать конкретный класс.
 
-| вид сценария | `GetClientsMask()` | что получается |
-| --- | --- | --- |
-| `PlayerScenarioBase` (учебник) | маска одного игрока | персональная дверь |
-| `GroupScenarioBase` (подземелье) | маска участников группы | групповая дверь |
-| `WorldScenarioBase` (мир) | маска участников мира | двери в мире работают так же |
-
-Поэтому `universal_door_control` теперь работает в любом виде сценария, и это не «фича на
-будущее»: компонент просто стал `PlayerAwareComponent` и перестал требовать конкретный класс.
+Почему маска здесь была ошибкой — §8.6; какими были симптомы — §13.2.
 
 ### 8.3. Кто владеет дверями
 
@@ -508,27 +504,21 @@ public:
 class ScenarioDoors
 {
 public:
-    bool Create(CGameWorld* pGameWorld, const std::string& Key, vec2 Position, int64_t ClientMask);
+    bool Create(CGameWorld* pGameWorld, const std::string& Key, vec2 Position);
     bool Remove(std::string_view Key);
     bool Has(std::string_view Key) const;
-    void Clear();                                  // Stop() сценария
-    void SetClientMask(int64_t ClientMask);        // состав изменился: дверь догоняет
-    bool IsEmpty() const;                          // дверей нет — маску можно не считать
+    void Clear();                       // Stop() сценария
+    bool IsEmpty() const;
 private:
     std::map<std::string, std::unique_ptr<CEntityScenarioDoor>, std::less<>> m_DoorsByKey;
-    int64_t m_ClientMask = 0;
 };
 ```
 
 - карта одна и лежит в `ScenarioBase` (`m_Doors`), поэтому `Player/Group/World`-сценарии
   больше не держат по своей копии;
-- `ScenarioBase::CreateDoor/RemoveDoor/HasDoor` — единственный публичный вход, маску
-  сценарий подставляет сам;
-- в `ScenarioBase::Tick()` перед шагами идёт `m_Doors.SetClientMask(GetClientsMask())`
-  (только когда двери вообще есть, см. §12.4):
-  игрок вошёл в группу — дверь стала ему видна и солидна, вышел — перестала. Учебник
-  проходит ту же строку, просто его маска не меняется, и вызов ничего не делает
-  (`SetClientMask` сравнивает маску и выходит);
+- `ScenarioBase::CreateDoor/RemoveDoor/HasDoor` — единственный публичный вход;
+- дверь не «догоняет» состав участников: она ни от кого не зависит, поэтому ни `SetClientMask`,
+  ни пересчёта маски в `ScenarioBase::Tick()` больше нет (§8.6);
 - `ScenarioBase::Stop()` вызывает `m_Doors.Clear()`: после сценария на карте не остаётся
   ни сущностей, ни тайлов.
 
@@ -591,6 +581,27 @@ grep -rn "ComponentRegistrar<.*Door" src/game/server/core/scenarios
 # тайлы снимаются вместе с сущностью
 grep -rn "ClearDoorFromToCollisionAt" src/
 ```
+
+### 8.6. Раунд 12: почему маска у двери была ошибкой
+
+Дверь с маской — это препятствие, которое существует для одних персонажей и не существует
+для других. Одного `CmaskIsSet` в `Tick()` хватило на два бага из трёх в отчёте:
+
+| симптом | механика |
+| --- | --- |
+| моб ушёл через закрытую дверь в комнату, куда игроку нельзя, и objective «осталось убить 1 моба» больше не завершается | `Tick()` помечал только персонажей, у которых есть `CPlayer` в маске; моб — бот-клиент **вне** маски, значит `m_vDoorHitSet` у него пуст и `ApplyMoveRestrictions` его пропускает |
+| в одиночном сценарии второй игрок проходит сквозь дверь первого | то же самое: у второго игрока свой сценарий и своя маска, дверь первого его не помечает |
+
+Правило, которое теперь записано в коде: **солидность — свойство мира, а не подписчика.**
+Если дверь физически стоит на карте, она останавливает всё, что по ней идёт; «кто её видит» —
+отдельный вопрос, и у сценарной двери ответ «все», как у дверей домов. Маска остаётся там,
+где она и нужна: в **видимости** objective-сущностей (§13.3) и в проверках «кто участвует»
+(урон, награды, телепорты).
+
+Вместе с маской ушли: `ScenarioDoors::SetClientMask`, пересчёт маски участников в
+`ScenarioBase::Tick()` на каждый тик, поле `CEntityScenarioDoor::m_ClientMask` и параметр
+`ClientMask` у `CreateDoor`. Сама дверь стала короче на треть.
+
 
 ## 9. Как добавить новый компонент
 
@@ -788,7 +799,7 @@ grep -n "GetLives\|GetSpawnPos\|GetCompletionRewards\|CompleteScenario" src/game
 | обход участников в компонентах | `GetParticipants()` → `ScenarioParticipants` — view из двух указателей: `ForEach`, `Count`, `CountIf`, `Any`, `All`, `Empty`; ни одной аллокации |
 | условия шага | `EvaluateCondition(const ScenarioParticipants&)` и `TickBranch(...)`: один и тот же view на условие, таймаут и текст прогресса |
 | состояние квеста | один `EQuestConditionState` + `ParseQuestConditionState()` + `IsQuestInState()` на оба компонента |
-| двери | маска считается только когда двери есть (`GetCount() > 0`) |
+| двери | маска участников для дверей не считается вовсе — дверь стена мира (§8.6) |
 | жизненный цикл шага | `ScenarioStep::ForEachRunningComponent()` — одно правило на `Start`/`Tick`/`End` |
 | жизни группы | `GroupScenarioBase::SpendParticipantLife()` — правило живёт в одном месте, режим только пишет в чат |
 
@@ -883,8 +894,8 @@ final : public WorldCompleteComponent` с выключенными эффект�
 - `ConditionPriority` / `m_Priority` удалены: значение всегда было `CONDITION_AND_TIMER`,
   ветка «условие ИЛИ таймер» недостижима. Правило сформулировано в одном месте —
   `delay` это *дополнительное* требование, а не альтернатива (`ScenarioStep::IsCompleted()`);
-- `ScenarioBase::Tick()` не считает маску участников, если у сценария нет дверей
-  (`m_Doors.IsEmpty()`), — самый частый случай;
+- `ScenarioBase::Tick()` не считает маску участников: с раунда 12 дверям она не нужна
+  вовсе (§8.6), а остальным — только по запросу;
 - `ForEachScenarioClientID` удалён: все трансляции идут через `BroadcastToParticipants`, и у
   компонента остался один способ дойти до игрока;
 - имена приведены к одному правилу (`m_Value`, `m_pScenario`, `m_vMarkers`, `...ID`):
@@ -918,3 +929,137 @@ grep -rn "m_JsonData\|SetBlueprint" src/game/server/core/scenarios
 # мёртвый приоритет условия не вернулся
 grep -rn "ConditionPriority\|CONDITION_OR_TIMER" src/ || echo "ok"
 ```
+
+## 13. Раунд 12: сценарные объекты в общем мире (три бага и весь класс)
+
+### 13.1. Что пришло из игры
+
+| # | симптом из отчёта | компоненты |
+| --- | --- | --- |
+| 1 | моб прошёл через закрытую дверь подземелья в комнату, куда игроку нельзя, и objective «осталось убить 1 моба» больше не завершается | `defeat_mobs` + `universal_door_control` |
+| 2 | в одиночном сценарии второй игрок прошёл сквозь дверь, у которой стоял первый | `universal_door_control` |
+| 3 | в одиночном сценарии видны shootmarkers других игроков | `universal_shootmarkers` |
+
+Общее у всех трёх одно: сценарий создаёт сущность в **общем** мире сервера и рассчитывает,
+что мир сам разберётся, кому она принадлежит. Мир не разбирается — ему никто не сказал, а
+сказано было только половине сущностей и только в одном месте (`CBaseEntity::Snap`).
+
+### 13.2. Баги 1 и 2: маска на физическом препятствии
+
+`CEntityScenarioDoor::Tick()` помечал дверью только тех персонажей, у которых есть `CPlayer`
+и чей cid входит в `m_ClientMask`:
+
+```cpp
+// было
+const CPlayer* pPlayer = pChar->GetPlayer();
+if(!pPlayer || !CmaskIsSet(m_ClientMask, pPlayer->GetCID()))
+    continue;
+```
+
+Моб подземелья — это бот-клиент (`GS()->CreateBot(TYPE_BOT_MOB, ...)`), а `GetClientsMask()`
+строится по участникам сценария (§11), то есть **без** мобов. Условие ложно → `SetDoorHit`
+не вызывается → `m_vDoorHitSet` пуст → `ApplyMoveRestrictions` пропускает моба сквозь
+`TILE_STOPA` двери. Ровно так же проходит второй игрок: у него свой сценарий, своя маска, и
+дверь первого его не помечает.
+
+Решение (§8.2, §8.6) — убрать маску у двери совсем: дверь помечает каждого персонажа на
+отрезке, как это делают двери домов и вход в подземелье. Заодно исчезли `SetClientMask`,
+пересчёт маски в `ScenarioBase::Tick()` и параметр `ClientMask` в `CreateDoor`.
+
+### 13.3. Баг 3: маска проверялась после отправки снапшота
+
+`CBaseEntity::Snap` — единственное место, где вообще спрашивалась `m_Mask`:
+
+```cpp
+void CBaseEntity::Snap(int SnappingClient)
+{
+    if(IsVisibleFor(SnappingClient))
+        TriggerEvent(EventSnap, SnappingClient, m_vIDs);
+}
+```
+
+Наследники рисуют себя **до** вызова базы:
+
+```cpp
+// было: CPickupEntity::Snap
+if(NetworkClipped(SnappingClient)) return;
+GS()->SnapPickup(SnappingClient, GetID(), m_Pos, ...);   // уже нарисовано
+CBaseEntity::Snap(SnappingClient);                       // маска спрашивается только здесь
+```
+
+Маску мишени выставляли правильно (`CShootmarkerObjective::Setup(..., GetObjectiveOwnerID(),
+GetClientsMask())`), но `SnapPickup`/`SnapLaser` уходили всем клиентам в поле зрения — в
+одиночном сценарии все видели мишени всех. Маска «работала» только для
+`TriggerEvent(EventSnap)`, то есть для скиллов, и это маскировало ошибку.
+
+Решение — одно правило, проверяемое **до** рисования (`base_entity.{h,cpp}`):
+
+```cpp
+bool CBaseEntity::IsVisibleFor(int SnappingClient) const
+{
+    // -1 — снапшот «не для клиента»: область видимости скрывает сущность от игрока, не от него
+    if(SnappingClient < 0)
+        return true;
+
+    return m_Mask == CmaskAll() || CmaskIsSet(m_Mask, SnappingClient);
+}
+```
+
+`CPickupEntity::Snap` и `CLaserEntity::Snap` начинаются с
+`if(!IsVisibleFor(SnappingClient) || NetworkClipped(SnappingClient)) return;`.
+
+Побочно снят UB: `CmaskIsSet(Mask, -1)` — это `CmaskOne(-1)`, то есть `1 << -1`. База
+вызывалась и с `SnappingClient == -1`, а ветка `m_Mask == CmaskAll()` отсекала его не всегда.
+`IsVisibleFor` отвечает про -1 явно, до арифметики.
+
+### 13.4. Баг 1, вторая половина: objective считал мобов, которых уже нет
+
+Аннигиляция в `defeat_mobs` завершается, когда `m_SpawnedBotIds` пуст, а список уменьшается
+только в `OnCharacterDeath` и только для моба из списка. Если моб исчез без события смерти
+(бот выгружен, персонаж снят движком, запись игрока пропала вместе с миром), cid оставался в
+списке навсегда: шаг ждал убийство, которого уже нельзя сделать — тот самый «остался 1 моб»,
+когда моб вне досягаемости (застрял в закрытой комнате, ушёл в другой мир, был разобран).
+
+```cpp
+void PruneVanishedMobs()
+{
+    std::erase_if(m_SpawnedBotIds, [this](int ClientID)
+    {
+        const auto* pPlayer = GS()->GetPlayer(ClientID);
+        return !pPlayer || !pPlayer->IsBot()
+            || static_cast<const CPlayerBot*>(pPlayer)->GetBotType() != TYPE_BOT_MOB;
+    });
+}
+```
+
+Вызывается в начале `OnActiveImpl()`: счётчик следует за миром, а не за списком, который
+никто не чистит. Переиспользованный cid (игрок или другой бот) мобом этого шага не считается.
+
+### 13.5. Что нашлось в том же классе
+
+| место | что было | стало |
+| --- | --- | --- |
+| персональный дроп задачи (`CEntityDropItem`) | дроп одного игрока лежал в общем мире: его видели все, а не-владелец рядом получал ещё и чат `You have … Replace with …` | `SetPersonal()` у сценарного дропа: `IsVisibleForClient` отсекает чужих, `Tick` не шлёт им сообщение; гравипушка и раньше фильтровала через `CanTake` |
+| `CEntityObjectDestroy` (`scenarios/entities/dungeon/object_destroy.*`) | сценарная сущность без маски, тикает всех персонажей | ниоткуда не создаётся (мёртвый код); при возврате в blueprint её нужно переписать по общему правилу |
+
+Проверено и оставлено как есть: `CreateHammerHit(pos, mask)`, `CreatePlayerSpawn(pos, mask)`,
+`CreateDamage(..., mask)`, `CShootmarkerObjective::TickMarker` (снаряд чужого клиента мишень
+не разрушает), `CItemPickupObjective` (дроп на участника), `CEntityDropItem::CanTake`,
+`CEntityDungeonWaitingDoor` (маски не было и нет).
+
+### 13.6. Как это проверять при ревью
+
+```bash
+# ни одна сценарная дверь не знает про клиентов
+grep -rn "m_ClientMask\|SetClientMask" src/game/server/core/scenarios || echo "ok"
+# маска спрашивается до рисования, а не после
+grep -rn "IsVisibleFor" src/game/server/core/entities/group
+# сценарный дроп персонален
+grep -rn "SetPersonal" src/game/server/core
+# objective не ждёт моба, которого нет
+grep -rn "PruneVanishedMobs" src/game/server/core/scenarios
+```
+
+Правило в одну строку: **если сценарий создаёт сущность в общем мире, он обязан сказать, кто
+её видит (маска на снапшоте) и кого она останавливает (мир, без маски).** Смешать эти два
+вопроса в одном поле — и есть источник всех трёх багов.
