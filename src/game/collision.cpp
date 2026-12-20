@@ -637,6 +637,31 @@ void CCollision::SetDoorFromToCollisionAt(vec2 From, vec2 To, int Type, int Flag
 	}
 }
 
+void CCollision::ClearDoorFromToCollisionAt(vec2 From, vec2 To, int Number)
+{
+	if(!m_pDoor || m_Width <= 0 || m_Height <= 0)
+		return;
+
+	const int StartX = clamp(round_to_int(minimum(From.x, To.x)) / 32, 0, m_Width - 1);
+	const int StartY = clamp(round_to_int(minimum(From.y, To.y)) / 32, 0, m_Height - 1);
+	const int EndX = clamp(round_to_int(maximum(From.x, To.x)) / 32, 0, m_Width - 1);
+	const int EndY = clamp(round_to_int(maximum(From.y, To.y)) / 32, 0, m_Height - 1);
+
+	for(int Ny = StartY; Ny <= EndY; ++Ny)
+	{
+		for(int Nx = StartX; Nx <= EndX; ++Nx)
+		{
+			CDoorTile& DoorTile = m_pDoor[Ny * m_Width + Nx];
+			if(DoorTile.m_Number != Number)
+				continue;
+
+			DoorTile.m_Index = 0;
+			DoorTile.m_Flags = 0;
+			DoorTile.m_Number = 0;
+		}
+	}
+}
+
 void CCollision::GetDoorTile(int Index, CDoorTile* pDoorTile) const
 {
 	if(!m_pDoor || Index < 0 || !m_pDoor[Index].m_Index)

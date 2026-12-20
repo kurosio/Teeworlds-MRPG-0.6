@@ -34,16 +34,19 @@ public:
 	explicit CScenarioPlayerManager(CGS* pGS) : m_pGS(pGS) { };
 	~CScenarioPlayerManager() = default;
 
+	/**
+	 * @brief Creates and starts a single-participant scenario for the client.
+	 * @return The new scenario id, or -1 when the client is invalid or the blueprint is empty.
+	 */
 	template<typename T, typename... Args>
 	int RegisterScenario(int ClientID, Args&&... args) requires std::derived_from<T, PlayerScenarioBase>
 	{
+		if(ClientID < 0 || ClientID >= MAX_PLAYERS)
+			return -1;
+
 		const int scenarioID = m_NextScenarioID;
 		auto pScenario = std::make_unique<T>(std::forward<Args>(args)...);
-
-		// This initialization is now internal to the scenario base class
-		pScenario->m_pGS = m_pGS;
-		pScenario->m_ClientID = ClientID;
-		pScenario->m_ScenarioID = scenarioID;
+		pScenario->BindToClient(m_pGS, ClientID, scenarioID);
 		pScenario->Start();
 
 		if(!pScenario->IsRunning())

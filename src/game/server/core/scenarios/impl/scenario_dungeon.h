@@ -3,31 +3,21 @@
 
 #include <scenarios/base/scenario_base_group.h>
 
-#include <game/server/core/entities/logic/base_door.h>
-#include <game/server/core/tools/event_listener.h>
-
+/**
+ * @brief Group scenario owned by the dungeon mode.
+ *
+ * Holds the blueprint only: doors, objectives and every other step effect belong to the
+ * scenario base and the shared components, so the dungeon kind has nothing to maintain.
+ */
 class CDungeonScenario final : public GroupScenarioBase
 {
 	nlohmann::json m_JsonData {};
-	ScopedEventListener m_EventListener {};
 
 public:
-	struct GroupDoor
-	{
-		vec2 m_Pos {};
-		std::unique_ptr<CEntityBaseDoor> m_EntPtr {};
-	};
-	std::map<std::string, GroupDoor> m_vpDoors {};
-
-
-	explicit CDungeonScenario(const nlohmann::json& jsonData);
-	~CDungeonScenario() override = default;
+	explicit CDungeonScenario(const nlohmann::json& jsonData) : m_JsonData(jsonData) { }
 
 protected:
 	void OnSetupScenario() override;
-	void ProcessStep(const nlohmann::json& step);
-	void OnScenarioStart() override;
-	void OnScenarioEnd() override;
 };
 
 #endif

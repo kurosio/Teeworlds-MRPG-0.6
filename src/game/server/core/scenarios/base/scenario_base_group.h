@@ -3,10 +3,15 @@
 
 #include "scenario_base.h"
 
+/**
+ * @brief Scenario driven for a set of participants (dungeon, world).
+ *
+ * The participant set is the single source of truth for every question the base class
+ * asks (players, client ids, mask); members are added and removed at runtime, so nothing
+ * here caches a player list.
+ */
 class GroupScenarioBase : public ScenarioBase
 {
-	friend class CScenarioGroupManager;
-
 protected:
 	std::set<int> m_vParticipantIDs {};
 
@@ -30,14 +35,18 @@ public:
 		SCENARIOFLAG_DISABLE_GROUP_PVP = 1 << 3,
 	};
 
-	explicit GroupScenarioBase(int Flags = FLAG_NONE) : ScenarioBase(Flags) { }
+	GroupScenarioBase() = default;
 
 	bool HasPlayer(CPlayer* pPlayer) const;
-	virtual std::vector<CPlayer*> GetPlayers() const;
+	std::vector<CPlayer*> GetPlayers() const override;
+	void ForEachClientID(const std::function<void(int)>& Func) const override;
+	int64_t GetClientsMask() const override;
+	bool IsParticipant(int ClientID) const override { return m_vParticipantIDs.contains(ClientID); }
+	bool IsGroupScenario() const override { return true; }
 
 	virtual bool AddParticipant(int ClientID);
 	virtual bool RemoveParticipant(int ClientID);
-	std::set<int> GetParticipants() const { return m_vParticipantIDs; }
+	const std::set<int>& GetParticipants() const { return m_vParticipantIDs; }
 
 	void SetGroupSpawnPos(vec2 Position) { m_GroupSpawnPos = Position; }
 	std::optional<vec2> GetGroupSpawnPos() const { return m_GroupSpawnPos; }

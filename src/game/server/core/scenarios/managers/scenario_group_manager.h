@@ -21,30 +21,28 @@ public:
 	explicit CScenarioGroupManager(CGS* pGS) : m_pGS(pGS) { };
 	~CScenarioGroupManager() = default;
 
+	/**
+	 * @brief Creates and starts a group scenario; ClientID may be -1 for a group that joins later.
+	 * @return The new scenario id, or -1 when the blueprint is empty.
+	 */
 	template<typename T, typename... Args>
 	int RegisterScenario(int ClientID, Args&&... args) requires std::derived_from<T, GroupScenarioBase>
 	{
+		const int ScenarioID = m_NextScenarioID;
 		auto pScenario = std::make_shared<T>(std::forward<Args>(args)...);
+		pScenario->Bind(m_pGS, ScenarioID);
 
-		pScenario->m_pGS = m_pGS;
-
-		if(ClientID > -1 && ClientID < MAX_PLAYERS)
-		{
-			if(!pScenario->AddParticipant(ClientID))
-				return -1;
-		}
+		if(ClientID > -1 && ClientID < MAX_PLAYERS && !pScenario->AddParticipant(ClientID))
+			return -1;
 
 		pScenario->Start();
-
 		if(!pScenario->IsRunning())
 			return -1;
 
-		const int ScenarioID = m_NextScenarioID;
 		auto [it, inserted] = m_vScenarios.emplace(ScenarioID, pScenario);
 		if(!inserted)
 			return -1;
 
-		pScenario->m_ScenarioID = ScenarioID;
 		++m_NextScenarioID;
 		return ScenarioID;
 	}

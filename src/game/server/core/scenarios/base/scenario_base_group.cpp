@@ -6,7 +6,7 @@
 // GroupScenarioBase
 bool GroupScenarioBase::HasPlayer(CPlayer* pPlayer) const
 {
-	return pPlayer && m_vParticipantIDs.contains(pPlayer->GetCID());
+	return pPlayer && IsParticipant(pPlayer->GetCID());
 }
 
 std::vector<CPlayer*> GroupScenarioBase::GetPlayers() const
@@ -17,9 +17,26 @@ std::vector<CPlayer*> GroupScenarioBase::GetPlayers() const
 	return { view.begin(), view.end() };
 }
 
+void GroupScenarioBase::ForEachClientID(const std::function<void(int)>& Func) const
+{
+	for(const int ClientID : m_vParticipantIDs)
+		Func(ClientID);
+}
+
+int64_t GroupScenarioBase::GetClientsMask() const
+{
+	int64_t Mask = 0;
+	for(const int ClientID : m_vParticipantIDs)
+	{
+		if(ClientID >= 0 && ClientID < MAX_PLAYERS)
+			Mask |= CmaskOne(ClientID);
+	}
+	return Mask;
+}
+
 bool GroupScenarioBase::OnPauseConditions()
 {
-	return std::ranges::all_of(m_vParticipantIDs, [this](int id){ return !GS()->GetPlayerChar(id); });
+	return std::ranges::all_of(m_vParticipantIDs, [this](int id) { return !GS()->GetPlayerChar(id); });
 }
 
 bool GroupScenarioBase::OnStopConditions()
@@ -35,7 +52,7 @@ void GroupScenarioBase::OnScenarioEnd()
 }
 bool GroupScenarioBase::AddParticipant(int ClientID)
 {
-	if(m_vParticipantIDs.contains(ClientID))
+	if(ClientID < 0 || ClientID >= MAX_PLAYERS || m_vParticipantIDs.contains(ClientID))
 		return false;
 
 	auto [it, inserted] = m_vParticipantIDs.insert(ClientID);

@@ -5,16 +5,34 @@
 
 class WorldScenarioBase : public GroupScenarioBase
 {
-	friend class CScenarioWorldManager;
-
 protected:
 	int m_WorldID {};
 
 public:
-	explicit WorldScenarioBase(int Flags = FLAG_NONE) : GroupScenarioBase(Flags) { }
+	WorldScenarioBase() = default;
 
-	int GetWorldID() const { return m_WorldID; }
+	/**
+	 * @brief Binds the game server and the world the scenario runs in.
+	 *
+	 * Called once by CScenarioWorldManager, right after construction; from then on the
+	 * participants are filtered by that world (see GetPlayers below).
+	 */
+	void BindToWorld(CGS* pGS, int WorldID) noexcept
+	{
+		Bind(pGS);
+		m_WorldID = WorldID;
+	}
+
+	int GetWorldID() const noexcept { return m_WorldID; }
+
+	/**
+	 * @brief Participants are filtered by the world: a player that left keeps his CID in the
+	 * set until the manager drops it, and must not receive objectives, broadcasts or rewards.
+	 */
 	std::vector<CPlayer*> GetPlayers() const override;
+	void ForEachClientID(const std::function<void(int)>& Func) const override;
+	int64_t GetClientsMask() const override;
+	bool IsParticipant(int ClientID) const override;
 	bool AddParticipant(int ClientID) override;
 };
 

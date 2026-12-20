@@ -144,6 +144,14 @@ public:
 	// doors
 	void SetDoorCollisionAt(float x, float y, int Type, int Flags, int Number = TEAM_ALL);
 	void SetDoorFromToCollisionAt(vec2 From, vec2 To, int Type, int Flags, int Number = TEAM_ALL);
+	/**
+	 * @brief Removes the door tiles of one door (the counterpart of SetDoorFromToCollisionAt).
+	 *
+	 * Only tiles that still belong to @a Number are cleared, so two doors sharing a tile keep
+	 * working. A door entity calls this when it disappears: tiles outlive entities, and a
+	 * leftover tile would report a door (IntersectLineDoor) that nobody owns any more.
+	 */
+	void ClearDoorFromToCollisionAt(vec2 From, vec2 To, int Number);
 	void GetDoorTile(int Index, CDoorTile* pDoorTile) const;
 	bool IntersectLineDoor(vec2 From, vec2 To) const;
 

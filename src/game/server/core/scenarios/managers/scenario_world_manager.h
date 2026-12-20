@@ -41,8 +41,7 @@ public:
 
 		// initialize
 		m_pScenario = std::make_shared<T>(std::forward<Args>(args)...);
-		m_pScenario->m_pGS = m_pGS;
-		m_pScenario->m_WorldID = WorldID;
+		m_pScenario->BindToWorld(m_pGS, WorldID);
 		m_PendingStart = {};
 		if(DurationSeconds > 0)
 			m_ScenarioDeadlineTick = time_get() + time_freq() * DurationSeconds;
