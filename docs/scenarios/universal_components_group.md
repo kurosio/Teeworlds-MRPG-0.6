@@ -229,7 +229,7 @@ JSON шага остаётся прежним:
 | `dynamic_condition` | `conditions.h` | `ScenarioDynamicConditionComponent` | `ConditionBranchComponent` |
 | `condition_movement` | `conditions.h` | `ScenarioMovementConditionComponent` | `ConditionBranchComponent` |
 | `quest_action` | `actions.h` | `ScenarioQuestActionComponent` | `PlayerAwareComponent` |
-| `quest_condition` | `conditions.h` | `ScenarioQuestConditionComponent` | `ConditionBranchComponent` |
+| `quest_condition` | `conditions.h` | `ScenarioQuestConditionComponent` | `ScenarioDynamicConditionComponent` (пресет) |
 | `branch_random` | `conditions.h` | `ScenarioBranchRandomComponent` | `PlayerAwareComponent` |
 | `use_chat_code` | `conditions.h` | `ScenarioUseChatComponent` | `PlayerAwareComponent` |
 | `defeat_mobs` | `objectives.h` | `ScenarioDefeatMobsComponent` | `PlayerAwareComponent` |
@@ -242,7 +242,7 @@ JSON шага остаётся прежним:
 | `universal_condition_item` | `conditions.h` | `UniversalConditionItemComponent` | `PlayerAwareComponent` |
 | `dungeon_door_control` | `actions.h` | `DungeonDoorControlComponent` (наследник `ScenarioDoorComponent`) | `PlayerAwareComponent` |
 | `dungeon_activate_point` | `objectives.h` | `DungeonActivatePointComponent` | `PlayerAwareComponent` |
-| `dungeon_complete` | `actions.h` | `DungeonCompleteComponent` | `PlayerAwareComponent` |
+| `dungeon_complete` | `actions.h` | `DungeonCompleteComponent` | `WorldCompleteComponent` (пресет) |
 | `world_group_lives` | `actions.h` | `WorldGroupLivesComponent` | `ScenarioGroupLivesComponent` |
 | `world_complete` | `actions.h` | `WorldCompleteComponent` | `PlayerAwareComponent` |
 
@@ -390,9 +390,10 @@ TryAdvanceSequentialComponent/CanConcludeCurrentStep/SetupStep` — вместо
 
 ### 7.3. Сценарий
 
-- **Один вход для blueprint.** `SetupFromBlueprint(m_JsonData)` — общий разбор формы
-  `{"steps": [...]}`. Все три вида сценария теперь имеют `OnSetupScenario()` из одной строки,
-  а `ProcessStep` и проверки JSON ушли в базу (раньше один и тот же код был скопирован
+- **Один вход для blueprint.** `SetupFromBlueprint()` — общий разбор формы
+  `{"steps": [...]}`, а сам blueprint теперь хранит база (§12.3): `SetBlueprint(json)` в
+  конструкторе вида и `OnSetupScenario()` по умолчанию, без копии JSON в каждом классе.
+  `ProcessStep` и проверки JSON ушли в базу (раньше один и тот же код был скопирован
   трижды, с мелкими расхождениями).
 - **Явный жизненный цикл.** `Bind(pGS, id)` → `Start()` → `Tick()`/`Stop()` — публичный
   «runner API» с документацией вместо `friend class CScenario*Manager` и прямых записей в
@@ -512,22 +513,23 @@ public:
     bool Has(std::string_view Key) const;
     void Clear();                                  // Stop() сценария
     void SetClientMask(int64_t ClientMask);        // состав изменился: дверь догоняет
-    size_t GetCount() const;
+    bool IsEmpty() const;                          // дверей нет — маску можно не считать
 private:
-    std::map<std::string, std::unique_ptr<CEntityScenarioDoor>, std::less<>> m_vDoors;
+    std::map<std::string, std::unique_ptr<CEntityScenarioDoor>, std::less<>> m_DoorsByKey;
     int64_t m_ClientMask = 0;
 };
 ```
 
-- карта одна и лежит в `ScenarioBase` (`m_vDoors`), поэтому `Player/Group/World`-сценарии
+- карта одна и лежит в `ScenarioBase` (`m_Doors`), поэтому `Player/Group/World`-сценарии
   больше не держат по своей копии;
 - `ScenarioBase::CreateDoor/RemoveDoor/HasDoor` — единственный публичный вход, маску
   сценарий подставляет сам;
-- в `ScenarioBase::Tick()` перед шагами идёт `m_vDoors.SetClientMask(GetClientsMask())`:
+- в `ScenarioBase::Tick()` перед шагами идёт `m_Doors.SetClientMask(GetClientsMask())`
+  (только когда двери вообще есть, см. §12.4):
   игрок вошёл в группу — дверь стала ему видна и солидна, вышел — перестала. Учебник
   проходит ту же строку, просто его маска не меняется, и вызов ничего не делает
   (`SetClientMask` сравнивает маску и выходит);
-- `ScenarioBase::Stop()` вызывает `m_vDoors.Clear()`: после сценария на карте не остаётся
+- `ScenarioBase::Stop()` вызывает `m_Doors.Clear()`: после сценария на карте не остаётся
   ни сущностей, ни тайлов.
 
 ### 8.4. Тайлы коллизии убирает сама дверь
@@ -822,4 +824,97 @@ grep -rn "ForEachClientID\|GetPlayers() const override\|GetClientsMask() const o
 grep -rn "const std::vector<CPlayer\*>& vpPlayers" src/game/server/core/scenarios/impl
 # один источник правды для состояния квеста
 grep -rn "IsQuestInState" src/game/server/core/scenarios/impl/components
+```
+
+## 12. Универсальные компоненты и пресеты (раунд 8)
+
+### 12.1. Одно поведение — один класс
+
+После §10 все компоненты уже работали в любом виде сценария, но legacy-имена из
+dungeon/world-blueprint-ов оставались отдельными классами с копией логики, а четыре «гейта»
+повторяли один и тот же каркас. Теперь действует правило: **поведение пишется один раз,
+legacy-имя — это пресет универсального класса**, который меняет только имя в JSON (и, если
+надо, пару значений по умолчанию).
+
+| legacy `type` | универсальный компонент | отличие |
+| --- | --- | --- |
+| `dungeon_door_control` | `universal_door_control` | нет |
+| `world_group_lives` | `set_group_lives` | нет |
+| `dungeon_complete` | `world_complete` | без звука и наград (как было) |
+| `quest_condition` | `dynamic_condition` | пресет `quest_state`, `step = -1`, тихий прогресс |
+
+`dungeon_complete` больше не «второй завершающий компонент», а `class DungeonCompleteComponent
+final : public WorldCompleteComponent` с выключенными эффектами; `quest_condition` — это
+`class ScenarioQuestConditionComponent final : public ScenarioDynamicConditionComponent`,
+конструктор которого дописывает в JSON пресет (`condition_type = quest_state`) и передаёт его
+общему конструктору. Ни одна строка условий не дублируется.
+
+### 12.2. Единый интерфейс гейта
+
+`PlayerAwareComponent` и `ConditionBranchComponent` теперь дают всё, что нужно условию, чтобы
+не повторять каркас:
+
+| Что | Где | Зачем |
+| --- | --- | --- |
+| `GetParticipants()` → `ScenarioParticipants` | `PlayerAwareComponent` | обход без аллокаций: `ForEach`, `Count`, `CountIf`, `Any`, `All`, `None` |
+| `MatchesParticipants(Pred)` | `PlayerAwareComponent` | сразу учитывает `entire_group` (§12.3) |
+| `BroadcastToParticipants(priority, fmt, ...)` | `PlayerAwareComponent` | одна строка на участника, формат `{}` как у сервера |
+| `IsCharacterNear(...)` | `PlayerAwareComponent` | общая проверка «персонаж в радиусе» для зон и точек захвата |
+| `BroadcastObjective(fmt, ...)` | `ConditionBranchComponent` | та же строка + ` Time left: Ns`, если у гейта есть `timeout` |
+| таймер гейта | `ConditionBranchComponent` | `OnStartImpl()` у базы `final`: забыть `StartBranchTimer()` больше нельзя |
+
+Отсюда: `dynamic_condition`, `condition_movement`, `quest_condition` и
+`dungeon_activate_point` отличаются только предикатом и текстом, а не каркасом. Проверки
+квеста, «все/любой участник», «N из M в зоне» и текст с таймером написаны один раз.
+
+### 12.3. Общие поля шага и компонента
+
+`entire_group` переехал в `StepComponent::InitCommonFields()`, рядом с `execution_time` и
+`next_step_id`: это свойство не гейта, а любого компонента, который проверяет участников, и
+теперь оно читается в одном месте.
+
+`ScenarioBase` хранит blueprint: `SetBlueprint(json)` в конструкторе вида и
+`OnSetupScenario()` по умолчанию вызывает `SetupFromBlueprint(m_Blueprint)`. Из
+`CDungeonScenario`, `CWorldScenario` и `CUniversalScenario` ушли поле `m_JsonData` и метод
+`OnSetupScenario()` — три копии одного и того же кода больше нет.
+
+### 12.4. Мёртвый код и читаемость
+
+- `ConditionPriority` / `m_Priority` удалены: значение всегда было `CONDITION_AND_TIMER`,
+  ветка «условие ИЛИ таймер» недостижима. Правило сформулировано в одном месте —
+  `delay` это *дополнительное* требование, а не альтернатива (`ScenarioStep::IsCompleted()`);
+- `ScenarioBase::Tick()` не считает маску участников, если у сценария нет дверей
+  (`m_Doors.IsEmpty()`), — самый частый случай;
+- `ForEachScenarioClientID` удалён: все трансляции идут через `BroadcastToParticipants`, и у
+  компонента остался один способ дойти до игрока;
+- имена приведены к одному правилу (`m_Value`, `m_pScenario`, `m_vMarkers`, `...ID`):
+  `m_vDoors` → `m_Doors`, карта дверей → `m_DoorsByKey`, `m_bIsFinished` → `m_Finished`,
+  `m_GroupSpawnPos` → `m_SpawnPos`, `m_MsgInfo` → `m_Message`, `m_DelayTick` → `m_DelayTicks`,
+  `m_Action` (текст) → `m_ActionText`; в `scenario_base_group.cpp` убраны два поиска по
+  множеству на один `insert`.
+
+### 12.5. Совместимость
+
+- 26 JSON-имён и все поля прежние; `tutorial_data.json`, `dungeon_data.json` и world-blueprint-ы
+  читаются без изменений;
+- поведение шагов, таймаутов, ветвлений, дверей, жизней, наград и завершения не изменилось;
+  тексты objective-строк совпадают байт-в-байт (суффикс ` Time left: {}s` дописывается к
+  формату, а не к результату);
+- `dungeon_complete` по-прежнему завершает сценарий без звука и наград;
+- единственное наблюдаемое изменение — `quest_condition` принимает те же необязательные поля,
+  что и `dynamic_condition` (`invert`, `show_progress`, `check_once`), которых у него раньше
+  не было.
+
+### 12.6. Что проверить
+
+```bash
+# пресеты: ни одного второго "завершающего" или "квестового" класса с логикой
+grep -n "class DungeonCompleteComponent\|class ScenarioQuestConditionComponent" -A 12 \
+  src/game/server/core/scenarios/impl/components/*.h
+# единый интерфейс гейта
+grep -rn "MatchesParticipants\|BroadcastObjective\|IsCharacterNear" src/game/server/core/scenarios/impl/components
+# blueprint живёт в базе
+grep -rn "m_JsonData\|SetBlueprint" src/game/server/core/scenarios
+# мёртвый приоритет условия не вернулся
+grep -rn "ConditionPriority\|CONDITION_OR_TIMER" src/ || echo "ok"
 ```

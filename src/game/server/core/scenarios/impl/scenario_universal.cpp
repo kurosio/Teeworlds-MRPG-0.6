@@ -6,8 +6,3 @@ bool CUniversalScenario::OnStopConditions()
 {
 	return PlayerScenarioBase::OnStopConditions() || !GS()->GetPlayerChar(m_ClientID);
 }
-
-void CUniversalScenario::OnSetupScenario()
-{
-	SetupFromBlueprint(m_JsonData);
-}

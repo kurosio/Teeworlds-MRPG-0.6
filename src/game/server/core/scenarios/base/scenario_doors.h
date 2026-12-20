@@ -40,10 +40,12 @@ public:
 	//! Keeps the doors in sync with the participants (no-op for an unchanged mask).
 	void SetClientMask(int64_t ClientMask);
 
-	size_t GetCount() const { return m_vDoors.size(); }
+	//! True when the scenario has no door right now (the common case for most steps).
+	bool IsEmpty() const { return m_DoorsByKey.empty(); }
 
 private:
-	std::map<std::string, std::unique_ptr<CEntityScenarioDoor>, std::less<>> m_vDoors;
+	//! Blueprint `key` to door; `std::less<>` keeps the lookup on a string_view.
+	std::map<std::string, std::unique_ptr<CEntityScenarioDoor>, std::less<>> m_DoorsByKey;
 	int64_t m_ClientMask = 0;
 };
 

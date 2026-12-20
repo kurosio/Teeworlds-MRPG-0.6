@@ -11,7 +11,7 @@
 #include <utility>
 
 ScenarioStep::ScenarioStep(StepId ID, std::string Message, int DelayTicks)
-	: m_ID(std::move(ID)), m_MsgInfo(std::move(Message)), m_DelayTick(DelayTicks)
+	: m_ID(std::move(ID)), m_Message(std::move(Message)), m_DelayTicks(DelayTicks)
 {
 }
 
@@ -109,24 +109,21 @@ bool ScenarioStep::IsConditionMet() const
 
 bool ScenarioStep::IsTimerElapsed() const
 {
-	// no `delay` in the blueprint: the timer only exists for "condition OR timer" steps
-	if(m_DelayTick < 0)
-		return m_Priority == ConditionPriority::CONDITION_OR_TIMER;
+	if(m_DelayTicks < 0)
+		return false;
 
 	const IServer* pServer = m_pScenario ? m_pScenario->Server() : nullptr;
 	const int CurrentTick = pServer ? pServer->Tick() : 0;
-	return (CurrentTick - m_StartTick) >= m_DelayTick;
+	return (CurrentTick - m_StartTick) >= m_DelayTicks;
 }
 
 bool ScenarioStep::IsCompleted() const
 {
-	const bool ConditionMet = IsConditionMet();
+	if(!IsConditionMet())
+		return false;
 
-	if(m_Priority == ConditionPriority::CONDITION_OR_TIMER)
-		return ConditionMet || IsTimerElapsed();
-
-	// "condition AND timer": the delay is only an additional requirement when one is set
-	return ConditionMet && (m_DelayTick < 0 || IsTimerElapsed());
+	// the delay is only an additional requirement, and only when the blueprint sets one
+	return m_DelayTicks < 0 || IsTimerElapsed();
 }
 
 std::optional<StepId> ScenarioStep::GetBranchTarget() const
@@ -142,7 +139,7 @@ std::optional<StepId> ScenarioStep::GetBranchTarget() const
 
 void ScenarioStep::BroadcastMessage() const
 {
-	if(m_MsgInfo.empty() || !m_pScenario || !m_pScenario->IsSecondBoundary())
+	if(m_Message.empty() || !m_pScenario || !m_pScenario->IsSecondBoundary())
 		return;
 
 	CGS* pGS = m_pScenario->GS();
@@ -151,7 +148,7 @@ void ScenarioStep::BroadcastMessage() const
 		return;
 
 	const int TickSpeed = pServer->TickSpeed();
-	const auto& Message = m_MsgInfo;
+	const auto& Message = m_Message;
 	m_pScenario->ForEachClientID([pGS, TickSpeed, &Message](int ClientID)
 	{
 		pGS->Broadcast(ClientID, BroadcastPriority::GameHighlight, TickSpeed, Message.c_str());

@@ -5,16 +5,6 @@
 
 #include <game/server/core/scenarios/base/component_registry.h>
 
-CWorldScenario::CWorldScenario(const nlohmann::json& jsonData)
-	: WorldScenarioBase(), m_JsonData(jsonData)
-{
-}
-
-void CWorldScenario::OnSetupScenario()
-{
-	SetupFromBlueprint(m_JsonData);
-}
-
 void CWorldScenario::OnScenarioStart()
 {
 	m_EventListener.Init(this, IEventListener::CharacterDeath);

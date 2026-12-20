@@ -6,6 +6,7 @@
 #include <game/server/gamecontext.h>
 #include <game/server/player.h>
 
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -18,8 +19,10 @@
  * when the step continues"). Both files are organised by kind of component, not by one file
  * per component, and default.cpp registers a new class with a single line.
  *
- *  - PlayerAwareComponent    — participants of any scenario kind (player, group, world);
- *  - ConditionBranchComponent — the same, plus pass_step_id / timeout / fail_step_id.
+ *  - PlayerAwareComponent     — participants of any scenario kind (player, group, world),
+ *                               `entire_group`, broadcasts, zone checks;
+ *  - ConditionBranchComponent — the same, plus pass_step_id / timeout / fail_step_id, with the
+ *                               timer armed by the base.
  */
 
 /**
@@ -91,6 +94,10 @@ public:
 	template<typename P>
 	bool Any(P&& Pred) const { return CountIf(std::forward<P>(Pred)) > 0; }
 
+	//! True when no participant satisfies `Pred` (also true without participants).
+	template<typename P>
+	bool None(P&& Pred) const { return CountIf(std::forward<P>(Pred)) == 0; }
+
 	//! True when every participant satisfies `Pred` (false without participants).
 	template<typename P>
 	bool All(P&& Pred) const
@@ -145,12 +152,57 @@ protected:
 		GetParticipants().ForEach(std::forward<F>(Func));
 	}
 
-	//! Visits the client ids of the participants (for broadcasts that do not need a player).
-	template<typename F>
-	void ForEachScenarioClientID(F&& Func) const
+	/**
+	 * @brief True when the participants satisfy `Pred` the way the component was configured.
+	 *
+	 * `entire_group: false` (the default) means "at least one participant", `true` means
+	 * "every participant". An empty participant set never satisfies anything: a gate must not
+	 * open just because nobody is there yet.
+	 */
+	template<typename P>
+	bool MatchesParticipants(const ScenarioParticipants& Participants, P Pred) const
 	{
-		if(const ScenarioBase* pScenario = Scenario())
-			pScenario->ForEachClientID(Func);
+		if(Participants.Empty())
+			return false;
+
+		return m_EntireGroup ? Participants.All(Pred) : Participants.Any(Pred);
+	}
+
+	//! MatchesParticipants() for a component that needs the participants once.
+	template<typename P>
+	bool MatchesParticipants(P Pred) const
+	{
+		return MatchesParticipants(GetParticipants(), Pred);
+	}
+
+	/**
+	 * @brief One broadcast line per participant.
+	 *
+	 * The arguments keep the usual `{}` syntax of the server, so a component writes the same
+	 * format string for one player and for a group. The priority decides where the line shows
+	 * up (objective text, alert, title); it lasts one second, which is exactly the refresh
+	 * rate of a per-second objective.
+	 */
+	template<typename... Args>
+	void BroadcastToParticipants(BroadcastPriority Priority, const char* pText, const Args&... args) const
+	{
+		CGS* pGS = GS();
+		const IServer* pServer = Server();
+		if(!pGS || !pServer)
+			return;
+
+		const int Time = pServer->TickSpeed();
+		ForEachScenarioPlayer([pGS, Time, Priority, pText, &args...](CPlayer* pPlayer)
+		{
+			pGS->Broadcast(pPlayer->GetCID(), Priority, Time, pText, args...);
+		});
+	}
+
+	//! Whether the participant's character stands within `Radius` of `Position`.
+	static bool IsCharacterNear(const CPlayer* pPlayer, vec2 Position, float Radius)
+	{
+		const auto* pChr = pPlayer ? pPlayer->GetCharacter() : nullptr;
+		return pChr && distance(pChr->GetPos(), Position) < Radius;
 	}
 };
 
@@ -170,21 +222,22 @@ protected:
  * | `timeout`      | seconds before the gate gives up (default: wait forever)        |
  * | `fail_step_id` | step to jump to when the timeout expires (default: next step)    |
  *
- * A concrete gate writes only the condition itself:
+ * The timer is armed by the base, so a gate writes only its condition and its tick:
  * @code
- * class ScenarioQuestConditionComponent final : public ConditionBranchComponent
+ * class ScenarioMovementConditionComponent final : public ConditionBranchComponent
  * {
  * protected:
  *     bool EvaluateCondition(const ScenarioParticipants& Participants) const override;
  *
  * private:
- *     void OnStartImpl() override { StartBranchTimer(); }
  *     void OnActiveImpl() override { TickBranch(GetParticipants()); }
  * };
  * @endcode
  *
  * The participants are passed in, so one tick resolves them once and reuses the view for the
- * condition, the timeout and the progress text.
+ * condition, the timeout and the progress text. `entire_group` (see StepComponent) and
+ * BroadcastObjective() — the same line with the time left appended — complete the interface,
+ * so the gates of this file differ only in their condition text.
  */
 class ConditionBranchComponent : public PlayerAwareComponent
 {
@@ -232,6 +285,27 @@ protected:
 		return pServer && pServer->Tick() >= m_TimeoutTick;
 	}
 
+	/**
+	 * @brief Broadcasts the objective line of the gate, with the time left appended.
+	 *
+	 * A gate without a timeout shows the plain line, a timed gate adds " Time left: Ns" to
+	 * the very same text, so each gate writes its message once and never repeats the timer.
+	 */
+	template<typename... Args>
+	void BroadcastObjective(const char* pFormat, const Args&... args) const
+	{
+		const int SecondsLeft = GetTimeoutSecondsLeft();
+		if(SecondsLeft < 0)
+		{
+			BroadcastToParticipants(BroadcastPriority::GameWarning, pFormat, args...);
+			return;
+		}
+
+		// one formatting pass: the suffix is appended to the format, not to its result
+		const std::string TextFormat = std::string(pFormat) + " Time left: {}s";
+		BroadcastToParticipants(BroadcastPriority::GameWarning, TextFormat.c_str(), args..., SecondsLeft);
+	}
+
 	//! Ends the gate as passed, optionally jumping to `pass_step_id`.
 	void FinishPassed()
 	{
@@ -270,6 +344,10 @@ protected:
 
 		return false;
 	}
+
+private:
+	//! Being a gate means having a timer: the base arms it, so no gate can forget it.
+	void OnStartImpl() final { StartBranchTimer(); }
 };
 
 #endif

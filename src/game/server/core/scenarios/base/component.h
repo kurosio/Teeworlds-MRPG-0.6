@@ -100,7 +100,14 @@ public:
  *  - `Scenario()` returns the scenario the component was created for and is never null;
  *  - `GS()` / `Server()` shorten the two most used server calls;
  *  - `Finish()` marks the component done, `IsFinished()` is what the step runner polls;
- *  - `InitCommonFields()` must be called by the constructor, it reads the shared fields.
+ *  - `InitCommonFields()` must be called by the constructor, it reads the shared fields:
+ *    `execution_time`, `next_step_id`, `entire_group`.
+ *
+ * Naming inside the scenario code:
+ *  - `m_Value`, `m_Position` — state of the component or of the step;
+ *  - `m_pScenario`, `m_pGS` — pointers;
+ *  - `m_vMarkers`, `m_vComponents` — containers (vector, set, map);
+ *  - `...ID` — identifiers (`ClientID`, `ItemID`, `QuestID`); `StepId` is a type name.
  */
 class StepComponent : public IStepComponent
 {
@@ -110,9 +117,11 @@ class StepComponent : public IStepComponent
 
 protected:
 	ScenarioBase* m_pScenario {};
-	bool m_bIsFinished {};
+	bool m_Finished {};
 	std::optional<StepId> m_NextStepId {};
 	int m_ExecutionTimeTick {};
+	//! Optional `entire_group`: a component that checks participants knows who has to pass.
+	bool m_EntireGroup {};
 
 	// Out of line: this header only forward declares ScenarioBase (component.cpp defines them).
 	ScenarioBase* Scenario() const;
@@ -124,14 +133,15 @@ protected:
 	virtual void OnEndImpl() { }
 
 	//! Marks the component as done: the step runner may end it (and the step) from now on.
-	void Finish() { m_bIsFinished = true; }
+	void Finish() { m_Finished = true; }
 
 	/**
 	 * @brief Reads the fields every component shares.
 	 *
 	 * `execution_time` (ticks): delay the active phase; `next_step_id` (string): default
-	 * branch target. Both are optional, a blueprint without them behaves as before, and an
-	 * empty `next_step_id` means "no jump" — the same rule the gates use for their branches.
+	 * branch target; `entire_group` (bool): whether a participant check needs everyone or one.
+	 * All of them are optional, a blueprint without them behaves as before, and an empty
+	 * `next_step_id` means "no jump" — the same rule the gates use for their branches.
 	 */
 	void InitCommonFields(const nlohmann::json& j)
 	{
@@ -141,6 +151,8 @@ protected:
 
 		if(const auto NextStepId = j.value("next_step_id", std::string {}); !NextStepId.empty())
 			m_ConfiguredNextStepId = NextStepId;
+
+		m_EntireGroup = j.value("entire_group", false);
 	}
 
 public:
@@ -153,7 +165,7 @@ public:
 	{
 		m_ExecutionTimeTick = m_StartExecutionTimeTick;
 		m_NextStepId = m_ConfiguredNextStepId;
-		m_bIsFinished = false;
+		m_Finished = false;
 		OnStartImpl();
 	}
 
@@ -178,7 +190,7 @@ public:
 
 	bool IsFinished() const noexcept override
 	{
-		return m_ExecutionTimeTick <= 0 && m_bIsFinished;
+		return m_ExecutionTimeTick <= 0 && m_Finished;
 	}
 
 	std::optional<StepId> GetNextStepId() const override

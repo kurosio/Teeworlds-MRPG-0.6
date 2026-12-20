@@ -115,12 +115,15 @@ inline bool IsQuestInState(const CPlayer* pPlayer, int QuestID, EQuestConditionS
  * @param quest_id (int), quest_state (string), step (int), entire_group (bool): quest condition fields.
  * @param invert (bool): invert final result.
  *
+ * Not final on purpose: `quest_condition` is this gate preset to `quest_state` (see the end of
+ * the file), so the two JSON names can never drift apart.
+ *
  * Dynamic branching (optional, see ConditionBranchComponent):
  * @param pass_step_id (string): jump here when the condition is satisfied.
  * @param timeout (int seconds): give up after N seconds (0 = wait forever).
  * @param fail_step_id (string): jump here on timeout.
  */
-class ScenarioDynamicConditionComponent final : public ConditionBranchComponent
+class ScenarioDynamicConditionComponent : public ConditionBranchComponent
 {
 	enum class EConditionType
 	{
@@ -155,7 +158,6 @@ class ScenarioDynamicConditionComponent final : public ConditionBranchComponent
 	int m_ItemID { 0 };
 	int m_QuestID { -1 };
 	int m_Step { 0 };
-	bool m_EntireGroup { false };
 	bool m_Invert { false };
 	bool m_ShowProgress { true };
 	bool m_CheckOnce { false };
@@ -260,33 +262,12 @@ class ScenarioDynamicConditionComponent final : public ConditionBranchComponent
 
 	bool EvaluateQuests(const ScenarioParticipants& Participants) const
 	{
-		if(m_QuestID <= 0 || Participants.Empty())
+		if(m_QuestID <= 0)
 			return false;
 
-		auto ReachedState = [this](CPlayer* pPlayer)
+		return MatchesParticipants(Participants, [this](CPlayer* pPlayer)
 		{
 			return IsQuestInState(pPlayer, m_QuestID, m_QuestState, m_Step);
-		};
-
-		return m_EntireGroup
-			? Participants.All(ReachedState)
-			: Participants.Any(ReachedState);
-	}
-
-	void AnnounceProgress() const
-	{
-		const int SecondsLeft = GetTimeoutSecondsLeft();
-		ForEachScenarioPlayer([this, SecondsLeft](CPlayer* pPlayer)
-		{
-			if(SecondsLeft >= 0)
-			{
-				GS()->Broadcast(pPlayer->GetCID(), BroadcastPriority::GameWarning, Server()->TickSpeed(),
-					"Objective: condition is not met yet. Time left: {}s", SecondsLeft);
-				return;
-			}
-
-			GS()->Broadcast(pPlayer->GetCID(), BroadcastPriority::GameWarning, Server()->TickSpeed(),
-				"Objective: condition is not met yet.");
 		});
 	}
 
@@ -318,7 +299,6 @@ public:
 		m_ItemID = j.value("item_id", 0);
 		m_QuestID = j.value("quest_id", -1);
 		m_Step = j.value("step", 0);
-		m_EntireGroup = j.value("entire_group", false);
 		m_Invert = j.value("invert", false);
 		m_ShowProgress = j.value("show_progress", true);
 		m_CheckOnce = j.value("check_once", false);
@@ -328,11 +308,6 @@ public:
 	static constexpr std::string_view Name = "dynamic_condition";
 
 private:
-	void OnStartImpl() override
-	{
-		StartBranchTimer();
-	}
-
 	void OnActiveImpl() override
 	{
 		const auto Participants = GetParticipants();
@@ -351,7 +326,7 @@ private:
 			return;
 
 		if(m_ShowProgress && Scenario()->IsSecondBoundary())
-			AnnounceProgress();
+			BroadcastObjective("Objective: condition is not met yet.");
 	}
 };
 
@@ -371,41 +346,21 @@ class ScenarioMovementConditionComponent final : public ConditionBranchComponent
 	static constexpr float ENTIRE_GROUP_RADIUS = 256.f;
 
 	vec2 m_Position {};
-	bool m_EntireGroup {};
-
-	static bool IsInside(CPlayer* pPlayer, vec2 Position, float Radius)
-	{
-		const auto* pChr = pPlayer ? pPlayer->GetCharacter() : nullptr;
-		return pChr && distance(pChr->GetPos(), Position) < Radius;
-	}
 
 	float GetZoneRadius() const
 	{
 		return m_EntireGroup ? ENTIRE_GROUP_RADIUS : ANY_PLAYER_RADIUS;
 	}
 
+	//! "1 of 3 in the zone" line; the time left is appended by the gate base.
 	void AnnounceProgress(const ScenarioParticipants& Participants) const
 	{
-		const float Radius = ENTIRE_GROUP_RADIUS;
-		const int InZone = Participants.CountIf([this, Radius](CPlayer* pPlayer)
+		const int InZone = Participants.CountIf([this](CPlayer* pPlayer)
 		{
-			return IsInside(pPlayer, m_Position, Radius);
+			return IsCharacterNear(pPlayer, m_Position, ENTIRE_GROUP_RADIUS);
 		});
-		const int Total = Participants.Count();
-		const int SecondsLeft = GetTimeoutSecondsLeft();
 
-		ForEachScenarioPlayer([this, InZone, Total, SecondsLeft](CPlayer* pPlayer)
-		{
-			if(SecondsLeft >= 0)
-			{
-				GS()->Broadcast(pPlayer->GetCID(), BroadcastPriority::GameWarning, Server()->TickSpeed(),
-					"Move to the designated area! ({}/{}) Time left: {}s", InZone, Total, SecondsLeft);
-				return;
-			}
-
-			GS()->Broadcast(pPlayer->GetCID(), BroadcastPriority::GameWarning, Server()->TickSpeed(),
-				"Move to the designated area! ({}/{})", InZone, Total);
-		});
+		BroadcastObjective("Move to the designated area! ({}/{})", InZone, Participants.Count());
 	}
 
 public:
@@ -414,7 +369,6 @@ public:
 		InitCommonFields(j);
 		InitBranchFields(j);
 		m_Position = j.value("position", vec2 {});
-		m_EntireGroup = j.value("entire_group", false);
 	}
 
 	//! JSON `type` of this component in a scenario blueprint.
@@ -424,22 +378,13 @@ protected:
 	bool EvaluateCondition(const ScenarioParticipants& Participants) const override
 	{
 		const float Radius = GetZoneRadius();
-		auto IsInsideZone = [this, Radius](CPlayer* pPlayer)
+		return MatchesParticipants(Participants, [this, Radius](CPlayer* pPlayer)
 		{
-			return IsInside(pPlayer, m_Position, Radius);
-		};
-
-		return m_EntireGroup
-			? Participants.All(IsInsideZone)
-			: Participants.Any(IsInsideZone);
+			return IsCharacterNear(pPlayer, m_Position, Radius);
+		});
 	}
 
 private:
-	void OnStartImpl() override
-	{
-		StartBranchTimer();
-	}
-
 	void OnActiveImpl() override
 	{
 		const auto Participants = GetParticipants();
@@ -459,60 +404,43 @@ private:
 
 /**
  * @class ScenarioQuestConditionComponent
- * @brief Waits until a quest reaches a given state for scenario participants.
+ * @brief The quest gate: `dynamic_condition` preset to `quest_state`.
  *
- * JSON fields:
- * @param quest_id (int), condition (string: accepted/finished/step_finished), step (int), entire_group (bool).
+ * The two JSON names differ only in their defaults, so they share one implementation:
  *
- * Dynamic branching (optional): pass_step_id, timeout, fail_step_id.
+ * | field           | `quest_condition`              | `dynamic_condition`    |
+ * | --------------- | ------------------------------ | ---------------------- |
+ * | condition type  | always `quest_state`           | `condition_type` field |
+ * | `step`          | -1                             | 0                      |
+ * | `show_progress` | false (silent unless it is set) | true                   |
+ *
+ * `quest_id`, `entire_group`, `invert`, `check_once`, `pass_step_id`, `timeout` and
+ * `fail_step_id` work exactly as in the universal gate.
  */
-class ScenarioQuestConditionComponent final : public ConditionBranchComponent
+class ScenarioQuestConditionComponent final : public ScenarioDynamicConditionComponent
 {
-	int m_QuestID {};
-	int m_Step {};
-	EQuestConditionState m_Condition { EQuestConditionState::Accepted };
-	bool m_EntireGroup {};
+	//! The blueprint with the preset fields applied, so the shared constructor reads them.
+	static nlohmann::json MakePresetJson(const nlohmann::json& j)
+	{
+		nlohmann::json Preset = j;
+		Preset["condition_type"] = "quest_state";
+
+		if(!Preset.contains("step"))
+			Preset["step"] = -1;
+
+		// this gate used to be silent; a blueprint may still ask for the progress line
+		if(!Preset.contains("show_progress"))
+			Preset["show_progress"] = false;
+
+		return Preset;
+	}
 
 public:
 	explicit ScenarioQuestConditionComponent(const nlohmann::json& j)
-	{
-		InitCommonFields(j);
-		InitBranchFields(j);
-		m_QuestID = j.value("quest_id", -1);
-		m_Step = j.value("step", -1);
-		m_EntireGroup = j.value("entire_group", false);
-		m_Condition = ParseQuestConditionState(j.value("condition", "accepted"));
-	}
+		: ScenarioDynamicConditionComponent(MakePresetJson(j)) { }
 
 	//! JSON `type` of this component in a scenario blueprint.
 	static constexpr std::string_view Name = "quest_condition";
-
-protected:
-	bool EvaluateCondition(const ScenarioParticipants& Participants) const override
-	{
-		if(m_QuestID <= 0 || Participants.Empty())
-			return false;
-
-		auto ReachedState = [this](CPlayer* pPlayer)
-		{
-			return IsQuestInState(pPlayer, m_QuestID, m_Condition, m_Step);
-		};
-
-		return m_EntireGroup
-			? Participants.All(ReachedState)
-			: Participants.Any(ReachedState);
-	}
-
-private:
-	void OnStartImpl() override
-	{
-		StartBranchTimer();
-	}
-
-	void OnActiveImpl() override
-	{
-		TickBranch(GetParticipants());
-	}
 };
 
 // -------------------------------------------------------
@@ -593,11 +521,7 @@ private:
 		if(m_Hidden || !Scenario()->IsSecondBoundary())
 			return;
 
-		ForEachScenarioPlayer([this](CPlayer* pPlayer)
-		{
-			GS()->Broadcast(pPlayer->GetCID(), BroadcastPriority::GameAlert, Server()->TickSpeed(),
-				"Objective: Write in the chat '{}'", m_ChatCode);
-		});
+		BroadcastToParticipants(BroadcastPriority::GameAlert, "Objective: Write in the chat '{}'", m_ChatCode);
 	}
 
 	void OnPlayerChat(CPlayer* pFrom, const char* pMessage) override
@@ -653,20 +577,18 @@ private:
 		if(m_ItemID < 0)
 			return;
 
+		const auto Participants = GetParticipants();
+
+		// nobody to check yet: the step must not complete on an empty participant set
+		if(Participants.Empty())
+			return;
+
 		const bool ShowProgress = m_ShowProgress && Scenario()->IsSecondBoundary();
-		bool AnyParticipant = false;
-		bool EveryParticipantReady = true;
-
-		ForEachScenarioPlayer([this, ShowProgress, &AnyParticipant, &EveryParticipantReady](CPlayer* pPlayer)
+		const bool EveryParticipantReady = Participants.All([this, ShowProgress](CPlayer* pPlayer)
 		{
-			AnyParticipant = true;
-
 			const auto* pItem = pPlayer->GetItem(m_ItemID);
 			if(!pItem)
-			{
-				EveryParticipantReady = false;
-				return;
-			}
+				return false;
 
 			if(ShowProgress)
 			{
@@ -674,12 +596,10 @@ private:
 					"Objective: to get {} ({} of {}).", pItem->Info()->GetName(), pItem->GetValue(), m_Required);
 			}
 
-			if(pItem->GetValue() < m_Required)
-				EveryParticipantReady = false;
+			return pItem->GetValue() >= m_Required;
 		});
 
-		// nobody to check yet: the step must not complete on an empty participant set
-		if(!AnyParticipant || !EveryParticipantReady)
+		if(!EveryParticipantReady)
 			return;
 
 		if(m_Remove)

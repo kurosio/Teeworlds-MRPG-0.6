@@ -71,8 +71,10 @@ private:
 	StepId m_StartStepId {};
 	StepId m_CurrentStepId {};
 	bool m_Running {};
+	//! Blueprint the scenario is built from; the default OnSetupScenario() parses it.
+	nlohmann::json m_Blueprint {};
 	//! Doors of the scenario, keyed by the blueprint key; they outlive the step that created them.
-	ScenarioDoors m_vDoors;
+	ScenarioDoors m_Doors;
 
 	// --- state every scenario kind shares (a step component may read/write all of it) ---
 	int m_Lives {};
@@ -85,8 +87,14 @@ private:
 protected:
 	// --- hooks for the scenario kinds --------------------------------------------------
 
-	//! Builds the steps; called once by Start(). The default parses the blueprint.
-	virtual void OnSetupScenario() { }
+	/**
+	 * @brief Builds the steps; called once by Start().
+	 *
+	 * The default parses the blueprint the scenario was constructed with, so a scenario class
+	 * that is defined by its JSON has nothing to override. A kind that builds steps by hand
+	 * overrides this and ignores the blueprint.
+	 */
+	virtual void OnSetupScenario() { SetupFromBlueprint(m_Blueprint); }
 	virtual void OnScenarioStart() { }
 	virtual void OnScenarioEnd() { }
 	//! Runs when a component completes the scenario (dungeon: the mode awards the group).
@@ -95,6 +103,14 @@ protected:
 	virtual bool OnPauseConditions() { return false; }
 	//! The scenario has nobody left to run for (default: never).
 	virtual bool OnStopConditions() { return false; }
+
+	/**
+	 * @brief Stores the blueprint this scenario is built from.
+	 *
+	 * Called by the constructor of a concrete scenario (every kind reads the same blueprint
+	 * shape), so the JSON travels with the scenario instead of with each class.
+	 */
+	void SetBlueprint(const nlohmann::json& Blueprint) { m_Blueprint = Blueprint; }
 
 	/**
 	 * @brief Registers every step of a blueprint and picks its first step as the start one.
@@ -152,7 +168,7 @@ public:
 	bool CreateDoor(const std::string& Key, vec2 Position);
 	//! Removes the door created under the key; does nothing when there is none.
 	bool RemoveDoor(std::string_view Key);
-	bool HasDoor(std::string_view Key) const { return m_vDoors.Has(Key); }
+	bool HasDoor(std::string_view Key) const { return m_Doors.Has(Key); }
 
 	// --- scenario state: the same for a single player, a group and a world ---------------
 

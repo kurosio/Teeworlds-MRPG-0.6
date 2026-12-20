@@ -6,18 +6,15 @@
 /**
  * @brief Group scenario owned by the dungeon mode.
  *
- * Holds the blueprint only: doors, objectives and every other step effect belong to the
- * scenario base and the shared components, so the dungeon kind has nothing to maintain.
+ * Registers its blueprint and nothing else: the steps come from the base class, and doors,
+ * objectives and every other step effect belong to the shared components.
  */
 class CDungeonScenario final : public GroupScenarioBase
 {
-	nlohmann::json m_JsonData {};
-
 public:
-	explicit CDungeonScenario(const nlohmann::json& jsonData) : m_JsonData(jsonData) { }
+	explicit CDungeonScenario(const nlohmann::json& Blueprint) { SetBlueprint(Blueprint); }
 
 protected:
-	void OnSetupScenario() override;
 	//! "Completed" means finished for the dungeon mode: it stops the run and awards the group.
 	void OnScenarioComplete() override;
 };

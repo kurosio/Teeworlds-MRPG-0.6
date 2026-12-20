@@ -186,17 +186,13 @@ public:
 private:
 	void OnActiveImpl() override
 	{
-		bool AllReady = true;
-		ForEachScenarioPlayer([&AllReady](CPlayer* pPlayer)
-		{
-			if(!pPlayer->GetCharacter())
-				AllReady = false;
-		});
+		const auto Participants = GetParticipants();
 
-		if(!AllReady)
+		// a participant that is still spawning would be left behind: wait for him
+		if(Participants.Any([](CPlayer* pPlayer) { return pPlayer->GetCharacter() == nullptr; }))
 			return;
 
-		ForEachScenarioPlayer([this](CPlayer* pPlayer)
+		Participants.ForEach([this](CPlayer* pPlayer)
 		{
 			if(auto* pChr = pPlayer->GetCharacter())
 				pChr->ChangePosition(m_NewPos);
@@ -505,13 +501,13 @@ private:
 class ScenarioGroupSpawnComponent final : public PlayerAwareComponent
 {
 	bool m_EnableSpawn {};
-	vec2 m_GroupSpawnPos {};
+	vec2 m_SpawnPos {};
 
 public:
 	explicit ScenarioGroupSpawnComponent(const nlohmann::json& j)
 	{
 		InitCommonFields(j);
-		m_GroupSpawnPos = j.value("position", vec2 {});
+		m_SpawnPos = j.value("position", vec2 {});
 		m_EnableSpawn = j.value("enable_spawn", true);
 	}
 
@@ -522,7 +518,7 @@ private:
 	void OnStartImpl() override
 	{
 		if(m_EnableSpawn)
-			Scenario()->SetSpawnPos(m_GroupSpawnPos);
+			Scenario()->SetSpawnPos(m_SpawnPos);
 		else
 			Scenario()->ResetSpawnPos();
 
@@ -548,45 +544,27 @@ public:
 };
 
 /**
- * @class DungeonCompleteComponent
- * @brief Completes the scenario under the legacy dungeon name.
- *
- * The scenario decides what "completed" means: the dungeon kind finishes the run and awards
- * the group, any other kind just ends. Same code, every scenario kind.
- */
-class DungeonCompleteComponent final : public PlayerAwareComponent
-{
-public:
-	explicit DungeonCompleteComponent(const nlohmann::json& j)
-	{
-		InitCommonFields(j);
-	}
-
-	//! JSON `type` of this component in a scenario blueprint.
-	static constexpr std::string_view Name = "dungeon_complete";
-
-private:
-	void OnStartImpl() override
-	{
-		Scenario()->CompleteScenario();
-		Finish();
-	}
-};
-
-/**
  * @class WorldCompleteComponent
  * @brief Ends the scenario, plays the completion sound and hands out the rewards.
  *
  * Rewards come from the context that started the scenario (see ScenarioBase::RewardEntry),
  * so a scenario without rewards completes without them. Works in every scenario kind: the
- * scenario itself decides what completing means.
+ * scenario itself decides what completing means (`OnScenarioComplete()`: the dungeon mode
+ * finishes the run and awards the group, every other kind just ends).
+ *
+ * The legacy dungeon name is the same class without the presentation extras, see
+ * DungeonCompleteComponent below.
  *
  * JSON fields: successful (bool, default true).
  */
-class WorldCompleteComponent final : public PlayerAwareComponent
+class WorldCompleteComponent : public PlayerAwareComponent
 {
-	bool m_Successful {};
+protected:
+	bool m_Successful { true };
+	//! Legacy names complete the scenario silently (no sound, no rewards).
+	bool m_CompletionEffects { true };
 
+private:
 	void GiveRewards(CPlayer* pPlayer) const
 	{
 		for(const auto& Reward : Scenario()->GetCompletionRewards())
@@ -613,18 +591,41 @@ public:
 private:
 	void OnStartImpl() override
 	{
-		const int SoundId = m_Successful ? SOUND_GAME_DONE : SOUND_GAME_WANTED;
-		ForEachScenarioPlayer([this, SoundId](CPlayer* pPlayer)
+		if(m_CompletionEffects)
 		{
-			GS()->CreatePlayerSound(pPlayer->GetCID(), SoundId);
+			const int SoundId = m_Successful ? SOUND_GAME_DONE : SOUND_GAME_WANTED;
+			ForEachScenarioPlayer([this, SoundId](CPlayer* pPlayer)
+			{
+				GS()->CreatePlayerSound(pPlayer->GetCID(), SoundId);
 
-			if(m_Successful)
-				GiveRewards(pPlayer);
-		});
+				if(m_Successful)
+					GiveRewards(pPlayer);
+			});
+		}
 
 		Scenario()->CompleteScenario();
 		Finish();
 	}
+};
+
+/**
+ * @class DungeonCompleteComponent
+ * @brief Completes the scenario under the legacy dungeon name.
+ *
+ * The very same completion as world_complete, registered under the name the dungeon blueprints
+ * already use — and without the sound and the rewards, exactly as before, so an existing
+ * dungeon keeps its presentation and its reward flow (the mode awards the group itself).
+ */
+class DungeonCompleteComponent final : public WorldCompleteComponent
+{
+public:
+	explicit DungeonCompleteComponent(const nlohmann::json& j) : WorldCompleteComponent(j)
+	{
+		m_CompletionEffects = false;
+	}
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "dungeon_complete";
 };
 
 #endif

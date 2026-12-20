@@ -22,6 +22,10 @@ class IServer;
  *  - where the scenario goes next (a component branch, otherwise the next step in order).
  *
  * ScenarioBase only moves between steps; all per-step bookkeeping lives here.
+ *
+ * Timing rule, in one place: `delay` is an additional requirement, never an alternative. A
+ * step ends when its `completion_logic` is satisfied, and — if the blueprint sets a delay —
+ * not before that many ticks have passed.
  */
 class ScenarioStep
 {
@@ -32,7 +36,7 @@ public:
 
 	const StepId& GetID() const noexcept { return m_ID; }
 	//! Text broadcast to the participants once per second while the step runs.
-	const std::string& GetMessage() const noexcept { return m_MsgInfo; }
+	const std::string& GetMessage() const noexcept { return m_Message; }
 	size_t GetComponentCount() const noexcept { return m_vComponents.size(); }
 	StepCompletionLogic GetCompletionLogic() const noexcept { return m_CompletionLogic; }
 	bool IsSequential() const noexcept { return m_CompletionLogic == StepCompletionLogic::SEQUENTIAL; }
@@ -94,9 +98,9 @@ private:
 	StepId m_ID {};
 	std::vector<std::unique_ptr<IStepComponent>> m_vComponents {};
 	StepCompletionLogic m_CompletionLogic { StepCompletionLogic::ALL_OF };
-	ConditionPriority m_Priority { ConditionPriority::CONDITION_AND_TIMER };
-	std::string m_MsgInfo {};
-	int m_DelayTick { -1 };
+	std::string m_Message {};
+	//! `delay` of the blueprint in ticks, -1 when the step has no timer.
+	int m_DelayTicks { -1 };
 	int m_StartTick {};
 	size_t m_ActiveComponentIndex { 0 };
 };

@@ -4,13 +4,11 @@
 #include <scenarios/base/scenario_base.h>
 #include <scenarios/entities/item_pickup_objective.h>
 #include <scenarios/entities/shootmarker_objective.h>
-#include <scenarios/impl/scenario_dungeon.h>
 
 #include <game/server/core/balance/balance.h>
 #include <game/server/core/tools/event_listener.h>
 #include <game/server/gamecontext.h>
 #include <game/server/player.h>
-#include <game/server/worldmodes/dungeon/dungeon.h>
 
 #include "base.h"
 
@@ -69,10 +67,7 @@ public:
 private:
 	void AnnounceObjective() const
 	{
-		ForEachScenarioPlayer([this](CPlayer* pPlayer)
-		{
-			GS()->Broadcast(pPlayer->GetCID(), BroadcastPriority::GameAlert, Server()->TickSpeed(), "Shoot the targets!");
-		});
+		BroadcastToParticipants(BroadcastPriority::GameAlert, "Shoot the targets!");
 	}
 
 	void OnStartImpl() override
@@ -339,13 +334,9 @@ class ScenarioDefeatMobsComponent final : public PlayerAwareComponent, public IE
 	}
 
 	template<typename... Args>
-	void BroadcastObjective(const char* pFormat, Args&&... args) const
+	void BroadcastObjective(const char* pFormat, const Args&... args) const
 	{
-		ForEachScenarioPlayer([&](CPlayer* pPlayer)
-		{
-			GS()->Broadcast(pPlayer->GetCID(), BroadcastPriority::GameWarning, Server()->TickSpeed(),
-				pFormat, std::forward<Args>(args)...);
-		});
+		BroadcastToParticipants(BroadcastPriority::GameWarning, pFormat, args...);
 	}
 
 	void Reset()
@@ -509,25 +500,15 @@ class DungeonActivatePointComponent final : public PlayerAwareComponent
 	static constexpr int PROGRESS_UPDATES_PER_SECOND = 5;
 
 	vec2 m_Position {};
-	bool m_EntireGroup {};
 	int m_Duration {};
 	int m_TargetTick {};
 	int m_ActivationTick {};
-	std::string m_Action {};
-
-	static bool IsCapturing(const CPlayer* pPlayer, vec2 Position)
-	{
-		const auto* pChr = pPlayer ? pPlayer->GetCharacter() : nullptr;
-		return pChr && distance(pChr->GetPos(), Position) < CAPTURE_RADIUS;
-	}
+	std::string m_ActionText {};
 
 	template<typename... Args>
-	void Broadcast(const char* pFormat, Args&&... args) const
+	void Broadcast(const char* pFormat, const Args&... args) const
 	{
-		ForEachScenarioClientID([&](int ClientID)
-		{
-			GS()->Broadcast(ClientID, BroadcastPriority::TitleInformation, Server()->TickSpeed(), pFormat, std::forward<Args>(args)...);
-		});
+		BroadcastToParticipants(BroadcastPriority::TitleInformation, pFormat, args...);
 	}
 
 	void AnnounceCaptureProgress() const
@@ -541,19 +522,15 @@ class DungeonActivatePointComponent final : public PlayerAwareComponent
 		char aTimeFormat[32] {};
 		str_format(aTimeFormat, sizeof(aTimeFormat), "%d.%.2ds", SecLeft, CentiSecLeft);
 		const std::string ProgressBar = mystd::string::progressBar(100, static_cast<int>(Progress), 10, "\u25B0", "\u25B1");
-		Broadcast("{}\n< {~} > {~} - Action", m_Action, aTimeFormat, ProgressBar);
+		Broadcast("{}\n< {~} > {~} - Action", m_ActionText, aTimeFormat, ProgressBar);
 	}
 
 	bool IsConditionMet(const ScenarioParticipants& Participants) const
 	{
-		auto IsCapturingPlayer = [this](CPlayer* pPlayer)
+		return MatchesParticipants(Participants, [this](CPlayer* pPlayer)
 		{
-			return IsCapturing(pPlayer, m_Position);
-		};
-
-		return m_EntireGroup
-			? Participants.All(IsCapturingPlayer)
-			: Participants.Any(IsCapturingPlayer);
+			return IsCharacterNear(pPlayer, m_Position, CAPTURE_RADIUS);
+		});
 	}
 
 public:
@@ -561,9 +538,8 @@ public:
 	{
 		InitCommonFields(j);
 		m_Position = j.value("position", vec2 {});
-		m_EntireGroup = j.value("entire_group", false);
 		m_Duration = j.value("duration", 0);
-		m_Action = j.value("action_text", "Activating Point");
+		m_ActionText = j.value("action_text", "Activating Point");
 	}
 
 	//! JSON `type` of this component in a scenario blueprint.
