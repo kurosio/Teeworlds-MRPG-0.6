@@ -93,3 +93,51 @@ Keep the report short:
 - Not verified/Risks: only real blockers or remaining risks.
 
 No long reasoning transcript, repeated task description or token-usage commentary.
+
+## Strict no-regression workflow
+
+Treat every change as a potential regression risk. "No regressions" is a goal, not a guarantee; prove the affected behavior as far as the available tests and environment allow.
+
+Before editing:
+- Run `git status --short` and preserve all pre-existing changes.
+- Identify the exact behavior requested and its current implementation.
+- Trace only the affected call chain: declarations, callers, state ownership, persistence, network/API contracts and error paths.
+- Find existing tests and the narrowest applicable build/test command. Record the baseline result when practical.
+- If the baseline is already failing, distinguish pre-existing failures from failures introduced by the change.
+
+While editing:
+- Make the smallest complete change. Avoid unrelated cleanup, broad renames, formatting churn and speculative refactors.
+- Preserve public interfaces, config compatibility, database semantics, wire formats, tick behavior and existing gameplay rules unless the task explicitly changes them.
+- Update all affected call sites and add or adjust focused tests for changed behavior and important edge cases.
+- Do not silently change defaults, fallback behavior, retry behavior, ownership, threading or data lifetime.
+- Never hide a failure by weakening/removing an assertion, test, validation or error handling.
+
+Before finishing:
+- Run focused tests or checks first, then build the affected target. For C++ server code, build `mmoteeworlds_srv`; build `mmoteeworlds_relay` only if relay code or shared relay interfaces are touched.
+- For database changes, verify endpoint selection (Remote/Local), bound parameters, transaction behavior, callback thread/lifetime, cancellation and failure handling as applicable.
+- For protocol, serialization or synchronization changes, verify compatibility, bounds validation, duplicate handling and disconnect/reconnect behavior as applicable.
+- For scripts/configuration, run syntax checks and the narrowest safe execution/validation available. Do not execute deployment, migration or destructive commands merely as a test.
+- Inspect `git diff --check`, `git diff --stat` and targeted diffs. Confirm no unrelated files, generated artifacts, secrets or accidental submodule changes were included.
+- If runtime/integration checks require unavailable services, report them as not run; compilation alone is not runtime verification.
+- Never claim "no regressions" or "fully tested" unless the relevant checks actually support that statement. State remaining uncertainty briefly.
+
+## Token- and time-efficient verification
+
+- Do not run a full clean build after every small edit when an incremental target build validates the change.
+- Reuse the existing build directory and cached dependencies when safe; do not delete build caches or regenerate everything without a reason.
+- Run one targeted test/build command per validation stage; avoid repeating a successful command unless inputs changed or the result was inconclusive.
+- Capture concise output. On failure, inspect the first relevant error and its surrounding context instead of dumping the complete log.
+- Prefer existing test targets and scripts over creating new test infrastructure. Add a new test only when it protects meaningful changed behavior.
+- Do not perform benchmark runs for unrelated changes. For performance-sensitive code, compare a relevant baseline and changed implementation using the same workload when practical.
+- Parallelize only independent read-only work or independent tests that do not contend for shared build/database resources.
+- Do not spend tokens narrating searches, plans or routine commands. Explain only findings that affect implementation or verification.
+
+## Comment policy (strict)
+
+- New code must be self-explanatory and contain the minimum comments possible.
+- Add a comment only for a non-obvious invariant, externally imposed constraint, subtle lifetime/threading rule or workaround that would otherwise be easy to break.
+- Never add comments that paraphrase code, describe obvious control flow, announce a section or repeat a function name.
+- Prefer meaningful names and straightforward structure over explanatory comments.
+- Do not add TODO/FIXME comments unless explicitly requested or linked to a tracked issue.
+- Do not remove an existing comment unless it is demonstrably obsolete or incorrect.
+
