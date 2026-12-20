@@ -161,9 +161,9 @@ public:
 	/**
 	 * @brief Creates a door under the blueprint key, or replaces the existing one.
 	 *
-	 * The door is a wall of the world: it stops every character that reaches it and every
-	 * client sees it, so the same call serves a single-player scenario, a dungeon and a world
-	 * without a client mask. It stays until a step removes it or the scenario stops.
+	 * The door belongs to the scenario: it stops the participants (and the mobs of the scenario)
+	 * and only they see it, so two single-player scenarios on the same map stay independent. The
+	 * door stays until a step removes it or the scenario stops.
 	 */
 	bool CreateDoor(const std::string& Key, vec2 Position);
 	//! Removes the door created under the key; does nothing when there is none.

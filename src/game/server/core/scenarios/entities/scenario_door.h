@@ -6,34 +6,44 @@
 /**
  * @brief A door created by a scenario step.
  *
- * One class for every scenario kind, and one physical meaning: the door is part of the world,
- * like the doors of houses and of the dungeon entrance. It is solid for every character that
- * stands next to it — the participants, a player who walks past, a mob — and visible to every
- * client. Scoping the barrier to a client mask is what used to let a mob or a second player
- * walk through a door that existed for somebody else.
+ * One class for every scenario kind: the door belongs to the scenario that built it, so it
+ * stops the players of that scenario (and the mobs that belong to it) and nobody else — a
+ * player who runs his own single-player scenario in the same world walks through it, and a
+ * scenario never has to wait for a stranger.
  *
  * The shape comes from the map, not from the blueprint: from the given position the door scans
- * down to the next wall and blocks the whole segment, exactly like the other doors of the game
+ * up to the next wall and blocks the whole segment, exactly like the other doors of the game
  * (houses, dungeon entrance). A blueprint therefore only provides a position.
  *
- * Two scenarios may build a door on the same wall (the same step of two players on one map).
- * They are one wall: the collision map keeps a single door number per tile column, so such doors
- * share their tiles and a removed door hands the wall over to the one that still stands.
+ * Several doors may stand on one wall (the same step of two players whose scenarios are
+ * independent). The collision map keeps a single number per tile, so the tiles are named after
+ * the wall, not after the entity: every door of that wall writes the same number and only the
+ * doors that belong to a character put it into that character's hit set. A removed door hands
+ * the tiles over to the door that still stands.
  */
 class CEntityScenarioDoor final : public CEntity
 {
-	//! Puts the wall into the collision map; the entity id is the door number of its tiles.
-	void BuildCollision();
-	//! The door of another scenario in the same column, if one still stands.
+	int64_t m_ClientMask {};
+
+	//! The number of the wall in the collision map: one number for every door of that wall.
+	int WallNumber() const;
+	//! Writes the wall into the collision map with WallNumber().
+	void BuildCollision() const;
+	//! The door of another scenario in the same tile column, if one still stands.
 	CEntityScenarioDoor* FindDoorOnSameColumn();
+	//! True when this door stops the player: a participant, or a mob of the scenario.
+	static bool Blocks(const CPlayer* pPlayer, int64_t ClientMask);
 
 public:
-	CEntityScenarioDoor(CGameWorld* pGameWorld, vec2 Pos);
+	CEntityScenarioDoor(CGameWorld* pGameWorld, vec2 Pos, int64_t ClientMask);
 	~CEntityScenarioDoor() override;
 
-	//! Keeps every character that stands on the door segment from passing it.
+	//! Participants changed (a player joined or left): the door follows the new mask.
+	void SetClientMask(int64_t ClientMask) { m_ClientMask = ClientMask; }
+
+	//! Keeps the characters of the scenario from passing the door.
 	void Tick() override;
-	//! Sends the door laser to the client; every client sees the same door.
+	//! Sends the door laser to the clients of the scenario; the others do not see the door.
 	void Snap(int SnappingClient) override;
 };
 

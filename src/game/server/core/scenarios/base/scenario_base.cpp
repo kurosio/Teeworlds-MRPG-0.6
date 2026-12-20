@@ -44,7 +44,7 @@ bool ScenarioBase::CreateDoor(const std::string& Key, vec2 Position)
 	if(!pGS)
 		return false;
 
-	return m_Doors.Create(&pGS->m_World, Key, Position);
+	return m_Doors.Create(&pGS->m_World, Key, Position, GetClientsMask());
 }
 
 bool ScenarioBase::RemoveDoor(std::string_view Key)
@@ -211,6 +211,12 @@ void ScenarioBase::Tick()
 {
 	if(!m_Running || IsFinished())
 		return;
+
+	// participants can join or leave while the scenario runs; the doors follow them even while
+	// the steps are paused, so a door never stops the wrong players. Without doors there is
+	// nothing to sync, so the mask is not built at all (most steps never create one).
+	if(!m_Doors.IsEmpty())
+		m_Doors.SetClientMask(GetClientsMask());
 
 	if(OnStopConditions())
 	{
