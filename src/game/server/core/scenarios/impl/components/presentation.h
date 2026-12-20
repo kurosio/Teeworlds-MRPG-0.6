@@ -24,7 +24,7 @@
  *
  * The component executes its logic immediately upon starting and then finishes.
  */
-class ScenarioMessageComponent final : public PlayerAwareComponent<ScenarioMessageComponent>
+class ScenarioMessageComponent final : public PlayerAwareComponent
 {
 	std::string m_Broadcast {};
 	std::string m_Chat {};
@@ -32,14 +32,16 @@ class ScenarioMessageComponent final : public PlayerAwareComponent<ScenarioMessa
 public:
 	explicit ScenarioMessageComponent(const nlohmann::json& j)
 	{
-		InitBaseJsonField(j);
+		InitCommonFields(j);
 		const auto Mode = j.value("mode", "");
 		if(Mode == "broadcast" || Mode == "full")
 			m_Broadcast = j.value("text", "");
 		if(Mode == "chat" || Mode == "full")
 			m_Chat = j.value("text", "");
 	}
-	DECLARE_COMPONENT_NAME("message")
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "message";
 
 private:
 	void OnStartImpl() override
@@ -61,7 +63,7 @@ private:
  * @class ScenarioFollowCameraComponent
  * @brief A component that locks the camera of all participating players onto a specific world position.
  */
-class ScenarioFollowCameraComponent final : public PlayerAwareComponent<ScenarioFollowCameraComponent>
+class ScenarioFollowCameraComponent final : public PlayerAwareComponent
 {
 	vec2 m_Pos {};
 	bool m_Smooth {};
@@ -69,11 +71,13 @@ class ScenarioFollowCameraComponent final : public PlayerAwareComponent<Scenario
 public:
 	explicit ScenarioFollowCameraComponent(const nlohmann::json& j)
 	{
-		InitBaseJsonField(j);
+		InitCommonFields(j);
 		m_Pos = j.value("position", vec2 {});
 		m_Smooth = j.value("smooth", true);
 	}
-	DECLARE_COMPONENT_NAME("follow_camera")
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "follow_camera";
 
 private:
 	void OnActiveImpl() override
@@ -103,7 +107,7 @@ private:
  * @class ScenarioWaitComponent
  * @brief A simple component that pauses a scenario's progression for a specified duration.
  */
-class ScenarioWaitComponent final : public PlayerAwareComponent<ScenarioWaitComponent>
+class ScenarioWaitComponent final : public PlayerAwareComponent
 {
 	int m_Duration {};
 	int64_t m_TargetTick {};
@@ -111,10 +115,12 @@ class ScenarioWaitComponent final : public PlayerAwareComponent<ScenarioWaitComp
 public:
 	explicit ScenarioWaitComponent(const nlohmann::json& j)
 	{
-		InitBaseJsonField(j);
+		InitCommonFields(j);
 		m_Duration = j.value("duration", 0);
 	}
-	DECLARE_COMPONENT_NAME("wait")
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "wait";
 
 private:
 	void OnStartImpl() override
@@ -133,7 +139,7 @@ private:
  * @class ScenarioEmoteComponent
  * @brief A component that plays an emote and optional emoticon for all participants.
  */
-class ScenarioEmoteComponent final : public PlayerAwareComponent<ScenarioEmoteComponent>
+class ScenarioEmoteComponent final : public PlayerAwareComponent
 {
 	int m_EmoteType {};
 	int m_EmoticonType {};
@@ -141,11 +147,13 @@ class ScenarioEmoteComponent final : public PlayerAwareComponent<ScenarioEmoteCo
 public:
 	explicit ScenarioEmoteComponent(const nlohmann::json& j)
 	{
-		InitBaseJsonField(j);
+		InitCommonFields(j);
 		m_EmoteType = j.value("emote_type", (int)EMOTE_NORMAL);
 		m_EmoticonType = j.value("emoticon_type", -1);
 	}
-	DECLARE_COMPONENT_NAME("emote")
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "emote";
 
 private:
 	void OnStartImpl() override

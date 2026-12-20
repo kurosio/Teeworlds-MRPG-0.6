@@ -23,7 +23,7 @@
  *
  * JSON fields: key (string), action (create/remove), position (vec2).
  */
-class UniversalDoorControlComponent final : public Component<CUniversalScenario, UniversalDoorControlComponent>
+class UniversalDoorControlComponent final : public StepComponent<CUniversalScenario>
 {
 	enum class EDoorAction { Create, Remove };
 
@@ -34,12 +34,14 @@ class UniversalDoorControlComponent final : public Component<CUniversalScenario,
 public:
 	explicit UniversalDoorControlComponent(const nlohmann::json& j)
 	{
-		InitBaseJsonField(j);
+		InitCommonFields(j);
 		m_Key = j.value("key", "");
 		m_Pos = j.value("position", vec2 {});
 		m_Action = j.value("action", "create") == "remove" ? EDoorAction::Remove : EDoorAction::Create;
 	}
-	DECLARE_COMPONENT_NAME("universal_door_control")
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "universal_door_control";
 
 private:
 	void OnStartImpl() override
@@ -65,7 +67,7 @@ private:
  *
  * JSON fields: item_id (int), required (int), remove (bool), show_progress (bool).
  */
-class UniversalConditionItemComponent final : public Component<PlayerScenarioBase, UniversalConditionItemComponent>
+class UniversalConditionItemComponent final : public StepComponent<PlayerScenarioBase>
 {
 	int m_ItemID { -1 };
 	int m_Required {};
@@ -81,14 +83,16 @@ class UniversalConditionItemComponent final : public Component<PlayerScenarioBas
 public:
 	explicit UniversalConditionItemComponent(const nlohmann::json& j)
 	{
-		InitBaseJsonField(j);
+		InitCommonFields(j);
 		m_ItemID = j.value("item_id", -1);
 		// omitted required means "at least one": zero used to finish the step instantly
 		m_Required = std::max(1, j.value("required", 0));
 		m_Remove = j.value("remove", false);
 		m_ShowProgress = j.value("show_progress", false);
 	}
-	DECLARE_COMPONENT_NAME("universal_condition_item")
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "universal_condition_item";
 
 private:
 	void OnActiveImpl() override
@@ -101,7 +105,7 @@ private:
 		if(!pItem)
 			return;
 
-		if(m_ShowProgress && Server()->Tick() % Server()->TickSpeed() == 0)
+		if(m_ShowProgress && Scenario()->IsSecondBoundary())
 			AnnounceProgress(pItem);
 
 		if(pItem->GetValue() < m_Required)

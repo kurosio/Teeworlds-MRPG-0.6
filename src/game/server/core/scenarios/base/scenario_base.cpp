@@ -1,20 +1,113 @@
-#include "component_registry.h"
 #include "scenario_base.h"
 
 #include <game/server/gamecontext.h>
 
-#include <ranges>
+#include <algorithm>
+#include <iterator>
+#include <optional>
+#include <utility>
+
+namespace
+{
+	//! Guard for the timing helpers: a broken tick speed must not turn into a division by zero.
+	int GetSafeInterval(int TickSpeed, int Rate)
+	{
+		if(TickSpeed <= 0 || Rate <= 0)
+			return 0;
+
+		return std::max(1, TickSpeed / Rate);
+	}
+}
 
 ScenarioBase::~ScenarioBase()
 {
+	// A scenario destroyed while running still has to release its step entities (objective
+	// markers, drops, mobs). Managers Stop() first whenever they can; this is the safety net.
 	if(m_Running)
 		Stop();
 }
 
-int64_t ScenarioBase::GetClientsMask() const
+void ScenarioBase::Bind(CGS* pGS, int ScenarioID) noexcept
 {
-	// fallback for a scenario kind without participants
-	return CmaskAll();
+	m_pGS = pGS;
+	m_ScenarioID = ScenarioID;
+}
+
+IServer* ScenarioBase::Server() const noexcept
+{
+	return m_pGS ? m_pGS->Server() : nullptr;
+}
+
+ScenarioStep* ScenarioBase::GetCurrentStep()
+{
+	const auto it = m_mSteps.find(m_CurrentStepId);
+	return it == m_mSteps.end() ? nullptr : &it->second;
+}
+
+const ScenarioStep* ScenarioBase::GetCurrentStep() const
+{
+	const auto it = m_mSteps.find(m_CurrentStepId);
+	return it == m_mSteps.end() ? nullptr : &it->second;
+}
+
+ScenarioStep& ScenarioBase::AddStep(StepId ID, std::string Message, int DelayTicks)
+{
+	// insert_or_assign would need a default-constructible step; try_emplace keeps the
+	// existing one and only records the order once
+	auto [it, Inserted] = m_mSteps.try_emplace(ID, std::move(ID), std::move(Message), DelayTicks);
+	if(Inserted)
+	{
+		it->second.AttachTo(this);
+		m_vStepOrder.push_back(it->first);
+	}
+
+	return it->second;
+}
+
+void ScenarioBase::SetupFromBlueprint(const nlohmann::json& Blueprint)
+{
+	// parsing replaces the steps: a blueprint is read from scratch, never merged into
+	// a previous run of the same object
+	m_mSteps.clear();
+	m_vStepOrder.clear();
+	m_StartStepId.clear();
+
+	if(!Blueprint.is_object() || !Blueprint.contains("steps") || !Blueprint["steps"].is_array())
+		return;
+
+	const auto& Steps = Blueprint["steps"];
+	if(Steps.empty())
+		return;
+
+	for(const auto& StepJson : Steps)
+	{
+		if(!StepJson.is_object())
+			continue;
+
+		const auto ID = StepJson.value("id", "");
+		if(ID.empty())
+			continue;
+
+		ScenarioStep& Step = AddStep(ID, StepJson.value("msg_info", ""), StepJson.value("delay", -1));
+		Step.Setup(StepJson);
+	}
+
+	// the first step of the blueprint starts the scenario
+	if(!m_vStepOrder.empty())
+		m_StartStepId = m_vStepOrder.front();
+}
+
+bool ScenarioBase::IsTickOf(int Rate) const
+{
+	const IServer* pServer = Server();
+	if(!pServer)
+		return false;
+
+	const int Interval = GetSafeInterval(pServer->TickSpeed(), Rate);
+	if(Interval <= 0)
+		return false;
+
+	return pServer->Tick() % Interval == 0;
 }
 
 void ScenarioBase::Start()
@@ -24,23 +117,18 @@ void ScenarioBase::Start()
 
 	OnSetupScenario();
 
-	if(m_StartStepId.empty() && !m_mSteps.empty())
-	{
-		// avoid undefined behavior when steps were added without AddStep().
-		if(!m_vStepOrder.empty())
-			m_StartStepId = m_vStepOrder.front();
-		else
-			m_StartStepId = m_mSteps.begin()->first;
-	}
+	if(m_StartStepId.empty() && !m_vStepOrder.empty())
+		m_StartStepId = m_vStepOrder.front();
 
 	if(m_StartStepId.empty() || !m_mSteps.contains(m_StartStepId))
 		return;
 
 	m_Running = true;
 	m_CurrentStepId = m_StartStepId;
-	m_LastStepTimeTick = 0;
 	OnScenarioStart();
-	ExecuteStepStartActions();
+
+	if(ScenarioStep* pStep = GetCurrentStep())
+		pStep->Start();
 }
 
 void ScenarioBase::Stop()
@@ -49,7 +137,10 @@ void ScenarioBase::Stop()
 		return;
 
 	if(!IsFinished())
-		ExecuteStepEndActions();
+	{
+		if(ScenarioStep* pStep = GetCurrentStep())
+			pStep->End();
+	}
 
 	m_Running = false;
 	m_CurrentStepId = END_SCENARIO_STEP_ID;
@@ -70,140 +161,17 @@ void ScenarioBase::Tick()
 	if(OnPauseConditions())
 		return;
 
-	if(!m_mSteps.contains(m_CurrentStepId))
+	ScenarioStep* pStep = GetCurrentStep();
+	if(!pStep)
 	{
+		// the blueprint points at a step that does not exist
 		Stop();
 		return;
 	}
 
-	ExecuteStepActiveActions();
-
-	if(m_mSteps.contains(m_CurrentStepId) && m_mSteps.at(m_CurrentStepId).m_CompletionLogic == StepCompletionLogic::SEQUENTIAL)
-	{
-		TryAdvanceSequentialComponent();
-	}
-
-	if(CanConcludeCurrentStep())
+	pStep->Tick();
+	if(pStep->IsCompleted())
 		AdvanceStep();
-}
-
-void ScenarioBase::ExecuteStepStartActions()
-{
-	if(IsFinished() || !m_mSteps.contains(m_CurrentStepId))
-		return;
-
-	m_LastStepTimeTick = Server()->Tick();
-	auto& step = m_mSteps.at(m_CurrentStepId);
-
-	if(step.m_CompletionLogic == StepCompletionLogic::SEQUENTIAL)
-	{
-		step.m_CurrentComponentIndex = 0;
-		if(!step.m_vComponents.empty())
-			step.m_vComponents.front()->OnStart();
-	}
-	else
-	{
-		for(const auto& pComponent : step.m_vComponents)
-			pComponent->OnStart();
-	}
-}
-
-void ScenarioBase::ExecuteStepActiveActions()
-{
-	if(IsFinished() || !m_mSteps.contains(m_CurrentStepId))
-		return;
-
-	auto& currentStep = m_mSteps.at(m_CurrentStepId);
-	if(Server()->Tick() % Server()->TickSpeed() == 0 && !currentStep.m_MsgInfo.empty())
-	{
-		const auto& MsgInfo = currentStep.m_MsgInfo;
-		ForEachClientID([this, &MsgInfo](int ClientID)
-		{
-			GS()->Broadcast(ClientID, BroadcastPriority::GameHighlight, Server()->TickSpeed(), MsgInfo.c_str());
-		});
-	}
-
-	if(currentStep.m_CompletionLogic == StepCompletionLogic::SEQUENTIAL)
-	{
-		if(currentStep.m_CurrentComponentIndex < currentStep.m_vComponents.size())
-			currentStep.m_vComponents[currentStep.m_CurrentComponentIndex]->OnActive();
-	}
-	else
-	{
-		for(const auto& pComponent : currentStep.m_vComponents)
-			pComponent->OnActive();
-	}
-}
-
-void ScenarioBase::ExecuteStepEndActions()
-{
-	if(IsFinished() || !m_mSteps.contains(m_CurrentStepId))
-		return;
-
-	auto& currentStep = m_mSteps.at(m_CurrentStepId);
-	if(currentStep.m_CompletionLogic == StepCompletionLogic::SEQUENTIAL)
-	{
-		if(currentStep.m_CurrentComponentIndex < currentStep.m_vComponents.size())
-			currentStep.m_vComponents[currentStep.m_CurrentComponentIndex]->OnEnd();
-	}
-	else
-	{
-		for(const auto& pComponent : currentStep.m_vComponents)
-			pComponent->OnEnd();
-	}
-}
-
-bool ScenarioBase::CanConcludeCurrentStep() const
-{
-	if(IsFinished())
-		return false;
-
-	const Step& currentStep = m_mSteps.at(m_CurrentStepId);
-	bool conditionMet;
-
-	if(currentStep.m_CompletionLogic == StepCompletionLogic::SEQUENTIAL)
-	{
-		conditionMet = currentStep.m_CurrentComponentIndex >= currentStep.m_vComponents.size();
-	}
-	else
-	{
-		auto isComponentFinished = [&](const auto& p) { return p->IsFinished(); };
-		conditionMet = (currentStep.m_CompletionLogic == StepCompletionLogic::ANY_OF) ?
-			std::ranges::any_of(currentStep.m_vComponents, isComponentFinished) :
-			std::ranges::all_of(currentStep.m_vComponents, isComponentFinished);
-	}
-
-
-	bool timerElapsed = false;
-	if(currentStep.m_DelayTick >= 0)
-	{
-		timerElapsed = (Server()->Tick() - m_LastStepTimeTick) >= currentStep.m_DelayTick;
-	}
-	else
-	{
-		timerElapsed = (currentStep.m_Priority == ConditionPriority::CONDITION_OR_TIMER);
-	}
-
-	return (currentStep.m_Priority == ConditionPriority::CONDITION_AND_TIMER) ?
-		(conditionMet && (currentStep.m_DelayTick < 0 || timerElapsed)) :
-		(conditionMet || timerElapsed);
-}
-
-void ScenarioBase::TryAdvanceSequentialComponent()
-{
-	auto& currentStep = m_mSteps.at(m_CurrentStepId);
-	if(currentStep.m_CurrentComponentIndex >= currentStep.m_vComponents.size())
-		return;
-
-	auto& pCurrentComp = currentStep.m_vComponents[currentStep.m_CurrentComponentIndex];
-	if(pCurrentComp->IsFinished())
-	{
-		pCurrentComp->OnEnd();
-		currentStep.m_CurrentComponentIndex++;
-
-		if(currentStep.m_CurrentComponentIndex < currentStep.m_vComponents.size())
-			currentStep.m_vComponents[currentStep.m_CurrentComponentIndex]->OnStart();
-	}
 }
 
 void ScenarioBase::AdvanceStep()
@@ -211,74 +179,32 @@ void ScenarioBase::AdvanceStep()
 	if(IsFinished())
 		return;
 
-	ExecuteStepEndActions();
-
-	std::optional<StepId> nextStepIdOpt;
-	const auto& currentStep = m_mSteps.at(m_CurrentStepId);
-	for(const auto& pComponent : currentStep.m_vComponents)
-	{
-		auto componentNextId = pComponent->GetNextStepId();
-		if(componentNextId.has_value())
-		{
-			nextStepIdOpt = componentNextId;
-			break;
-		}
-	}
-
-	if(!nextStepIdOpt.has_value())
-	{
-		auto it = std::ranges::find(m_vStepOrder, m_CurrentStepId);
-		if(it != m_vStepOrder.end() && std::next(it) != m_vStepOrder.end())
-			nextStepIdOpt = *std::next(it);
-	}
-
-	const StepId nextStepId = nextStepIdOpt.value_or(END_SCENARIO_STEP_ID);
-	if(nextStepId == END_SCENARIO_STEP_ID || !m_mSteps.contains(nextStepId))
+	ScenarioStep* pStep = GetCurrentStep();
+	if(!pStep)
 	{
 		Stop();
 		return;
 	}
 
-	m_CurrentStepId = nextStepId;
-	ExecuteStepStartActions();
-}
+	pStep->End();
 
-CGS* ScenarioBase::GS() const { return m_pGS; }
-IServer* ScenarioBase::Server() const { return GS()->Server(); }
+	// a component of the step may redirect the scenario (branch_random, condition gates)
+	std::optional<StepId> NextStepId = pStep->GetBranchTarget();
 
-void ScenarioBase::SetupStep(Step& NewStep, const nlohmann::json& StepJson)
-{
-	if(!StepJson.is_object())
-		return;
-
-	if(const auto logic = StepJson.value("completion_logic", "all_of"); logic == "any_of")
-		NewStep.m_CompletionLogic = StepCompletionLogic::ANY_OF;
-	else if(logic == "sequential")
-		NewStep.m_CompletionLogic = StepCompletionLogic::SEQUENTIAL;
-
-	if(StepJson.contains("components") && StepJson["components"].is_array())
+	if(!NextStepId)
 	{
-		for(const auto& CompJson : StepJson["components"])
-		{
-			if(!CompJson.is_object())
-				continue;
-
-			const auto Type = CompJson.value("type", "");
-			if(Type.empty())
-				continue;
-
-			if(auto pComponent = ComponentRegistry::GetInstance().Create(Type, CompJson, this))
-			{
-				NewStep.AddComponent(std::move(pComponent));
-			}
-		}
+		const auto NextStepIt = std::find(m_vStepOrder.begin(), m_vStepOrder.end(), m_CurrentStepId);
+		if(NextStepIt != m_vStepOrder.end() && std::next(NextStepIt) != m_vStepOrder.end())
+			NextStepId = *std::next(NextStepIt);
 	}
-}
 
-[[nodiscard]] ScenarioBase::Step& ScenarioBase::AddStep(StepId id, std::string MsgInfo, int delayTick)
-{
-	auto [it, inserted] = m_mSteps.try_emplace(id, id, MsgInfo, delayTick);
-	if(inserted)
-		m_vStepOrder.push_back(it->first);
-	return it->second;
+	if(!NextStepId || *NextStepId == END_SCENARIO_STEP_ID || !m_mSteps.contains(*NextStepId))
+	{
+		Stop();
+		return;
+	}
+
+	m_CurrentStepId = *NextStepId;
+	if(ScenarioStep* pNextStep = GetCurrentStep())
+		pNextStep->Start();
 }

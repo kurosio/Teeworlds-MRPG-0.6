@@ -25,7 +25,7 @@
  * @param kill_target (int) for wave, duration (int seconds) for survival.
  * @param mobs (array): bot_id, level, power, count, boss, Behavior, Debuffs, drops.
  */
-class ScenarioDefeatMobsComponent final : public PlayerAwareComponent<ScenarioDefeatMobsComponent>, public IEventListener
+class ScenarioDefeatMobsComponent final : public PlayerAwareComponent, public IEventListener
 {
 	enum class EMode { Annihilation, Wave, Survival };
 
@@ -191,7 +191,7 @@ class ScenarioDefeatMobsComponent final : public PlayerAwareComponent<ScenarioDe
 public:
 	explicit ScenarioDefeatMobsComponent(const nlohmann::json& j)
 	{
-		InitBaseJsonField(j);
+		InitCommonFields(j);
 		m_Mode = ParseMode(j.value("mode", ""));
 		m_Radius = j.value("radius", 800.f);
 
@@ -208,7 +208,9 @@ public:
 		m_Duration = j.value("duration", 0);
 		m_ListenerScope.Init(this, IEventListener::CharacterDeath);
 	}
-	DECLARE_COMPONENT_NAME("defeat_mobs")
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "defeat_mobs";
 
 private:
 	void OnStartImpl() override
@@ -236,7 +238,7 @@ private:
 
 	void OnActiveImpl() override
 	{
-		const bool ShouldBroadcast = (Server()->Tick() % Server()->TickSpeed() == 0);
+		const bool ShouldBroadcast = Scenario()->IsSecondBoundary();
 		bool ShouldFinish = false;
 
 		switch(m_Mode)

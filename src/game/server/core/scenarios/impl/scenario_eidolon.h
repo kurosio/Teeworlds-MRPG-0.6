@@ -14,7 +14,7 @@
 class CEidolonScenario final : public PlayerScenarioBase
 {
 public:
-	CEidolonScenario() : PlayerScenarioBase(FLAG_REPEATABLE) { }
+	CEidolonScenario() = default;
 
 protected:
 	bool OnStopConditions() override;

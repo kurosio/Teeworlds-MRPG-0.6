@@ -22,7 +22,7 @@
  * @param true_step_id (string): step id when random check passes.
  * @param false_step_id (string): step id when random check fails.
  */
-class ScenarioBranchRandomComponent final : public PlayerAwareComponent<ScenarioBranchRandomComponent>
+class ScenarioBranchRandomComponent final : public PlayerAwareComponent
 {
 	int m_ChancePercent {};
 	StepId m_TrueStepId {};
@@ -31,12 +31,14 @@ class ScenarioBranchRandomComponent final : public PlayerAwareComponent<Scenario
 public:
 	explicit ScenarioBranchRandomComponent(const nlohmann::json& j)
 	{
-		InitBaseJsonField(j);
+		InitCommonFields(j);
 		m_ChancePercent = clamp(j.value("chance_percent", 50), 0, 100);
 		m_TrueStepId = j.value("true_step_id", StepId {});
 		m_FalseStepId = j.value("false_step_id", StepId {});
 	}
-	DECLARE_COMPONENT_NAME("branch_random")
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "branch_random";
 
 private:
 	void OnStartImpl() override
@@ -56,7 +58,7 @@ private:
  * @param code (string): the exact chat message to write.
  * @param hidden (bool): do not show the objective in the broadcast (default true).
  */
-class ScenarioUseChatComponent final : public PlayerAwareComponent<ScenarioUseChatComponent>, public IEventListener
+class ScenarioUseChatComponent final : public PlayerAwareComponent, public IEventListener
 {
 	ScopedEventListener m_ListenerScope {};
 	std::string m_ChatCode {};
@@ -65,12 +67,14 @@ class ScenarioUseChatComponent final : public PlayerAwareComponent<ScenarioUseCh
 public:
 	explicit ScenarioUseChatComponent(const nlohmann::json& j)
 	{
-		InitBaseJsonField(j);
+		InitCommonFields(j);
 		m_ChatCode = j.value("code", "");
 		m_Hidden = j.value("hidden", true);
 		m_ListenerScope.Init(this, IEventListener::PlayerChat);
 	}
-	DECLARE_COMPONENT_NAME("use_chat_code")
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "use_chat_code";
 
 private:
 	void OnStartImpl() override
@@ -80,7 +84,7 @@ private:
 
 	void OnActiveImpl() override
 	{
-		if(m_Hidden || Server()->Tick() % Server()->TickSpeed() != 0)
+		if(m_Hidden || !Scenario()->IsSecondBoundary())
 			return;
 
 		ForEachScenarioPlayer([this](CPlayer* pPlayer)

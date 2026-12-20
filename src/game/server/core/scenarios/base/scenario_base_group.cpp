@@ -52,7 +52,7 @@ void GroupScenarioBase::OnScenarioEnd()
 }
 bool GroupScenarioBase::AddParticipant(int ClientID)
 {
-	if(m_vParticipantIDs.contains(ClientID))
+	if(ClientID < 0 || ClientID >= MAX_PLAYERS || m_vParticipantIDs.contains(ClientID))
 		return false;
 
 	auto [it, inserted] = m_vParticipantIDs.insert(ClientID);

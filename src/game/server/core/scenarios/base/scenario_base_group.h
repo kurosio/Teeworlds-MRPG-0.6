@@ -12,8 +12,6 @@
  */
 class GroupScenarioBase : public ScenarioBase
 {
-	friend class CScenarioGroupManager;
-
 protected:
 	std::set<int> m_vParticipantIDs {};
 
@@ -37,7 +35,7 @@ public:
 		SCENARIOFLAG_DISABLE_GROUP_PVP = 1 << 3,
 	};
 
-	explicit GroupScenarioBase(int Flags = FLAG_NONE) : ScenarioBase(Flags) { }
+	GroupScenarioBase() = default;
 
 	bool HasPlayer(CPlayer* pPlayer) const;
 	std::vector<CPlayer*> GetPlayers() const override;

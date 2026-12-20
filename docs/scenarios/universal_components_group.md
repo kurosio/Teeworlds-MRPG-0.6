@@ -12,8 +12,8 @@
 Оба компонента были привязаны к конкретному классу сценария:
 
 ```cpp
-class UniversalPickItemTaskComponent final : public Component<CUniversalScenario, ...>
-class UniversalShootmarkersComponent    final : public Component<CUniversalScenario, ...>
+class UniversalPickItemTaskComponent final : public Component<CUniversalScenario, ...>  // так было
+class UniversalShootmarkersComponent    final : public Component<CUniversalScenario, ...>  // так было
 ```
 
 `CUniversalScenario` — сценарий ровно на одного игрока. В подземелье
@@ -27,12 +27,13 @@ class UniversalShootmarkersComponent    final : public Component<CUniversalScena
 ```
 scenarios/
   base/
-    scenario_base.h/.cpp          общий раннер шагов + виртуальные вопросы о составе
+    component.h                   IStepComponent + StepComponent<TScenario> (API компонента)
+    component_registry.h          реестр JSON-типов: создание, отказ, защита от дублей
+    scenario_step.h/.cpp          ScenarioStep: компоненты одного шага, его завершение и таймер
+    scenario_base.h/.cpp          раннер: шаги, переходы, вопросы о составе, Bind/Start/Tick/Stop
     scenario_base_player.h/.cpp   один игрок: GetPlayers/ForEachClientID/GetClientsMask/OwnerID
     scenario_base_group.h/.cpp    состав участников: те же ответы из std::set<int>
     scenario_base_world.h/.cpp    состав + фильтр по миру
-    component.h                   + IsScenarioAccepted(): компонент знает, подошёл ли сценарий
-    component_registry.h          отбрасывает и логирует несовместимые/неизвестные компоненты
   entities/
     personal_door.h/.cpp          (было) персональная дверь
     shootmarker_objective.h/.cpp  (новое) CShootmarkerObjective: мишени одного шага
@@ -78,8 +79,7 @@ virtual int GetObjectiveOwnerID() const { return -1; }     // владелец o
 
 Что это дало:
 
-- `ExecuteStepActiveActions()` больше не разветвляется через `dynamic_cast` на каждый
-  показ `msg_info`;
+- показ `msg_info` больше не разветвляется через `dynamic_cast` на каждый тик;
 - `PlayerAwareComponent` стал тонким: `Scenario()->GetPlayers()`, никакого разбора типа;
 - `GetClientsMask()` больше не копирует `std::set<int>` на каждый вызов
   (`GetParticipants()` теперь возвращает `const std::set<int>&`);
@@ -114,8 +114,8 @@ virtual int GetObjectiveOwnerID() const { return -1; }     // владелец o
 `impl/components/objectives.h`:
 
 ```cpp
-DECLARE_COMPONENT_NAME("universal_shootmarkers")     // ScenarioShootmarkersComponent
-DECLARE_COMPONENT_NAME("universal_pick_item_task")   // ScenarioPickItemTaskComponent
+static constexpr std::string_view Name = "universal_shootmarkers";   // ScenarioShootmarkersComponent
+static constexpr std::string_view Name = "universal_pick_item_task"; // ScenarioPickItemTaskComponent
 ```
 
 Имена не менялись → существующие `server_data/tutorial_data.json` и `ScenarioData` в БД
@@ -130,7 +130,7 @@ DECLARE_COMPONENT_NAME("universal_pick_item_task")   // ScenarioPickItemTaskComp
 
 ### 3.4. Стабильность
 
-- **Несовместимый компонент больше не роняет сервер.** `Component::IsScenarioAccepted()`
+- **Несовместимый компонент больше не роняет сервер.** `StepComponent::SupportsScenario()`
   + проверка в `ComponentRegistry::Create()`: компонент, которому не подошёл тип
   сценария (например, `universal_door_control` в JSON подземелья), логируется и
   пропускается. Раньше — `nullptr` и краш на первом `GS()`.
@@ -144,7 +144,7 @@ DECLARE_COMPONENT_NAME("universal_pick_item_task")   // ScenarioPickItemTaskComp
 
 ### 3.5. Оптимизации
 
-- нет `dynamic_cast` в `ExecuteStepActiveActions()` (раз в секунду на шаг);
+- нет `dynamic_cast` при показе `msg_info` (раз в секунду на шаг);
 - нет копирования `std::set<int>` в `GetClientsMask()` (вызывался каждый активный тик);
 - `SetMask()` не трогает сущности, если маска не изменилась;
 - broadcast objective-текста раз в секунду вместо каждого тика (`message`/`defeat_mobs`
@@ -207,7 +207,7 @@ JSON шага остаётся прежним:
 - **`Scenario*Component`** — общий компонент, работает в любом виде сценария
   (в его основе `PlayerAwareComponent`, который спрашивает участников у сценария);
 - **`Universal*` / `Dungeon*` / `World*`** — компонент, которому нужен конкретный класс
-  сценария; он честно типизирован через `Component<TScenario, T>` и получает отказ
+  сценария; он честно типизирован через `StepComponent<TScenario>` и получает отказ
   реестра (с логом) в неподходящем сценарии;
 - **миксины** (`player_aware.h`, `condition_branch.h`) не регистрируются и не являются
   компонентами — это только общий код для наследников.
@@ -228,20 +228,20 @@ JSON шага остаётся прежним:
 | `branch_random` | `logic.h` | `ScenarioBranchRandomComponent` | `PlayerAwareComponent` |
 | `use_chat_code` | `logic.h` | `ScenarioUseChatComponent` | `PlayerAwareComponent` |
 | `defeat_mobs` | `combat.h` | `ScenarioDefeatMobsComponent` | `PlayerAwareComponent` |
-| `set_group_flags` | `group.h` | `ScenarioGroupFlagsComponent` | `Component<GroupScenarioBase>` |
-| `set_group_lives` | `group.h` | `ScenarioGroupLivesComponent` | `Component<GroupScenarioBase>` |
-| `set_group_spawn` | `group.h` | `ScenarioGroupSpawnComponent` | `Component<GroupScenarioBase>` |
+| `set_group_flags` | `group.h` | `ScenarioGroupFlagsComponent` | `StepComponent<GroupScenarioBase>` |
+| `set_group_lives` | `group.h` | `ScenarioGroupLivesComponent` | `StepComponent<GroupScenarioBase>` |
+| `set_group_spawn` | `group.h` | `ScenarioGroupSpawnComponent` | `StepComponent<GroupScenarioBase>` |
 | `universal_shootmarkers` | `objectives.h` | `ScenarioShootmarkersComponent` | `PlayerAwareComponent` |
 | `universal_pick_item_task` | `objectives.h` | `ScenarioPickItemTaskComponent` | `PlayerAwareComponent` |
-| `universal_door_control` | `universal.h` | `UniversalDoorControlComponent` | `Component<CUniversalScenario>` |
-| `universal_condition_item` | `universal.h` | `UniversalConditionItemComponent` | `Component<PlayerScenarioBase>` |
-| `dungeon_door_control` | `dungeon.h` | `DungeonDoorControlComponent` | `Component<CDungeonScenario>` |
+| `universal_door_control` | `universal.h` | `UniversalDoorControlComponent` | `StepComponent<CUniversalScenario>` |
+| `universal_condition_item` | `universal.h` | `UniversalConditionItemComponent` | `StepComponent<PlayerScenarioBase>` |
+| `dungeon_door_control` | `dungeon.h` | `DungeonDoorControlComponent` | `StepComponent<CDungeonScenario>` |
 | `dungeon_activate_point` | `dungeon.h` | `DungeonActivatePointComponent` | `PlayerAwareComponent` |
-| `dungeon_complete` | `dungeon.h` | `DungeonCompleteComponent` | `Component<CDungeonScenario>` |
+| `dungeon_complete` | `dungeon.h` | `DungeonCompleteComponent` | `StepComponent<CDungeonScenario>` |
 | `world_group_lives` | `world.h` | `WorldGroupLivesComponent` | `ScenarioGroupLivesComponent` |
-| `world_complete` | `world.h` | `WorldCompleteComponent` | `Component<CWorldScenario>` |
+| `world_complete` | `world.h` | `WorldCompleteComponent` | `StepComponent<CWorldScenario>` |
 
-Имена JSON не изменились ни у одного компонента: набор из 26 `DECLARE_COMPONENT_NAME`
+Имена JSON не изменились ни у одного компонента: набор из 26 значений `static constexpr std::string_view Name`
 совпадает с прежним (сверено диффом списков имён с исходной версией).
 
 ### 6.1. Что улучшено по ходу раскладки
@@ -251,9 +251,9 @@ JSON шага остаётся прежним:
   и `ScenarioBase::IsGroupScenario()` (нужен для баланса силы мобов). Оба переопределены
   в `PlayerScenarioBase`/`GroupScenarioBase`.
 - **Групповые компоненты честно типизированы**: `set_group_flags/lives/spawn` были на
-  `Component<ScenarioBase>` с `dynamic_cast<GroupScenarioBase*>` внутри `OnStartImpl` и
+  `Component<ScenarioBase, ...>` с `dynamic_cast<GroupScenarioBase*>` внутри `OnStartImpl` и
   молча ничего не делали в одиночном сценарии. Теперь они на
-  `Component<GroupScenarioBase, ...>`: в одиночном сценарии реестр логирует отказ.
+  `StepComponent<GroupScenarioBase>`: в одиночном сценарии реестр логирует отказ.
 - **`world_group_lives` больше не копия `set_group_lives`**: класс наследует
   `ScenarioGroupLivesComponent` и меняет только имя (`Name`). Дублирование логики убрано,
   JSON-контракт прежний.
@@ -295,8 +295,132 @@ JSON шага остаётся прежним:
 
 ```bash
 # все имена компонентов на месте (26 штук)
-grep -rh "DECLARE_COMPONENT_NAME(" src/game/server/core/scenarios/impl/components/*.h | sort
+grep -rh "static constexpr std::string_view Name = " src/game/server/core/scenarios/impl/components/*.h | sort
 
 # ни одного dynamic_cast по типу сценария внутри компонентов
 grep -rn "dynamic_cast<GroupScenarioBase\*>" src/game/server/core/scenarios/impl/components/ || echo "clean"
 ```
+
+## 7. API сценариев: как читать и писать код
+
+Четвёртый проход довёл API до состояния «понятно с первого взгляда». Три уровня, каждый со
+своим файлом и своей ответственностью:
+
+```
+component.h            что такое компонент            IStepComponent, StepComponent<TScenario>
+scenario_step.h/.cpp   что такое шаг                  ScenarioStep (компоненты + завершение + таймер)
+scenario_base.h/.cpp   что такое сценарий             ScenarioBase (шаги, переходы, состав, Bind/Start/Tick/Stop)
+```
+
+### 7.1. Компонент
+
+Иерархия ровно такая, как звучит:
+
+```
+IStepComponent                              // интерфейс: AttachTo / SupportsScenario / OnStart / OnActive / OnEnd / IsFinished
+└─ StepComponent<TScenario>                 // хранит типизированный указатель на сценарий
+   ├─ PlayerAwareComponent                  // любой вид сценария: хелперы по участникам
+   │  └─ ConditionBranchComponent           // «ворота»: условие + pass_step_id/timeout/fail_step_id
+   └─ (конкретные компоненты своего вида сценария)
+```
+
+Что изменилось по сравнению с прошлой версией и почему это читаемее:
+
+| было | стало | почему |
+| --- | --- | --- |
+| `Component<TBase, TSelf>` (CRTP, `TSelf` нигде не использовался) | `StepComponent<TScenario>` | не нужно повторять имя своего класса в базе |
+| `PlayerAwareComponent<TSelf>` | `PlayerAwareComponent` | миксин без «пустого» параметра |
+| `ConditionBranchComponent<TSelf>` | `ConditionBranchComponent` | то же |
+| `DECLARE_COMPONENT_NAME("message")` | `static constexpr std::string_view Name = "message";` | JSON-имя видно в классе, без поиска макроса |
+| `Init(ScenarioBase*)` | `AttachTo(ScenarioBase*)` | называется то, что делает |
+| `IsScenarioAccepted()` | `SupportsScenario()` | читается как вопрос, а не как флаг |
+| `InitBaseJsonField(j)` | `InitCommonFields(j)` | понятно, какие поля общие |
+
+Скелет нового компонента:
+
+```cpp
+class MyComponent final : public PlayerAwareComponent   // или StepComponent<CDungeonScenario>
+{
+	int m_Count {};
+
+public:
+	explicit MyComponent(const nlohmann::json& j)
+	{
+		InitCommonFields(j);              // execution_time / next_step_id (оба опциональны)
+		m_Count = j.value("count", 1);
+	}
+	static constexpr std::string_view Name = "my_component";
+
+private:
+	void OnStartImpl() override { /* ... */ Finish(); }
+	void OnActiveImpl() override { /* ... */ }
+	void OnEndImpl() override { /* ... */ }
+};
+```
+
+### 7.2. Шаг
+
+`ScenarioStep` забрал у раннера всю «бухгалтерию» шага: у него есть `Start/Tick/End`,
+`IsCompleted()` (условие + таймер), `GetBranchTarget()` (куда прыгать) и разбор JSON
+(`Setup`). Раннер больше не знает, что такое sequential-компонент:
+
+```cpp
+void ScenarioBase::Tick()          // весь раннер, без деталей шага
+{
+	if(!m_Running || IsFinished()) return;
+	if(OnStopConditions()) { Stop(); return; }
+	if(OnPauseConditions()) return;
+
+	ScenarioStep* pStep = GetCurrentStep();
+	if(!pStep) { Stop(); return; }
+
+	pStep->Tick();                 // сообщение шага + OnActive активных компонентов
+	if(pStep->IsCompleted())       // completion_logic + delay
+		AdvanceStep();             // branch target или следующий шаг
+}
+```
+
+Заодно исчезли `ExecuteStepStartActions/ExecuteStepActiveActions/ExecuteStepEndActions/
+TryAdvanceSequentialComponent/CanConcludeCurrentStep/SetupStep` — вместо шести методов с
+похожими именами осталось четыре осмысленных вызова.
+
+### 7.3. Сценарий
+
+- **Один вход для blueprint.** `SetupFromBlueprint(m_JsonData)` — общий разбор формы
+  `{"steps": [...]}`. Все три вида сценария теперь имеют `OnSetupScenario()` из одной строки,
+  а `ProcessStep` и проверки JSON ушли в базу (раньше один и тот же код был скопирован
+  трижды, с мелкими расхождениями).
+- **Явный жизненный цикл.** `Bind(pGS, id)` → `Start()` → `Tick()`/`Stop()` — публичный
+  «runner API» с документацией вместо `friend class CScenario*Manager` и прямых записей в
+  `m_pGS/m_ClientID/m_ScenarioID` из менеджеров. На каждый вид — свой `Bind...`:
+  `BindToClient(pGS, CID, id)` и `BindToWorld(pGS, worldID)`.
+- **Один вопрос — один метод.** `GetPlayers` / `ForEachClientID` / `GetClientsMask` /
+  `IsParticipant` / `IsGroupScenario` / `GetObjectiveOwnerID`; `GetClientsMask()` по
+  умолчанию возвращает 0 (у сценария без участников некого упоминать), а не «все клиенты».
+- **Время — через хелперы.** `IsTickOf(N)` / `IsSecondBoundary()` / `IsHalfSecondBoundary()`
+  вместо `Server()->Tick() % Server()->TickSpeed()` в каждом компоненте. Деление на ноль
+  при `sv_timestamps = 0` теперь невозможно по построению (`GetSafeInterval`).
+- **Нет мёртвого API.** Убраны `Flag`-и (`FLAG_REPEATABLE` никогда не читался), `m_Flags`,
+  `HasFlag`, седьмой аргумент конструктора, который ни на что не влиял.
+
+### 7.4. Реестр
+
+`ComponentRegistry` получил точные сообщения и защиту от дублей:
+
+- `Register<T>()` читает `T::Name`, при повторе JSON-типа пишет в лог и оставляет первый
+  класс (раньше второй молча затирал первый);
+- `Create(name, json, scenario)` ищет по `std::map<std::string, ..., std::less<>>` — без
+  временной строки на каждый компонент шага (ключ приходит как `std::string_view`);
+- неизвестный тип и неподходящий вид сценария логируются и пропускаются: битый blueprint
+  не может уронить сервер.
+
+### 7.5. Что проверять при ревью компонента
+
+1. Класс наследует `PlayerAwareComponent` (общий) **или** `StepComponent<...>` конкретного
+   сценария — третьего не бывает.
+2. `Name` совпадает с JSON-типом в `server_data/*.json` и в редакторе.
+3. Конструктор читает только свои поля и зовёт `InitCommonFields(j)`.
+4. В `OnStartImpl/OnActiveImpl/OnEndImpl` есть ровно то, что происходит в этот момент;
+   завершение — `Finish()`.
+5. Периодические сообщения — через `Scenario()->IsSecondBoundary()`, маркеры — через
+   `Scenario()->IsHalfSecondBoundary()`.

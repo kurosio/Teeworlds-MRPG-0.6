@@ -21,14 +21,14 @@
  * JSON fields: disable_group_damage, disable_group_collision, disable_group_hooking,
  * disable_group_pvp.
  */
-class ScenarioGroupFlagsComponent final : public Component<GroupScenarioBase, ScenarioGroupFlagsComponent>
+class ScenarioGroupFlagsComponent final : public StepComponent<GroupScenarioBase>
 {
 	int m_FlagsToApply { GroupScenarioBase::SCENARIOFLAG_NONE };
 
 public:
 	explicit ScenarioGroupFlagsComponent(const nlohmann::json& j)
 	{
-		InitBaseJsonField(j);
+		InitCommonFields(j);
 		if(j.value("disable_group_damage", false))
 			m_FlagsToApply |= GroupScenarioBase::SCENARIOFLAG_DISABLE_GROUP_DAMAGE;
 		if(j.value("disable_group_collision", false))
@@ -38,7 +38,9 @@ public:
 		if(j.value("disable_group_pvp", false))
 			m_FlagsToApply |= GroupScenarioBase::SCENARIOFLAG_DISABLE_GROUP_PVP;
 	}
-	DECLARE_COMPONENT_NAME("set_group_flags")
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "set_group_flags";
 
 private:
 	void OnStartImpl() override
@@ -55,7 +57,7 @@ private:
  * JSON fields: action (set/add/sub), value (int). Not final on purpose: the world scenario
  * exposes the same behaviour under its legacy name (see components/world.h).
  */
-class ScenarioGroupLivesComponent : public Component<GroupScenarioBase, ScenarioGroupLivesComponent>
+class ScenarioGroupLivesComponent : public StepComponent<GroupScenarioBase>
 {
 	enum class EAction { Set, Add, Subtract };
 
@@ -65,7 +67,7 @@ class ScenarioGroupLivesComponent : public Component<GroupScenarioBase, Scenario
 public:
 	explicit ScenarioGroupLivesComponent(const nlohmann::json& j)
 	{
-		InitBaseJsonField(j);
+		InitCommonFields(j);
 		const auto Action = j.value("action", "set");
 		m_Value = j.value("value", 0);
 		if(Action == "add")
@@ -73,7 +75,9 @@ public:
 		else if(Action == "sub" || Action == "subtract")
 			m_Action = EAction::Subtract;
 	}
-	DECLARE_COMPONENT_NAME("set_group_lives")
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "set_group_lives";
 
 private:
 	void OnStartImpl() override
@@ -94,7 +98,7 @@ private:
  *
  * JSON fields: position (vec2), enable_spawn (bool).
  */
-class ScenarioGroupSpawnComponent final : public Component<GroupScenarioBase, ScenarioGroupSpawnComponent>
+class ScenarioGroupSpawnComponent final : public StepComponent<GroupScenarioBase>
 {
 	bool m_EnableSpawn {};
 	vec2 m_GroupSpawnPos {};
@@ -102,11 +106,13 @@ class ScenarioGroupSpawnComponent final : public Component<GroupScenarioBase, Sc
 public:
 	explicit ScenarioGroupSpawnComponent(const nlohmann::json& j)
 	{
-		InitBaseJsonField(j);
+		InitCommonFields(j);
 		m_GroupSpawnPos = j.value("position", vec2 {});
 		m_EnableSpawn = j.value("enable_spawn", true);
 	}
-	DECLARE_COMPONENT_NAME("set_group_spawn")
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "set_group_spawn";
 
 private:
 	void OnStartImpl() override

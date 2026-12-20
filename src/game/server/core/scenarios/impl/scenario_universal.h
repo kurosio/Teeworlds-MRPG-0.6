@@ -35,7 +35,6 @@ public:
 protected:
 	bool OnStopConditions() override;
 	void OnSetupScenario() override;
-	void ProcessStep(const nlohmann::json& step);
 };
 
 #endif

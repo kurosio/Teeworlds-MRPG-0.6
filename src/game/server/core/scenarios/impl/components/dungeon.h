@@ -21,7 +21,7 @@
  *
  * JSON fields: key (string), action (create/remove), position (vec2).
  */
-class DungeonDoorControlComponent final : public Component<CDungeonScenario, DungeonDoorControlComponent>
+class DungeonDoorControlComponent final : public StepComponent<CDungeonScenario>
 {
 	enum class EDoorAction { Create, Remove };
 
@@ -32,12 +32,14 @@ class DungeonDoorControlComponent final : public Component<CDungeonScenario, Dun
 public:
 	explicit DungeonDoorControlComponent(const nlohmann::json& j)
 	{
-		InitBaseJsonField(j);
+		InitCommonFields(j);
 		m_Key = j.value("key", "");
 		m_Pos = j.value("position", vec2 {});
 		m_Action = j.value("action", "create") == "remove" ? EDoorAction::Remove : EDoorAction::Create;
 	}
-	DECLARE_COMPONENT_NAME("dungeon_door_control")
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "dungeon_door_control";
 
 private:
 	void OnStartImpl() override
@@ -63,7 +65,7 @@ private:
  *
  * JSON fields: position (vec2), entire_group (bool), duration (int seconds), action_text (string).
  */
-class DungeonActivatePointComponent final : public PlayerAwareComponent<DungeonActivatePointComponent>
+class DungeonActivatePointComponent final : public PlayerAwareComponent
 {
 	static constexpr float CAPTURE_RADIUS = 128.f;
 	static constexpr int PROGRESS_UPDATES_PER_SECOND = 5;
@@ -122,13 +124,15 @@ class DungeonActivatePointComponent final : public PlayerAwareComponent<DungeonA
 public:
 	explicit DungeonActivatePointComponent(const nlohmann::json& j)
 	{
-		InitBaseJsonField(j);
+		InitCommonFields(j);
 		m_Position = j.value("position", vec2 {});
 		m_EntireGroup = j.value("entire_group", false);
 		m_Duration = j.value("duration", 0);
 		m_Action = j.value("action_text", "Activating Point");
 	}
-	DECLARE_COMPONENT_NAME("dungeon_activate_point")
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "dungeon_activate_point";
 
 private:
 	void OnStartImpl() override
@@ -140,7 +144,7 @@ private:
 	{
 		const int TickSpeed = Server()->TickSpeed();
 
-		if(Server()->Tick() % std::max(1, TickSpeed / 2) == 0)
+		if(Scenario()->IsHalfSecondBoundary())
 			GS()->CreateHammerHit(m_Position, Scenario()->GetClientsMask());
 
 		const auto vpPlayers = GetPlayers();
@@ -174,7 +178,7 @@ private:
 			return;
 		}
 
-		if(Server()->Tick() % std::max(1, TickSpeed / PROGRESS_UPDATES_PER_SECOND) == 0)
+		if(Scenario()->IsTickOf(PROGRESS_UPDATES_PER_SECOND))
 			AnnounceCaptureProgress();
 	}
 };
@@ -183,14 +187,16 @@ private:
  * @class DungeonCompleteComponent
  * @brief Finishes the dungeon run (the mode awards the group).
  */
-class DungeonCompleteComponent final : public Component<CDungeonScenario, DungeonCompleteComponent>
+class DungeonCompleteComponent final : public StepComponent<CDungeonScenario>
 {
 public:
 	explicit DungeonCompleteComponent(const nlohmann::json& j)
 	{
-		InitBaseJsonField(j);
+		InitCommonFields(j);
 	}
-	DECLARE_COMPONENT_NAME("dungeon_complete")
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "dungeon_complete";
 
 private:
 	void OnStartImpl() override

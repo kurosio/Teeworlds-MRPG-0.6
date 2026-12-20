@@ -8,31 +8,39 @@
 
 /**
  * @class PlayerAwareComponent
- * @brief Convenience base for components that work with scenario participants.
+ * @brief Base of the components that work with the participants of any scenario kind.
  *
- * The scenario itself answers who takes part (ScenarioBase::GetPlayers / ForEachClientID), so
- * a component does not care whether it runs inside a single-player scenario (tutorial, quest
- * scene) or a group scenario (dungeon, world). Keep this mixin thin: it only shortens the
- * call sites, all the knowledge lives in the scenario bases.
+ * Derive from this class when the component makes sense for a tutorial, a dungeon and a
+ * world alike (messages, objectives, conditions). The scenario answers who participates, so
+ * the component never asks which kind it is running in.
  *
- * Iteration helpers are templates on purpose: the lambdas stay inline and a per-tick loop over
- * the participants neither builds a player list nor goes through std::function indirection.
- * Use GetPlayers() only when the list itself is needed (counting, std::all_of/any_of).
+ * @code
+ * class ScenarioWaitComponent final : public PlayerAwareComponent
+ * {
+ *     ...
+ *     void OnActiveImpl() override { Finish(); }
+ * };
+ * @endcode
+ *
+ * Iteration helpers are templates on purpose: the lambdas stay inline, and a per-tick loop
+ * neither builds a player vector nor pays the std::function indirection. Use GetPlayers()
+ * only when the list itself is needed (counting, std::all_of / std::any_of).
  */
-template<typename T>
-class PlayerAwareComponent : public Component<ScenarioBase, T>
+class PlayerAwareComponent : public StepComponent<ScenarioBase>
 {
 protected:
+	//! Participants as a list. Allocates; prefer ForEachScenarioPlayer() in per-tick code.
 	std::vector<CPlayer*> GetPlayers() const
 	{
-		const ScenarioBase* pScenario = this->Scenario();
+		const ScenarioBase* pScenario = Scenario();
 		return pScenario ? pScenario->GetPlayers() : std::vector<CPlayer*>();
 	}
 
+	//! Visits every participant that is currently connected. No allocation.
 	template<typename F>
 	void ForEachScenarioPlayer(F&& Func) const
 	{
-		const ScenarioBase* pScenario = this->Scenario();
+		const ScenarioBase* pScenario = Scenario();
 		if(!pScenario)
 			return;
 
@@ -47,10 +55,11 @@ protected:
 		});
 	}
 
+	//! Visits the client ids of the participants (for broadcasts that do not need a player).
 	template<typename F>
 	void ForEachScenarioClientID(F&& Func) const
 	{
-		if(const ScenarioBase* pScenario = this->Scenario())
+		if(const ScenarioBase* pScenario = Scenario())
 			pScenario->ForEachClientID(Func);
 	}
 };

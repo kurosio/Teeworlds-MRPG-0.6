@@ -23,28 +23,6 @@ void CDungeonScenario::RemoveGroupDoor(const std::string& Key)
 
 void CDungeonScenario::OnSetupScenario()
 {
-	if(!m_JsonData.is_object() || !m_JsonData.contains("steps") || !m_JsonData["steps"].is_array())
-		return;
-
-	const auto& Steps = m_JsonData["steps"];
-	if(Steps.empty())
-		return;
-
-	// the first step of the blueprint starts the scenario
-	m_StartStepId = Steps[0].value("id", "");
-	for(const auto& StepJson : Steps)
-		ProcessStep(StepJson);
+	SetupFromBlueprint(m_JsonData);
 }
 
-void CDungeonScenario::ProcessStep(const nlohmann::json& stepJson)
-{
-	if(!stepJson.is_object())
-		return;
-
-	const StepId id = stepJson.value("id", "");
-	if(id.empty() || !stepJson.contains("components") || !stepJson["components"].is_array())
-		return;
-
-	auto& NewStep = AddStep(id, stepJson.value("msg_info", ""), stepJson.value("delay", -1));
-	SetupStep(NewStep, stepJson);
-}

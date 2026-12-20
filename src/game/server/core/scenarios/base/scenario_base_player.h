@@ -4,24 +4,36 @@
 #include "scenario_base.h"
 
 /**
- * @brief Scenario of a single participant (tutorial, quest scene).
+ * @brief Scenario of a single participant (tutorial, quest scene, eidolon bot).
  *
- * Everything the base class asks about participants is answered by the one client id
- * the scenario is bound to.
+ * Everything the base class asks about participants is answered by the one client id the
+ * scenario is bound to, so a component never has to guess who it is working for.
  */
 class PlayerScenarioBase : public ScenarioBase
 {
-	friend class CScenarioPlayerManager;
-
 protected:
 	int m_ClientID {};
+
 	bool OnPauseConditions() override;
 	bool OnStopConditions() override;
 
 public:
-	explicit PlayerScenarioBase(int Flags = FLAG_NONE) : ScenarioBase(Flags) { }
+	PlayerScenarioBase() = default;
+
+	/**
+	 * @brief Binds the client the scenario runs for.
+	 *
+	 * The scenario managers call it once, right after construction and before Start(): the
+	 * blueprint is already parsed for that client.
+	 */
+	void BindToClient(CGS* pGS, int ClientID, int ScenarioID = 0) noexcept
+	{
+		Bind(pGS, ScenarioID);
+		m_ClientID = ClientID;
+	}
+
+	int GetClientID() const noexcept { return m_ClientID; }
 	CPlayer* GetPlayer() const;
-	int GetClientID() const { return m_ClientID; }
 
 	std::vector<CPlayer*> GetPlayers() const override;
 	void ForEachClientID(const std::function<void(int)>& Func) const override;

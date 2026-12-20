@@ -26,7 +26,6 @@ public:
 
 protected:
 	void OnSetupScenario() override;
-	void ProcessStep(const nlohmann::json& step);
 	void OnScenarioStart() override;
 	void OnScenarioEnd() override;
 	void OnCharacterDeath(CPlayer* pVictim, CPlayer* pKiller, int Weapon) override;

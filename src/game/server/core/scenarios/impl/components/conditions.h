@@ -34,7 +34,7 @@
  * @param timeout (int seconds): give up after N seconds (0 = wait forever).
  * @param fail_step_id (string): jump here on timeout.
  */
-class ScenarioDynamicConditionComponent final : public ConditionBranchComponent<ScenarioDynamicConditionComponent>
+class ScenarioDynamicConditionComponent final : public ConditionBranchComponent
 {
 	enum class EConditionType
 	{
@@ -261,7 +261,7 @@ protected:
 public:
 	explicit ScenarioDynamicConditionComponent(const nlohmann::json& j)
 	{
-		InitBaseJsonField(j);
+		InitCommonFields(j);
 		InitBranchFields(j);
 		m_ConditionType = ParseConditionType(j.value("condition_type", "players_count"));
 		m_Compare = ParseCompare(j.value("compare", ">="));
@@ -276,7 +276,9 @@ public:
 		m_ShowProgress = j.value("show_progress", true);
 		m_CheckOnce = j.value("check_once", false);
 	}
-	DECLARE_COMPONENT_NAME("dynamic_condition")
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "dynamic_condition";
 
 private:
 	void OnStartImpl() override
@@ -301,7 +303,7 @@ private:
 		if(TickBranch(vpPlayers))
 			return;
 
-		if(m_ShowProgress && Server()->Tick() % Server()->TickSpeed() == 0)
+		if(m_ShowProgress && Scenario()->IsSecondBoundary())
 			AnnounceProgress();
 	}
 };
@@ -316,7 +318,7 @@ private:
  *
  * Dynamic branching (optional): pass_step_id, timeout, fail_step_id.
  */
-class ScenarioMovementConditionComponent final : public ConditionBranchComponent<ScenarioMovementConditionComponent>
+class ScenarioMovementConditionComponent final : public ConditionBranchComponent
 {
 	static constexpr float ANY_PLAYER_RADIUS = 128.f;
 	static constexpr float ENTIRE_GROUP_RADIUS = 256.f;
@@ -361,12 +363,14 @@ class ScenarioMovementConditionComponent final : public ConditionBranchComponent
 public:
 	explicit ScenarioMovementConditionComponent(const nlohmann::json& j)
 	{
-		InitBaseJsonField(j);
+		InitCommonFields(j);
 		InitBranchFields(j);
 		m_Position = j.value("position", vec2 {});
 		m_EntireGroup = j.value("entire_group", false);
 	}
-	DECLARE_COMPONENT_NAME("condition_movement")
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "condition_movement";
 
 protected:
 	bool EvaluateCondition(const std::vector<CPlayer*>& vpPlayers) const override
@@ -399,11 +403,10 @@ private:
 			return;
 
 		// the marker and the progress text are cosmetic, one update per half second is enough
-		const int HalfSecond = std::max(1, Server()->TickSpeed() / 2);
-		if(Server()->Tick() % HalfSecond == 0)
+		if(Scenario()->IsHalfSecondBoundary())
 			GS()->CreateHammerHit(m_Position, Scenario()->GetClientsMask());
 
-		if(m_EntireGroup && Server()->Tick() % Server()->TickSpeed() == 0)
+		if(m_EntireGroup && Scenario()->IsSecondBoundary())
 			AnnounceProgress(vpPlayers);
 
 		TickBranch(vpPlayers);

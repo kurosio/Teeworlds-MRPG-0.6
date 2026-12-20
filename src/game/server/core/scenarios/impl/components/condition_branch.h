@@ -9,24 +9,33 @@
 
 /**
  * @class ConditionBranchComponent
- * @brief Adds optional dynamic branching + timeout to "gate" style conditions.
+ * @brief Base of the "gate" components: they hold the step until a condition is met.
  *
- * Editor counterpart: the `pass_step_id`, `timeout`, `fail_step_id` fields exposed
- * on condition components in the scenario editor (dynamic_condition, quest_condition,
- * condition_movement). All of them are OPTIONAL and fully backward compatible:
+ * The three optional JSON fields are shared by every gate, so they are implemented once:
  *
- *  - pass_step_id (string): when the condition is satisfied, jump to this step
- *    instead of simply continuing the current step. Empty -> normal continuation.
- *  - timeout (int, seconds): if > 0, the condition gives up after this many seconds.
- *  - fail_step_id (string): step to jump to when the timeout expires. Empty -> the
- *    component simply finishes (the step continues as usual) once time runs out.
+ * | field          | meaning                                                        |
+ * | -------------- | -------------------------------------------------------------- |
+ * | `pass_step_id` | step to jump to when the condition is met (default: next step)  |
+ * | `timeout`      | seconds before the gate gives up (default: wait forever)        |
+ * | `fail_step_id` | step to jump to when the timeout expires (default: next step)    |
  *
- * Components derive from this mixin and implement EvaluateCondition() for the participant
- * list the runner hands in: the list is fetched once per tick instead of once per check.
- * They must call StartBranchTimer() from OnStartImpl() and TickBranch() from OnActiveImpl().
+ * A concrete gate writes only the condition itself:
+ * @code
+ * class ScenarioQuestConditionComponent final : public ConditionBranchComponent
+ * {
+ * protected:
+ *     bool EvaluateCondition(const std::vector<CPlayer*>& vpPlayers) const override;
+ *
+ * private:
+ *     void OnStartImpl() override { StartBranchTimer(); }
+ *     void OnActiveImpl() override { TickBranch(GetPlayers()); }
+ * };
+ * @endcode
+ *
+ * The participant list is passed in, so one tick fetches it once and reuses it for the
+ * condition, the timeout and the progress text.
  */
-template<typename T>
-class ConditionBranchComponent : public PlayerAwareComponent<T>
+class ConditionBranchComponent : public PlayerAwareComponent
 {
 protected:
 	StepId m_PassStepId {};
@@ -41,49 +50,59 @@ protected:
 		m_TimeoutSeconds = std::max(0, j.value("timeout", 0));
 	}
 
+	//! Arms the timeout; call it from OnStartImpl().
 	void StartBranchTimer()
 	{
-		m_TimeoutTick = (m_TimeoutSeconds > 0)
-			? int64_t(this->Server()->Tick()) + int64_t(m_TimeoutSeconds) * this->Server()->TickSpeed()
+		const IServer* pServer = Server();
+		const int64_t Tick = pServer ? pServer->Tick() : 0;
+		m_TimeoutTick = (m_TimeoutSeconds > 0 && pServer)
+			? Tick + int64_t(m_TimeoutSeconds) * pServer->TickSpeed()
 			: 0;
 	}
 
-	// Seconds left before the timeout (negative means "no timeout configured").
+	//! Seconds left before the gate gives up; -1 when no timeout is configured.
 	int GetTimeoutSecondsLeft() const
 	{
 		if(m_TimeoutSeconds <= 0)
 			return -1;
 
-		return static_cast<int>(std::max<int64_t>(0, (m_TimeoutTick - this->Server()->Tick()) / this->Server()->TickSpeed()));
+		const IServer* pServer = Server();
+		const int64_t Tick = pServer ? pServer->Tick() : 0;
+		const int TickSpeed = pServer ? std::max(1, pServer->TickSpeed()) : 1;
+		return static_cast<int>(std::max<int64_t>(0, (m_TimeoutTick - Tick) / TickSpeed));
 	}
 
 	bool IsTimedOut() const
 	{
-		return m_TimeoutSeconds > 0 && this->Server()->Tick() >= m_TimeoutTick;
+		if(m_TimeoutSeconds <= 0)
+			return false;
+
+		const IServer* pServer = Server();
+		return pServer && pServer->Tick() >= m_TimeoutTick;
 	}
 
-	// Finish on success: optionally branch to pass_step_id.
+	//! Ends the gate as passed, optionally jumping to `pass_step_id`.
 	void FinishPassed()
 	{
 		if(!m_PassStepId.empty())
-			this->m_NextStepId = m_PassStepId;
+			m_NextStepId = m_PassStepId;
 
-		this->Finish();
+		Finish();
 	}
 
-	// Finish on timeout: optionally branch to fail_step_id.
+	//! Ends the gate as timed out, optionally jumping to `fail_step_id`.
 	void FinishTimedOut()
 	{
 		if(!m_FailStepId.empty())
-			this->m_NextStepId = m_FailStepId;
+			m_NextStepId = m_FailStepId;
 
-		this->Finish();
+		Finish();
 	}
 
-	//! Derived classes implement the actual condition test for the given participant list.
+	//! The condition itself, evaluated for the given participants.
 	virtual bool EvaluateCondition(const std::vector<CPlayer*>& vpPlayers) const = 0;
 
-	//! Runs one evaluation tick. Returns true when the component finished.
+	//! Evaluates the condition and the timeout for one tick. Returns true when the gate ended.
 	bool TickBranch(const std::vector<CPlayer*>& vpPlayers)
 	{
 		if(EvaluateCondition(vpPlayers))

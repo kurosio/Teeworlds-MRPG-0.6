@@ -28,7 +28,9 @@ class WorldGroupLivesComponent final : public ScenarioGroupLivesComponent
 public:
 	explicit WorldGroupLivesComponent(const nlohmann::json& j)
 		: ScenarioGroupLivesComponent(j) { }
-	DECLARE_COMPONENT_NAME("world_group_lives")
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "world_group_lives";
 };
 
 /**
@@ -37,7 +39,7 @@ public:
  *
  * JSON fields: successful (bool, default true).
  */
-class WorldCompleteComponent final : public Component<CWorldScenario, WorldCompleteComponent>
+class WorldCompleteComponent final : public StepComponent<CWorldScenario>
 {
 	bool m_Successful {};
 
@@ -57,10 +59,12 @@ class WorldCompleteComponent final : public Component<CWorldScenario, WorldCompl
 public:
 	explicit WorldCompleteComponent(const nlohmann::json& j)
 	{
-		InitBaseJsonField(j);
+		InitCommonFields(j);
 		m_Successful = j.value("successful", true);
 	}
-	DECLARE_COMPONENT_NAME("world_complete")
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "world_complete";
 
 private:
 	void OnStartImpl() override

@@ -28,7 +28,7 @@
  * The JSON name is the original one and is kept for backwards compatibility: existing
  * blueprints and stored ScenarioData reference it.
  */
-class ScenarioShootmarkersComponent final : public PlayerAwareComponent<ScenarioShootmarkersComponent>
+class ScenarioShootmarkersComponent final : public PlayerAwareComponent
 {
 	CShootmarkerObjective m_Objective {};
 	std::vector<CShootmarkerObjective::Marker> m_vMarkers {};
@@ -36,7 +36,7 @@ class ScenarioShootmarkersComponent final : public PlayerAwareComponent<Scenario
 public:
 	explicit ScenarioShootmarkersComponent(const nlohmann::json& j)
 	{
-		InitBaseJsonField(j);
+		InitCommonFields(j);
 		if(const auto it = j.find("markers"); it != j.end() && it->is_array())
 		{
 			m_vMarkers.reserve(it->size());
@@ -51,7 +51,8 @@ public:
 		}
 	}
 
-	DECLARE_COMPONENT_NAME("universal_shootmarkers")
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "universal_shootmarkers";
 
 private:
 	void AnnounceObjective() const
@@ -76,7 +77,7 @@ private:
 		// participants of a group scenario can join after the markers were created
 		m_Objective.SetMask(Scenario()->GetClientsMask());
 
-		if(Server()->Tick() % Server()->TickSpeed() == 0)
+		if(Scenario()->IsSecondBoundary())
 			AnnounceObjective();
 
 		if(m_Objective.IsCompleted())
@@ -100,7 +101,7 @@ private:
  * Every participant gets own drop, so in a group the objective can not be completed by a
  * teammate. The JSON name is the original one and is kept for backwards compatibility.
  */
-class ScenarioPickItemTaskComponent final : public PlayerAwareComponent<ScenarioPickItemTaskComponent>
+class ScenarioPickItemTaskComponent final : public PlayerAwareComponent
 {
 	vec2 m_Pos {};
 	CItem m_Item {};
@@ -113,7 +114,7 @@ class ScenarioPickItemTaskComponent final : public PlayerAwareComponent<Scenario
 public:
 	explicit ScenarioPickItemTaskComponent(const nlohmann::json& j)
 	{
-		InitBaseJsonField(j);
+		InitCommonFields(j);
 		m_Pos = j.value("position", vec2 {});
 		m_Chat = j.value("chat", "");
 		m_Broadcast = j.value("broadcast", "");
@@ -121,7 +122,8 @@ public:
 			j["item"].get_to(m_Item);
 	}
 
-	DECLARE_COMPONENT_NAME("universal_pick_item_task")
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "universal_pick_item_task";
 
 private:
 	/**
@@ -185,7 +187,7 @@ private:
 
 		m_Objective.RefreshLifetime(Server()->TickSpeed() * g_Config.m_SvDroppedItemLifetime);
 
-		if(Server()->Tick() % Server()->TickSpeed() == 0)
+		if(Scenario()->IsSecondBoundary())
 			AnnounceObjective();
 
 		if(m_Objective.IsCompleted())

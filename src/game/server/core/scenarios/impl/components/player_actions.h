@@ -19,17 +19,19 @@
  * The teleport happens only when every participant has a character, so a group is not
  * split by a player that is still spawning.
  */
-class ScenarioTeleportComponent final : public PlayerAwareComponent<ScenarioTeleportComponent>
+class ScenarioTeleportComponent final : public PlayerAwareComponent
 {
 	vec2 m_NewPos {};
 
 public:
 	explicit ScenarioTeleportComponent(const nlohmann::json& j)
 	{
-		InitBaseJsonField(j);
+		InitCommonFields(j);
 		m_NewPos = j.value("position", vec2 {});
 	}
-	DECLARE_COMPONENT_NAME("teleport")
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "teleport";
 
 private:
 	void OnActiveImpl() override
@@ -57,17 +59,19 @@ private:
  * @class ScenarioMovingDisableComponent
  * @brief A component that enables or disables movement for all participants.
  */
-class ScenarioMovingDisableComponent final : public PlayerAwareComponent<ScenarioMovingDisableComponent>
+class ScenarioMovingDisableComponent final : public PlayerAwareComponent
 {
 	bool m_State {};
 
 public:
 	explicit ScenarioMovingDisableComponent(const nlohmann::json& j)
 	{
-		InitBaseJsonField(j);
+		InitCommonFields(j);
 		m_State = j.value("state", true);
 	}
-	DECLARE_COMPONENT_NAME("moving_disable")
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "moving_disable";
 
 private:
 	void OnActiveImpl() override
@@ -85,7 +89,7 @@ private:
  * @class ScenarioRestoreResourcesComponent
  * @brief A component that restores health, mana and ammunition of all participants.
  */
-class ScenarioRestoreResourcesComponent final : public PlayerAwareComponent<ScenarioRestoreResourcesComponent>
+class ScenarioRestoreResourcesComponent final : public PlayerAwareComponent
 {
 	bool m_RestoreHealth {};
 	bool m_RestoreMana {};
@@ -94,12 +98,14 @@ class ScenarioRestoreResourcesComponent final : public PlayerAwareComponent<Scen
 public:
 	explicit ScenarioRestoreResourcesComponent(const nlohmann::json& j)
 	{
-		InitBaseJsonField(j);
+		InitCommonFields(j);
 		m_RestoreHealth = j.value("restore_hp", true);
 		m_RestoreMana = j.value("restore_mp", true);
 		m_RestoreAmmo = j.value("restore_ammo", true);
 	}
-	DECLARE_COMPONENT_NAME("restore_resources")
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "restore_resources";
 
 private:
 	void OnStartImpl() override

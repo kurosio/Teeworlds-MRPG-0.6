@@ -31,7 +31,6 @@ public:
 
 protected:
 	void OnSetupScenario() override;
-	void ProcessStep(const nlohmann::json& step);
 };
 
 #endif

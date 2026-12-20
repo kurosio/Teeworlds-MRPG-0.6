@@ -17,7 +17,7 @@
  * @class ScenarioQuestActionComponent
  * @brief Accepts or resets a quest for every participant.
  */
-class ScenarioQuestActionComponent final : public PlayerAwareComponent<ScenarioQuestActionComponent>
+class ScenarioQuestActionComponent final : public PlayerAwareComponent
 {
 	enum class EAction { Reset, Accept };
 
@@ -27,11 +27,13 @@ class ScenarioQuestActionComponent final : public PlayerAwareComponent<ScenarioQ
 public:
 	explicit ScenarioQuestActionComponent(const nlohmann::json& j)
 	{
-		InitBaseJsonField(j);
+		InitCommonFields(j);
 		m_QuestID = j.value("quest_id", -1);
 		m_Action = j.value("action", "reset") == "accept" ? EAction::Accept : EAction::Reset;
 	}
-	DECLARE_COMPONENT_NAME("quest_action")
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "quest_action";
 
 private:
 	void OnStartImpl() override
@@ -71,7 +73,7 @@ private:
  *
  * Dynamic branching (optional): pass_step_id, timeout, fail_step_id.
  */
-class ScenarioQuestConditionComponent final : public ConditionBranchComponent<ScenarioQuestConditionComponent>
+class ScenarioQuestConditionComponent final : public ConditionBranchComponent
 {
 	enum class ECondition { Accepted, Finished, StepFinished };
 
@@ -108,14 +110,16 @@ class ScenarioQuestConditionComponent final : public ConditionBranchComponent<Sc
 public:
 	explicit ScenarioQuestConditionComponent(const nlohmann::json& j)
 	{
-		InitBaseJsonField(j);
+		InitCommonFields(j);
 		InitBranchFields(j);
 		m_QuestID = j.value("quest_id", -1);
 		m_Step = j.value("step", -1);
 		m_EntireGroup = j.value("entire_group", false);
 		m_Condition = ParseCondition(j.value("condition", "accepted"));
 	}
-	DECLARE_COMPONENT_NAME("quest_condition")
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "quest_condition";
 
 protected:
 	bool EvaluateCondition(const std::vector<CPlayer*>& vpPlayers) const override
