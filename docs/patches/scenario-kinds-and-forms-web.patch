@@ -1,235 +1,54 @@
-diff --git a/CHANGELOG.md b/CHANGELOG.md
-index 12c3b62..69fe7b2 100644
---- a/CHANGELOG.md
-+++ b/CHANGELOG.md
-@@ -2,6 +2,22 @@
- 
- ## Unreleased
- 
-+- Scenarios: **Stop scenario** is back in the step dropdown. The server ends a scenario on its
-+  own marker `::end` (`END_SCENARIO_STEP_ID`), but the editor had no way to write it, showed it as
-+  a broken link and rewrote it to "normal order" when the component was edited. The graph and the
-+  PHP validation now accept it as a target, and the dropdown offers it. The jump field is also no
-+  longer shown where the server never reads it: a gate jumps to its own pass/fail target and a
-+  completion component ends the scenario at once.
-+- Scenarios: the capture point is universal. It uses only the participants of the run, so the
-+  dungeon prefix was wrong: the type is `activate_point` in every mode and in both forms
-+  (`entire_group` decides between one participant and the whole group),
-+  `dungeon_activate_point` stays as its alias, and its progress bar counts from the moment the
-+  capture began instead of from the start of the server.
-+- Scenarios: the add menu of a mode is the only place that filtered components; a stored
-+  component the selected mode cannot run is now also reported when the mode changes and it stops
-+  the save with the offending types, so a file cannot reach the server with components the server
-+  drops. The door key of `door_control` picks the keys the scenario itself creates instead of
-+  asking the author to retype one.
- - Scenarios: a component name now says where the component lives, and the palette of every mode
-   is the same split the server enforces: no prefix — every scenario type and both forms, `group_`
-   — a group only, `dungeon_` — a dungeon only. `universal_door_control` and `dungeon_door_control`
 diff --git a/editor-studio/SCENARIO_LOGIC.md b/editor-studio/SCENARIO_LOGIC.md
-index ec2a8a4..8f41494 100644
+index f1b65b8..16c47e7 100644
 --- a/editor-studio/SCENARIO_LOGIC.md
 +++ b/editor-studio/SCENARIO_LOGIC.md
-@@ -20,9 +20,10 @@ so the palette below is a rule, not only an authoring aid.
-   markers, drops, mobs), and `world_complete` — the completion with the sound and the rewards.
- - **group types** need several participants: `set_group_flags`, `set_group_lives`,
-   `set_group_spawn`.
--- **dungeon types**: `dungeon_complete` (the silent dungeon finish), `dungeon_activate_point`
--  (the capture point) and the legacy preset `dungeon_door_control`. They belong to a dungeon and
--  are not offered anywhere else.
-+- **dungeon types**: `dungeon_complete` (the silent dungeon finish) and the legacy preset
-+  `dungeon_door_control`. They belong to a dungeon and are not offered anywhere else. The capture
-+  point used to be a dungeon type; it uses only the participants of the run, so it is universal
-+  now (`activate_point`, with `dungeon_activate_point` as its old name).
- - **world types**: the legacy preset `world_group_lives`. The world mode itself is a group mode,
-   so it also gets the group types.
- 
-@@ -68,9 +69,9 @@ not necessarily end its step: the step completion logic, other components and st
+@@ -70,7 +70,7 @@ not necessarily end its step: the step completion logic, other components and st
  | `use_chat_code` | Waits for an exact chat message from any participant. `hidden` hides the objective reminder, not the chat message itself. |
  | `item_condition` | Waits until the participants (one of them, or all of them with `entire_group`) have the required quantity, optionally removing that quantity from each. |
  | `pick_item_task` | Creates personal drops for eligible participants and waits for the pickups (all of them with `entire_group`); unused drops are cleaned up at step end. |
 -| `shootmarkers` | Creates markers and waits until participants destroy all of them with projectiles; remaining markers are cleaned up at step end. |
-+| `shootmarkers` | Creates markers and waits until participants destroy all of them with projectiles. The markers belong to the whole scenario, so every participant can damage them and every participant sees the same counters (`Targets: destroyed/total | Hits: taken/total`), including one who joined after the step started. One projectile takes one hit. Remaining markers are cleaned up at step end. |
++| `shootmarkers` | Creates markers and waits until participants destroy all of them with their own projectiles; the marker that takes its last hit disappears at once, and remaining markers are cleaned up at step end. |
  | `defeat_mobs` | Spawns configured mobs. Annihilation waits until none remain, wave counts kills, and survival waits for a timer; scenario mobs are cleaned up at step end. |
--| `dungeon_activate_point` | Requires one or all participants at a point for `duration` seconds. Leaving interrupts the capture and resets its timer. |
-+| `activate_point` | Requires one participant, or the whole group with `entire_group`, at a point for `duration` seconds. Leaving interrupts the capture and resets its timer; the progress bar counts from the moment the capture began. |
+ | `activate_point` | Requires one or all participants at a point for `duration` seconds. Leaving interrupts the capture and resets its timer. |
  
- ## Doors
+@@ -159,9 +159,12 @@ add menu offers the same names in every mode.
+   objective ends only when all of them are collected. A participant that already owns a
+   non-stackable item is skipped; if every participant already owns it, the step completes
+   at once.
+-- **Shooting markers.** A marker is destroyed by projectiles of the scenario participants;
+-  the step completes when all markers are destroyed. Markers accept the whole group, they do
+-  not belong to one player.
++- **Shooting markers.** A marker is destroyed by projectiles of the scenario participants:
++  a projectile of the world, or one whose owner is not a participant, is rejected before its
++  bit in the participant mask is read, so it neither hits nor counts. The projectile that
++  takes the last required hit removes the marker immediately, so the rest of that tick cannot
++  spend a hit on a marker that is already gone. The step completes when all markers are
++  destroyed. Markers accept the whole group, they do not belong to one player.
+ - **Step lifetime.** Markers and uncollected drops are removed when the step ends, so an
+   aborted or finished objective never leaves entities for the next step.
+ - Old `universal` scenarios keep the previous single-player behaviour, the JSON fields did
+@@ -220,7 +223,9 @@ The SQL test is read-only. It loads each scenario through the editor and compare
+ step and normalized component data after export; item-name placeholders are reported
+ separately. It does not test the C++ loader or a live database or multiplayer session.
  
-@@ -79,6 +80,14 @@ from the blueprint: `position` is where the wall starts and the server extends i
- nearest wall, exactly like the doors of houses and of the dungeon entrance. `action: create` builds
- the door under `key`, `action: remove` removes it by the same key, so a later step can open the way.
- 
-+## Step navigation
-+
-+A component's **Go to step** field is the jump the server takes when the component finishes; an
-+empty value keeps the normal step order. **Stop scenario** writes the server's own stop marker
-+`::end` (`END_SCENARIO_STEP_ID`), which ends the scenario instead of continuing. The field is not
-+offered where the server never reads it: a gate jumps to its own pass/fail or true/false target,
-+and a completion component (`scenario_complete`, `dungeon_complete`) ends the scenario at once.
-+
- A scenario door belongs to the scenario that built it. It stops **its own characters** — the
- participants and the mobs the scenario spawned — and nobody else: a player running his own
- single-player scenario on the same map walks through it and does not even see it, so two players
-diff --git a/editor-studio/api/ai-schema.php b/editor-studio/api/ai-schema.php
-index 4a4903e..a106e14 100644
---- a/editor-studio/api/ai-schema.php
-+++ b/editor-studio/api/ai-schema.php
-@@ -317,7 +317,7 @@ function ai_schema_scenario_definitions(): array
-     // universal types work everywhere, group types need a group, the dungeon and the world keep
-     // their own targeted types. A type outside its mode is not created by the server.
-     $groupComponents = ['group_set_flags', 'group_set_lives', 'group_set_spawn'];
--    $dungeonOnlyComponents = ['dungeon_complete', 'dungeon_activate_point'];
-+    $dungeonOnlyComponents = ['dungeon_complete'];
-     // the prefix of a type is its scope: none — every mode, group_ — the group form, dungeon_ — the dungeon
-     $universalComponents = array_values(array_diff(
-         scenario_known_component_types(),
-diff --git a/editor-studio/api/scenario-files.php b/editor-studio/api/scenario-files.php
-index e2f15d6..b95915f 100644
---- a/editor-studio/api/scenario-files.php
-+++ b/editor-studio/api/scenario-files.php
-@@ -318,6 +318,7 @@ function scenario_known_component_types(): array
-         'quest_action',
-         'defeat_mobs',
-         'restore_resources',
-+        'activate_point',
-         'door_control',
-         'item_condition',
-         'pick_item_task',
-@@ -328,7 +329,6 @@ function scenario_known_component_types(): array
-         'group_set_lives',
-         'group_set_spawn',
-         // dungeon_: the dungeon only
--        'dungeon_activate_point',
-         'dungeon_complete',
-     ];
- }
-@@ -346,6 +346,7 @@ function scenario_component_aliases(): array
-         // the names from before the name said where a component lives (server: ComponentRegistry::Aliases)
-         'universal_door_control' => 'door_control',
-         'dungeon_door_control' => 'door_control',
-+        'dungeon_activate_point' => 'activate_point',
-         'universal_condition_item' => 'item_condition',
-         'universal_pick_item_task' => 'pick_item_task',
-         'universal_shootmarkers' => 'shootmarkers',
-@@ -746,7 +747,8 @@ function scenario_validate_content(
-         }
- 
-         foreach ($linkChecks as $link) {
--            if (!isset($stepIds[$link['target']])) {
-+            // `::end` is the server's stop marker, not a step of the file.
-+            if ($link['target'] !== '::end' && !isset($stepIds[$link['target']])) {
-                 $errors[] = [
-                     'code' => 'broken_step_link',
-                     'field' => $link['field'],
-diff --git a/editor-studio/editor-core/blueprint-view.js b/editor-studio/editor-core/blueprint-view.js
-index 6e49297..b999c18 100644
---- a/editor-studio/editor-core/blueprint-view.js
-+++ b/editor-studio/editor-core/blueprint-view.js
-@@ -901,7 +901,8 @@
-         row.dataset.componentId = comp.component_id;
-         row.style.setProperty('--bp-comp-color', color);
- 
--        const broken = links.some(l => !allIds.has(l.targetId));
-+        // A link to `::end` stops the scenario: it is a valid target without a node.
-+        const broken = links.some(l => l.targetId !== '::end' && !allIds.has(l.targetId));
-         if (broken) row.classList.add('is-broken');
-         // Links pointing into another event block: they are in the data, but
-         // never drawn and never executed. Flag the row so the dead link can be
-@@ -1115,6 +1116,7 @@
-         const fromKey = this.eventKeyOfStep(step.id);
-         (step.components || []).filter(Boolean).forEach(comp => {
-           (this.editor.getComponentLinks(comp) || []).forEach(link => {
-+            if (link.targetId === '::end') return;
-             edges.push({
-               from: step.id, to: link.targetId, comp, field: link.field,
-               crossEvent: this.eventKeyOfStep(link.targetId) !== fromKey
-diff --git a/editor-studio/editor-core/registry.js b/editor-studio/editor-core/registry.js
-index bce122d..032b0e9 100644
---- a/editor-studio/editor-core/registry.js
-+++ b/editor-studio/editor-core/registry.js
-@@ -394,11 +394,11 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
-         emoticon_type: createField('number', 'Icon type', -1, { ui: { min: -1, max: 999 } })
-       }
-     },
--    dungeon_activate_point: {
-+    activate_point: {
-       name: 'Capture point',
-       class: 'interactive',
-       icon: 'fa-solid fa-location-dot',
--      desc: 'Wait for one or all participants to hold a point; leaving interrupts the capture.',
-+      desc: 'Hold a point for the configured time: one participant, or the whole group with the switch; leaving interrupts the capture.',
-       fields: {
-         position: createField('vec2', 'Position', { x: 400, y: 3000 }, { ui: { min: -99999, max: 99999, step: 0.1 } }),
-         duration: createField('number', 'Duration (seconds)', 5, { ui: { min: 0, max: 9999 } }),
-@@ -468,6 +468,7 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
-     // the names from before the name said where a component lives (server: ComponentRegistry::Aliases)
-     universal_door_control: { type: 'door_control' },
-     dungeon_door_control: { type: 'door_control' },
-+    dungeon_activate_point: { type: 'activate_point' },
-     universal_condition_item: { type: 'item_condition' },
-     universal_pick_item_task: { type: 'pick_item_task' },
-     universal_shootmarkers: { type: 'shootmarkers' },
-@@ -553,7 +554,7 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
-   // their own targeted types. All registered schemas stay available for loading and editing
-   // existing files, including the legacy presets that are not offered in the add menu.
-   const groupComponentTypes = ['group_set_flags', 'group_set_lives', 'group_set_spawn'];
--  const dungeonOnlyComponentTypes = ['dungeon_complete', 'dungeon_activate_point'];
-+  const dungeonOnlyComponentTypes = ['dungeon_complete'];
-   // no world-only type is left: the world names were group state and the plain completion
-   const worldOnlyComponentTypes = [];
-   const universalComponentTypes = Object.keys(componentSchemas).filter(type =>
-@@ -567,7 +568,6 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
-   // editor can warn about a stored component the current mode would lose.
-   const componentAvailability = {
-     dungeon_complete: { kinds: ['dungeon'], form: 'group' },
--    dungeon_activate_point: { kinds: ['dungeon'], form: 'group' },
-     group_set_flags: { kinds: null, form: 'group' },
-     group_set_lives: { kinds: null, form: 'group' },
-     group_set_spawn: { kinds: null, form: 'group' }
-diff --git a/editor-studio/localization/lang_ru.js b/editor-studio/localization/lang_ru.js
-index b89df80..163ef65 100644
---- a/editor-studio/localization/lang_ru.js
-+++ b/editor-studio/localization/lang_ru.js
-@@ -149,6 +149,7 @@ window.EditorCoreLocalization.register({
-     ", warnings:": ", предупреждений:",
-     ", {0} group(s)": ", {0} групп(ы)",
-     "-- Not selected --": "-- Не выбрано --",
-+    "Stop scenario (::end)": "Остановить сценарий (::end)",
-     ". Available tabs are listed in “My requests”.": ". Доступные вкладки можно посмотреть в «Моих запросах».",
-     ". Backup:": ". Резервная копия:",
-     ". Without a main group the old format is kept.": ". Без основной группы сохраняется старый формат.",
-@@ -3350,6 +3351,11 @@ window.EditorCoreLocalization.register({
-     "Alt+Right": "Alt+Вправо",
-     "Unsaved changes. Close without saving?": "Есть несохранённые изменения. Закрыть без сохранения?",
- 
-+    "{0} component(s) [{1}]": "{0} компонент(ов) [{1}]",
-+    "{0} do not belong to \"{1}\": the server will not create them. Replace or remove them before saving.": "{0} не относятся к типу сценария «{1}»: сервер их не создаст. Замените или удалите их перед сохранением.",
-+    "{0} cannot work in the \"{1}\" scenario type. Replace or remove them, or change the scenario type.": "{0} не могут работать в типе сценария «{1}». Замените или удалите их либо смените тип сценария.",
-+    "Existing keys": "Существующие ключи",
-+    "— pick a key —": "— выберите ключ —",
-     "{0} legacy component(s) were updated to the current format. Save the scenario to keep them.": "{0} устаревших компонентов заменены актуальными именами. Сохраните сценарий, чтобы закрепить это.",
-     "A group scenario started by a dungeon": "Групповой сценарий, который запускает подземелье",
-     "A scenario for every player in the world": "Сценарий для всех игроков в мире",
-@@ -3380,7 +3386,7 @@ window.EditorCoreLocalization.register({
-     "Teleport all participants once every participant has a character.": "Телепортирует всех участников, когда у каждого появится персонаж.",
-     "Enable or disable movement for participants with a character.": "Включает или отключает движение участников с персонажем.",
-     "Set an emote and optionally show an emoticon for participants with a character.": "Устанавливает эмоцию и при необходимости показывает смайлик участникам с персонажем.",
--    "Wait for one or all participants to hold a point; leaving interrupts the capture.": "Ждёт, пока один или все участники удержат точку; выход из области прерывает захват.",
-+    "Hold a point for the configured time: one participant, or the whole group with the switch; leaving interrupts the capture.": "Удерживает точку заданное время: один участник или, с переключателем, вся группа; выход из области прерывает захват.",
-     "Check a quest state for one or all participants; supports branching and timeout.": "Проверяет состояние квеста одного или всех участников; поддерживает ветвление и тайм-аут.",
-     "Create or remove a scenario door by key; identical to universal door control.": "Создаёт или удаляет дверь сценария по ключу; работает так же, как универсальная дверь.",
-     "Set, add or subtract scenario lives; identical to group lives control.": "Устанавливает, добавляет или отнимает жизни сценария; работает так же, как управление жизнями группы.",
+-The checked server source (`9c41e3a`) shares shootmarker progress and updates participant
+-masks. Its marker tick does not validate a projectile owner before passing it to the mask
+-bit shift, and does not stop consuming projectiles immediately when target health reaches
+-zero. These server-side edge cases require a fix and game-level tests in the C++ repository.
++The checked server source shares shootmarker progress and updates participant masks. Its
++marker tick rejects a projectile whose owner is outside the player range before the mask bit
++is read, and takes the last hit as the end of that marker, so no projectile of the same tick
++is spent on a marker that is already gone. The mask helper itself selects nobody for a client
++id outside the client range instead of shifting by a negative amount. The compatibility test
++pins these rules; a live multiplayer session stays out of scope.
 diff --git a/editor-studio/scenario-editor.html b/editor-studio/scenario-editor.html
-index cfdc3f7..337b6c5 100644
+index 2ac7afd..f6bf4ad 100644
 --- a/editor-studio/scenario-editor.html
 +++ b/editor-studio/scenario-editor.html
-@@ -1392,13 +1392,6 @@
-             // shows that separation everywhere (colour + icon per event) and refuses
-             // to create links that cross an event boundary.
- 
--            // One colour/icon per event so the same block always looks the same in
--            // the step list, the navigator and the graph. The palette itself lives
--            // in editor-core/scenario-events.js (shared with the graph preview).
+@@ -1395,10 +1395,6 @@
+             // One colour/icon per event so the same block always looks the same in
+             // the step list, the navigator and the graph. The palette itself lives
+             // in editor-core/scenario-events.js (shared with the graph preview).
 -            getEventStyles() {
 -                return window.EditorCore?.ScenarioEvents?.COLORS || {};
 -            }
@@ -237,72 +56,7 @@ index cfdc3f7..337b6c5 100644
              getEventStyle(eventKey) {
                  const isEvent = this.isKnownScenarioEvent(eventKey);
                  const meta = window.EditorCore?.ScenarioEvents
-@@ -1449,6 +1442,8 @@
-                     const fromKey = this.getStepEventKey(step.id);
-                     (step.components || []).filter(Boolean).forEach((comp) => {
-                         this.getComponentLinks(comp).forEach((link) => {
-+                            // the stop marker belongs to no event, so it cannot cross one
-+                            if (link.targetId === '::end') return;
-                             if (this.getStepEventKey(link.targetId) !== fromKey) {
-                                 broken.push({
-                                     stepId: step.id, componentId: comp.component_id,
-@@ -1495,14 +1490,30 @@
-                 return !availability.form || availability.form === form;
-             }
- 
--            countComponentsOutsideMode() {
--                let count = 0;
-+            listComponentsOutsideMode() {
-+                const outside = [];
-                 this.scenarioData.steps.forEach(step => {
-                     (Array.isArray(step?.components) ? step.components : []).forEach(component => {
--                        if (!this.componentAllowedInMode(component?.type)) count++;
-+                        if (!this.componentAllowedInMode(component?.type)) {
-+                            outside.push({ stepId: step?.id || '?', type: component?.type || '?' });
-+                        }
-                     });
-                 });
--                return count;
-+                return outside;
-+            }
-+
-+            countComponentsOutsideMode() {
-+                return this.listComponentsOutsideMode().length;
-+            }
-+
-+            // One line for the toast: the types with their count, then the steps they sit in.
-+            describeComponentsOutsideMode(outside = this.listComponentsOutsideMode()) {
-+                const perType = new Map();
-+                outside.forEach(({ type }) => perType.set(type, (perType.get(type) || 0) + 1));
-+                const summary = Array.from(perType.entries())
-+                    .map(([type, count]) => (count > 1 ? `${type} ×${count}` : type))
-+                    .join(', ');
-+                return `${outside.length} component(s) [${summary}]`;
-             }
- 
-             // The file names its own mode. Only a file written before the mode was stored
-@@ -1517,7 +1528,7 @@
-                     return data.scenario_mode;
-                 }
- 
--                const families = [['dungeon', /^(dungeon_complete|dungeon_activate_point)$/]];
-+                const families = [['dungeon', /^dungeon_complete$/]];
-                 const types = data.steps
-                     .flatMap(step => (Array.isArray(step?.components) ? step.components : []))
-                     .map(component => String(component?.type || ''));
-@@ -1713,6 +1724,11 @@
-                     this.applyMode(this.scenarioModeSelect.value, { markDirty: true });
-                     this.hideAddComponentMenu();
-                     this.renderAll();
-+                    const outsideMode = this.listComponentsOutsideMode();
-+                    if (outsideMode.length > 0) {
-+                        const label = this.scenarioModes[this.currentMode]?.label || this.currentMode;
-+                        this.showToast(`${this.describeComponentsOutsideMode(outsideMode)} do not belong to "${label}": the server will not create them. Replace or remove them before saving.`, 'warning');
-+                    }
-                 });
-                 this.scenarioSelect.addEventListener('change', async () => {
-                     const nextFile = this.scenarioSelect.value;
-@@ -2154,12 +2170,6 @@
+@@ -2178,13 +2174,7 @@
                  if (!ed.ungrouped_steps.includes(stepId)) ed.ungrouped_steps.push(stepId);
              }
  
@@ -312,153 +66,39 @@ index cfdc3f7..337b6c5 100644
 -            moveComponentToStep(fromStepId, componentId, toStepId) {
 -                return this.moveComponent(fromStepId, componentId, toStepId, null);
 -            }
-             // Move/reorder a component. If toStepId === fromStepId, this reorders
+-            // Move/reorder a component. If toStepId === fromStepId, this reorders
++            // Move/reorder a component (graph icon drag). If toStepId === fromStepId, this reorders
              // within the step. `beforeId` is the component to insert BEFORE (null =
              // append to the end). Works on the real arrays — JSON output unchanged.
-@@ -2912,6 +2922,16 @@
-                 const scrollTop = body.scrollTop;
-                 body.innerHTML = this.buildModalForm(data, step);
-                 if (scrollTop) body.scrollTop = scrollTop;
-+                // The key picker of a door fills the key input next to it.
-+                body.querySelectorAll('[data-door-key-picker]').forEach((picker) => {
-+                    picker.addEventListener('change', () => {
-+                        const input = body.querySelector('input[name="key"]');
-+                        if (!input || !picker.value) return;
-+                        input.value = picker.value;
-+                        input.dispatchEvent(new Event('input', { bubbles: true }));
-+                        this.dirty.markDirty();
-+                    });
-+                });
-                 // PositionPicker lives inside dynamic modal forms: refresh its world setting.
-                 window.EditorCore?.PositionPicker?.scan?.(body);
-                 window.EditorCore?.Validation?.bind?.(body);
-@@ -3056,6 +3076,22 @@
-                 this.dirty.markDirty();
-             }
- 
-+            /**
-+             * Keys the scenario itself creates, as a shortcut list under the key field. The select
-+             * carries no `name`, so it only fills the input next to it; the input stays the value.
-+             */
-+            buildDoorKeyPicker(data) {
-+                if (data.action !== 'remove') return '';
-+                const keys = this.collectAllDoorKeys();
-+                if (keys.length === 0) return '';
-+                const escape = EditorCore.utils.escapeHtml;
-+                const options = keys
-+                    .map((key) => `<option value="${escape(key)}"${key === data.key ? ' selected' : ''}>${escape(key)}</option>`)
-+                    .join('');
-+                return `<div class="sc-door-key-picker"><label class="editor-label text-xs">Existing keys</label>`
-+                    + `<select class="editor-input form-input text-sm" data-door-key-picker><option value="">— pick a key —</option>${options}</select></div>`;
-+            }
-+
-             /* Широкое поле: раскрывается на всю строку формы. */
-             isWideModalField(field) {
-                 const type = String(field?.type || '').toLowerCase();
-@@ -3114,13 +3150,16 @@
-                         `</div>`
-                     );
-                 };
--                pushNavRow('next_step_id', 'Go to step (if needed)', data.next_step_id);
--
-                 // `execution_time` and `next_step_id` are fields of every server component;
--                // the run time is rendered from the schema, the jump from the nav rows.
-+                // the run time is rendered from the schema, the jump from the nav rows. A gate
-+                // jumps to its own branch and a completion component ends the scenario, so for
-+                // them the configured jump is never read and the form does not offer it.
-                 const componentSchema = this.componentTypes[data.type] || this.allComponentTypes[data.type] || {};
-                 const componentFields = componentSchema.fields || {};
-                 const componentLinkFields = Array.isArray(componentSchema.linkTargets) ? componentSchema.linkTargets : [];
-+                if (componentLinkFields.length === 0 && !String(data.type).endsWith('_complete')) {
-+                    pushNavRow('next_step_id', 'Go to step (if needed)', data.next_step_id);
-+                }
-                 const filteredFields = Object.fromEntries(Object.entries(componentFields).filter(([key]) => key !== 'next_step_id' && key !== 'delay' && !componentLinkFields.includes(key)));
- 
-                 // Ветки (TRUE/FALSE и подобные) — такие же строки переходов.
-@@ -3135,6 +3174,12 @@
-                         data,
-                         options: renderOptions
-                     });
-+                    // A door is opened by the key its create step wrote: the author picks a key
-+                    // the scenario already builds instead of retyping it (a typo opened nothing).
-+                    if (data.type === 'door_control' && path === 'key') {
-+                        pushField(html + this.buildDoorKeyPicker(data), this.modalFieldSize(field));
-+                        return;
-+                    }
-                     pushField(html, this.modalFieldSize(field));
-                 });
- 
-@@ -3558,6 +3603,15 @@
- 
-             async saveScenario() {
-                 if (!this.validateAllStepIds()) return this.showToast('Some steps have invalid IDs. Fix them!', 'error');
-+
-+                // The server creates a component only inside its kind and form: saving a file the
-+                // server would partly drop only moves the surprise to the running server.
-+                const outsideMode = this.listComponentsOutsideMode();
-+                if (outsideMode.length > 0) {
-+                    const label = this.scenarioModes[this.currentMode]?.label || this.currentMode;
-+                    return this.showToast(`${this.describeComponentsOutsideMode(outsideMode)} cannot work in the "${label}" scenario type. Replace or remove them, or change the scenario type.`, 'error');
-+                }
-+
-                 let filename = this.saveAsInput.value.trim() || this.scenarioSelect.value;
-                 if (!filename) return this.showToast('Enter a file name to save!', 'error');
-                 if (!filename.endsWith('.json')) filename += '.json';
-@@ -3875,6 +3929,8 @@
-              * form never silently rewrites the data.
-              */
-             populateStepDropdown(select, selectedValue, excludeId = null, eventKey = null) {
-+                // `::end` is the server's own target for "stop here, do not continue in order"
-+                // (END_SCENARIO_STEP_ID in src/base/types.h), so it belongs in the list.
-                 const all = this.scenarioData.steps.filter(s => s.id !== excludeId);
-                 const options = eventKey === null
-                     ? all.slice()
-@@ -3887,7 +3943,9 @@
-                     const style = this.getStepEventStyle(stepId);
-                     return style.isEvent ? `${stepId} · ${style.label}` : stepId;
-                 };
--                select.innerHTML = `<option value="">-- Not selected --</option>` + options
-+                select.innerHTML = `<option value="">-- Not selected --</option>`
-+                    + `<option value="::end" ${selectedValue === '::end' ? 'selected' : ''}>Stop scenario (::end)</option>`
-+                    + options
-                     .map((s) => {
-                         const foreign = eventKey !== null && this.getStepEventKey(s.id) !== eventKey;
-                         return `<option value="${EditorCore.utils.escapeHtml(s.id)}" ${s.id === selectedValue ? 'selected' : ''}>${EditorCore.utils.escapeHtml(optionLabel(s.id))}${foreign ? ' ⚠ other event' : ''}</option>`;
-@@ -3991,7 +4049,7 @@
-                         case 'follow_camera': return T('To the point (<b>{0}, {1}</b>), {2}', [E(data.position?.x), E(data.position?.y), data.smooth ? T('smoothly') : T('instantly')]);
-                         case 'condition_movement': return T('Reach the point (<b>{0}, {1}</b>), {2}', [E(data.position?.x), E(data.position?.y), data.entire_group ? T('the whole group') : T('one player')]) + this.formatBranchSuffix(data);
-                         case 'teleport': return T('To the point (<b>{0}, {1}</b>)', [E(data.position?.x), E(data.position?.y)]);
--                        case 'dungeon_activate_point': return T('Text: "<b>{0}</b>", Time: <b>{1}</b> sec.', [E(data.action_text || ''), E(data.duration)]);
-+                        case 'activate_point': return T('Text: "<b>{0}</b>", Time: <b>{1}</b> sec.{2}', [E(data.action_text || ''), E(data.duration), data.entire_group ? T(', the whole group') : '']);
-                         case 'dungeon_complete': return T('Dungeon completion');
-                         default: return ``;
-                     }
-@@ -4441,7 +4499,7 @@
-                     ['Logic & conditions', ['branch_random', 'dynamic_condition', 'condition_movement', 'defeat_mobs', 'use_chat_code', 'item_condition', 'pick_item_task', 'shootmarkers']],
-                     ['Messages & presentation', ['message', 'wait', 'follow_camera', 'emote']],
-                     ['Player & quests', ['teleport', 'moving_disable', 'quest_action', 'restore_resources']],
--                    ['Scenario actions', ['dungeon_activate_point', 'door_control', 'scenario_complete']],
-+                    ['Scenario actions', ['activate_point', 'door_control', 'scenario_complete']],
-                     ['Group & dungeon', ['group_set_flags', 'group_set_lives', 'group_set_spawn', 'dungeon_complete']]
-                 ];
-                 const assigned = new Set(categories.flatMap(([, types]) => types));
+             moveComponent(fromStepId, componentId, toStepId, beforeId = null) {
 diff --git a/editor-studio/tests/game-server-compat.test.cjs b/editor-studio/tests/game-server-compat.test.cjs
-index 0301dd4..8c9f70c 100644
+index d7536e2..86e8833 100644
 --- a/editor-studio/tests/game-server-compat.test.cjs
 +++ b/editor-studio/tests/game-server-compat.test.cjs
-@@ -187,8 +187,8 @@ mainRepoTest('scenario branch components, component defaults, completion_logic,
-   assert.equal(componentSchemas.use_chat_code.fields.hidden.default, true);
-   assert.equal(componentSchemas.group_set_spawn.fields.enable_spawn.default, true);
-   assert.equal(componentSchemas.condition_movement.fields.entire_group.default, false);
--  assert.equal(componentSchemas.dungeon_activate_point.fields.entire_group.default, false);
--  assert.equal(componentSchemas.dungeon_activate_point.fields.duration.ui.min, 0);
-+  assert.equal(componentSchemas.activate_point.fields.entire_group.default, false);
-+  assert.equal(componentSchemas.activate_point.fields.duration.ui.min, 0);
- 
-   const scenarioFilesPhp = read('api/scenario-files.php');
-   const aiSchemaPhp = read('api/ai-schema.php');
+@@ -221,3 +221,21 @@ mainRepoTest('scenario branch components, component defaults, completion_logic,
+   assert.deepEqual(npcOpts.map(o => o.value), [-1, 0, 1, 2]);
+   assert.match(read('editor-core/field-renderer.js'), /ui\.valueType\s*\?\s*`data-value-type=/);
+ });
++
++// The editor tells scenario authors that a marker only takes shots of the participants and
++// that the last hit ends the marker: the server has to keep both rules.
++mainRepoTest('shootmarker tick validates the projectile owner and stops at the last hit', () => {
++  const marker = fs.readFileSync(path.join(repo, 'src/game/server/core/scenarios/entities/shootmarker_objective.cpp'), 'utf8');
++  const tick = marker.slice(marker.indexOf('void TickMarker('));
++  assert.ok(tick.length, 'missing TickMarker');
++  // An owner outside the player range would turn the mask bit shift into undefined behaviour.
++  const ownerGuard = tick.indexOf('OwnerCID >= MAX_PLAYERS');
++  assert.ok(ownerGuard !== -1, 'the projectile owner is validated');
++  assert.ok(ownerGuard < tick.indexOf('CmaskIsSet('), 'the owner is validated before the mask is read');
++  // A marker that took its last hit is gone for the rest of the tick, not on the next one.
++  assert.match(tick, /if\(Health <= 0\)\s*\{\s*DestroyMarker\(pBase\);\s*break;/);
++
++  const gamecontext = fs.readFileSync(path.join(repo, 'src/game/server/gamecontext.h'), 'utf8');
++  assert.match(gamecontext, /CmaskOne\(int ClientID\) \{ return \(ClientID >= 0 && ClientID < MAX_CLIENTS\)/,
++    'a client id outside the range selects nobody instead of shifting by a negative amount');
++});
 diff --git a/editor-studio/tests/scenario-events.test.cjs b/editor-studio/tests/scenario-events.test.cjs
-index af303aa..3321b82 100644
+index af303aa..5810415 100644
 --- a/editor-studio/tests/scenario-events.test.cjs
 +++ b/editor-studio/tests/scenario-events.test.cjs
 @@ -167,7 +167,9 @@ test('the graph preview page stays in sync with the editor palette', () => {
@@ -466,128 +106,10 @@ index af303aa..3321b82 100644
    assert.match(preview, /on_recieve_objectives/);
    assert.match(preview, /on_end/);
 -  // Палитра — единственный источник цветов: в редакторе её больше нет.
-+  // Палитра — единственный источник цветов: редактор спрашивает цвет у неё,
-+  // а не держит собственную таблицу (и не держит неиспользуемый геттер таблицы).
++  // Палитра — единственный источник цветов: редактор спрашивает её у общего модуля
++  // и не держит своей копии.
    const html = read('scenario-editor.html');
 -  assert.match(html, /window\.EditorCore\?\.ScenarioEvents\?\.COLORS/);
-+  assert.match(html, /window\.EditorCore\?\.ScenarioEvents/);
-+  assert.doesNotMatch(html, /getEventStyles\(\)\s*\{/);
- });
-diff --git a/editor-studio/tests/scenario-graph-events.test.cjs b/editor-studio/tests/scenario-graph-events.test.cjs
-index e86f596..8709d48 100644
---- a/editor-studio/tests/scenario-graph-events.test.cjs
-+++ b/editor-studio/tests/scenario-graph-events.test.cjs
-@@ -237,3 +237,19 @@ test('graph drags share one offset helper instead of a copy per handler', () =>
-   assert.equal((js.match(/const startGroupRect = new Map\(\)/g) || []).length, 1);
-   assert.ok((js.match(/drag\.delta\(ev\)/g) || []).length >= 5, 'все жесты считают смещение помощником');
- });
-+
-+test('a link to the stop marker is a target, not a broken link', { skip: SKIP }, () => {
-+  const { window, view, editor } = renderGraph({ step_c: '::end' });
-+  try {
-+    // The server ends the scenario on `::end` (END_SCENARIO_STEP_ID), so an edge to it
-+    // is dropped instead of pointing at a node that does not exist.
-+    assert.equal(view.getEdges().some((edge) => edge.to === '::end'), false);
-+    const rows = Array.from(window.document.querySelectorAll('.bp-comp'));
-+    assert.equal(rows.some((row) => row.classList.contains('is-broken')), false);
-+    assert.equal(window.document.querySelector('.bp-broken-tag'), null);
-+    // the stop marker stays in the data: nothing rewrites it while the graph renders
-+    assert.equal(editor.findStep('step_c').components[0].next_step_id, '::end');
-+  } finally {
-+    window.close();
-+  }
-+});
-diff --git a/editor-studio/tests/scenario-mode-palette.test.cjs b/editor-studio/tests/scenario-mode-palette.test.cjs
-index c745f27..8b5e0f7 100644
---- a/editor-studio/tests/scenario-mode-palette.test.cjs
-+++ b/editor-studio/tests/scenario-mode-palette.test.cjs
-@@ -8,10 +8,16 @@ const root = path.join(__dirname, '..');
- const read = file => fs.readFileSync(path.join(root, file), 'utf8');
- const context = { window: {} };
- vm.runInNewContext(read('editor-core/registry.js'), context);
--const { componentSchemas, scenarioModeSchemas, componentAliases } = context.window.EditorCore.schemas;
-+const { componentSchemas, scenarioModeSchemas, componentAliases, componentAvailability } = context.window.EditorCore.schemas;
- const html = read('scenario-editor.html');
- const source = html.slice(html.indexOf('        class ScenarioEditor {'), html.indexOf('        const ScenarioApp ='));
--const ScenarioEditor = vm.runInNewContext(`${source}\nScenarioEditor`, { EditorCore: { utils: { cloneData: value => JSON.parse(JSON.stringify(value)), escapeHtml: value => String(value) } } });
-+const ScenarioEditor = vm.runInNewContext(`${source}\nScenarioEditor`, {
-+  window: {},
-+  EditorCore: {
-+    utils: { cloneData: value => JSON.parse(JSON.stringify(value)), escapeHtml: value => String(value) },
-+    schemas: { componentAvailability },
-+  },
-+});
- function editor() {
-   const instance = Object.create(ScenarioEditor.prototype);
-   instance.allComponentTypes = componentSchemas;
-@@ -28,8 +34,11 @@ test('palette offers common actions once and scopes group and dungeon components
-     for (const type of ['scenario_complete', 'door_control', 'item_condition', 'pick_item_task', 'shootmarkers', 'dynamic_condition']) {
-       assert.ok(items[type], `${mode}: missing shared ${type}`);
-     }
--    // a dungeon type is offered by the dungeon only, and it is the same door/lives/finish elsewhere
--    assert.equal(Boolean(items.dungeon_activate_point), mode === 'dungeon');
-+    // the capture point uses only the participants of the run, so every mode offers it
-+    assert.ok(items.activate_point, `${mode}: missing the capture point`);
-+    assert.equal(items.dungeon_activate_point, undefined, `${mode}: the old name is an alias`);
-+    // a dungeon type is offered by the dungeon only
-+    assert.equal(Boolean(items.dungeon_complete), mode === 'dungeon');
-     for (const type of ['dungeon_door_control', 'world_group_lives', 'quest_condition']) {
-       assert.equal(items[type], undefined, `${mode}: the old name is an alias ${type}`);
-       assert.equal(componentSchemas[type], undefined, `${type} is not a component of its own`);
-@@ -64,7 +73,7 @@ test('generic historical names do not imply a targeted mode', () => {
-   assert.equal(e.detectModeFromScenarioData({ steps: [{ components: [{ type: 'dungeon_complete' }] }] }), 'dungeon');
-   assert.equal(e.detectModeFromScenarioData({ scenario_mode: 'world', steps: [{ components: [{ type: 'dungeon_complete' }] }] }), 'world');
-   e.currentMode = 'dungeon';
--  assert.equal(e.detectModeFromScenarioData({ steps: [{ components: [{ type: 'dungeon_activate_point' }] }] }), 'dungeon');
-+  assert.equal(e.detectModeFromScenarioData({ steps: [{ components: [{ type: 'activate_point' }] }] }), 'default');
-   assert.equal(e.detectModeFromScenarioData({ steps: [{ components: [{ type: 'scenario_complete' }] }] }), 'default');
- });
- 
-@@ -113,5 +122,46 @@ test('rendered add menu reflects the selected mode, including search', { skip: !
-   e._renderAddComponentList('');
-   assert.ok(e.addComponentMenu.element.querySelector('[data-type="dungeon_complete"]'));
-   assert.ok(e.addComponentMenu.element.querySelector('[data-type="group_set_lives"]'));
--  assert.equal(e.addComponentMenu.element.querySelector('[data-type="dungeon_activate_point"]') === null, false);
-+  assert.ok(e.addComponentMenu.element.querySelector('[data-type="activate_point"]'));
-+});
-+
-+test('a stored component the mode cannot run is listed and blocks the save', () => {
-+  const e = editor();
-+  e.applyMode('universal');
-+  e.scenarioData.steps = [
-+    { id: 'one', components: [{ type: 'dungeon_complete' }, { type: 'message' }] },
-+    { id: 'two', components: [{ type: 'group_set_lives' }] },
-+  ];
-+  const outside = e.listComponentsOutsideMode();
-+  assert.deepEqual(Array.from(outside, (entry) => entry.type), ['dungeon_complete', 'group_set_lives']);
-+  assert.equal(e.countComponentsOutsideMode(), 2);
-+  assert.equal(e.describeComponentsOutsideMode(outside), '2 component(s) [dungeon_complete, group_set_lives]');
-+  // the save stops before it writes a file the server would load without those components
-+  assert.match(html, /const outsideMode = this\.listComponentsOutsideMode\(\);\s+if \(outsideMode\.length > 0\)/);
-+  // the same file is complete in the mode those components belong to
-+  e.applyMode('dungeon');
-+  assert.equal(e.countComponentsOutsideMode(), 0);
-+});
-+
-+test('the door key picker offers the keys the scenario itself creates', () => {
-+  const e = editor();
-+  e.scenarioData.steps = [{ id: 'one', components: [{ type: 'door_control', action: 'create', key: 'gate' }] }];
-+  assert.match(e.buildDoorKeyPicker({ action: 'remove', key: 'gate' }), /<option value="gate" selected>/);
-+  // a create step writes a new key, so a list of the existing ones would only be in the way
-+  assert.equal(e.buildDoorKeyPicker({ action: 'create' }), '');
-+  // no door was built yet: nothing to pick
-+  e.scenarioData.steps = [];
-+  assert.equal(e.buildDoorKeyPicker({ action: 'remove' }), '');
-+});
-+
-+test('the step dropdown offers the stop marker the server understands', () => {
-+  const e = editor();
-+  e.scenarioData.steps = [{ id: 'one', components: [] }];
-+  e.scenarioEvents = { on_end: 'On step end' };
-+  const select = { innerHTML: '' };
-+  e.populateStepDropdown(select, '::end', null, null);
-+  assert.match(select.innerHTML, /<option value="::end" selected>Stop scenario \(::end\)<\/option>/);
-+  // a normal step keeps the ordinary option list without a stray selection
-+  e.populateStepDropdown(select, '', null, null);
-+  assert.doesNotMatch(select.innerHTML, /value="::end" selected/);
++  assert.match(html, /window\.EditorCore\.ScenarioEvents\.style\(/);
++  assert.doesNotMatch(html, /COLORS/);
  });

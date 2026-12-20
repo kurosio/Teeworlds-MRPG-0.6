@@ -175,7 +175,9 @@ public:
 #include "gamecontext_msg_impl.hpp"
 
 inline int64_t CmaskAll() { return -1; }
-inline int64_t CmaskOne(int ClientID) { return (int64_t)1<<ClientID; }
+// A client id outside the client range (a projectile of the world, a snapshot built for a client
+// that is already gone) selects nobody instead of shifting the mask by a negative amount.
+inline int64_t CmaskOne(int ClientID) { return (ClientID >= 0 && ClientID < MAX_CLIENTS) ? (int64_t)1<<ClientID : 0; }
 inline int64_t CmaskAllExceptOne(int ClientID) { return CmaskAll()^CmaskOne(ClientID); }
 inline bool CmaskIsSet(int64_t Mask, int ClientID) { return (Mask&CmaskOne(ClientID)) != 0; }
 

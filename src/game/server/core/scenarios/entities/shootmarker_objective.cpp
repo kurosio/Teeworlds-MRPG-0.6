@@ -13,12 +13,23 @@ namespace
 	constexpr int MARKER_EXPLOSION_PARTICLES = 6;
 	constexpr float MARKER_EXPLOSION_RADIUS = 64.f;
 
+	//! The marker is used up: one explosion, one removal, and no hit is taken afterwards.
+	void DestroyMarker(CBaseEntity* pBase)
+	{
+		pBase->GS()->CreateCircleExplosion(MARKER_EXPLOSION_PARTICLES, MARKER_EXPLOSION_RADIUS, pBase->GetPos(), -1, WEAPON_WORLD, 0);
+		pBase->MarkForDestroy();
+	}
+
 	/**
 	 * @brief One tick of a marker entity: explodes when its health is gone, otherwise
 	 * absorbs projectiles of the scenario participants.
 	 */
 	void TickMarker(CBaseEntity* pBase)
 	{
+		// the step already took the marker away (Reset on step end): it is not a target any more
+		if(pBase->IsMarkedForDestroy())
+			return;
+
 		const auto groupPtr = pBase->GetGroup();
 		if(!groupPtr)
 		{
@@ -29,14 +40,19 @@ namespace
 		int& Health = groupPtr->GetRefConfig("health", 0);
 		if(Health <= 0)
 		{
-			pBase->GS()->CreateCircleExplosion(MARKER_EXPLOSION_PARTICLES, MARKER_EXPLOSION_RADIUS, pBase->GetPos(), -1, WEAPON_WORLD, 0);
-			pBase->MarkForDestroy();
+			DestroyMarker(pBase);
 			return;
 		}
 
+		const int64_t Mask = pBase->GetMask();
 		for(auto* pProj = (CProjectile*)pBase->GameWorld()->FindFirst(CGameWorld::ENTTYPE_PROJECTILE); pProj; pProj = (CProjectile*)pProj->TypeNext())
 		{
-			if(!CmaskIsSet(pBase->GetMask(), pProj->GetOwnerCID()))
+			const int OwnerCID = pProj->GetOwnerCID();
+
+			// CmaskOne() shifts by the client id, so an owner outside the player range (a
+			// projectile of the world, or one whose player is gone) has to be rejected before
+			// the mask is read, not after: the shift itself would be undefined.
+			if(OwnerCID < 0 || OwnerCID >= MAX_PLAYERS || !CmaskIsSet(Mask, OwnerCID))
 				continue;
 
 			if(distance(pBase->GetPos(), pProj->GetCurrentPos()) >= MARKER_HIT_RADIUS)
@@ -48,8 +64,17 @@ namespace
 				continue;
 
 			--Health;
-			pBase->GS()->CreateDamage(pBase->GetPos(), pBase->GetClientID(), 1, random_angle(), pBase->GetMask());
 			pProj->MarkForDestroy();
+			pBase->GS()->CreateDamage(pBase->GetPos(), OwnerCID, 1, random_angle(), Mask);
+
+			// The last hit ends the marker right here: the rest of the projectiles in this loop
+			// must not take a marker that is already gone, and the hit they would count does not
+			// exist. Waiting for the next tick left it alive with zero health for one more tick.
+			if(Health <= 0)
+			{
+				DestroyMarker(pBase);
+				break;
+			}
 		}
 	}
 }
