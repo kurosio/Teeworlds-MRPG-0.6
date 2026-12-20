@@ -27,7 +27,8 @@ void ScenarioStep::Setup(const nlohmann::json& StepJson)
 		return;
 
 	// completion_logic: "all_of" (default), "any_of", "sequential"
-	const auto Logic = StepJson.value("completion_logic", "all_of");
+	const auto LogicIt = StepJson.find("completion_logic");
+	const auto Logic = LogicIt != StepJson.end() && LogicIt->is_string() ? LogicIt->get<std::string>() : "all_of";
 	if(Logic == "any_of")
 		m_CompletionLogic = StepCompletionLogic::ANY_OF;
 	else if(Logic == "sequential")
@@ -40,7 +41,10 @@ void ScenarioStep::Setup(const nlohmann::json& StepJson)
 			if(!ComponentJson.is_object())
 				continue;
 
-			const auto Type = ComponentJson.value("type", "");
+			const auto TypeIt = ComponentJson.find("type");
+			if(TypeIt == ComponentJson.end() || !TypeIt->is_string())
+				continue;
+			const auto Type = TypeIt->get<std::string>();
 			if(Type.empty())
 				continue;
 

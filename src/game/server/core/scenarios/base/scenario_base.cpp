@@ -141,12 +141,21 @@ void ScenarioBase::SetupFromBlueprint(const nlohmann::json& Blueprint)
 		if(!StepJson.is_object())
 			continue;
 
-		const auto ID = StepJson.value("id", "");
-		if(ID.empty())
-			continue;
+		try
+		{
+			const auto ID = StepJson.value("id", "");
+			if(ID.empty() || ID == END_SCENARIO_STEP_ID || m_mSteps.contains(ID))
+				continue;
 
-		ScenarioStep& Step = AddStep(ID, StepJson.value("msg_info", ""), StepJson.value("delay", -1));
-		Step.Setup(StepJson);
+			const auto Message = StepJson.value("msg_info", "");
+			const int Delay = StepJson.value("delay", -1);
+			ScenarioStep& Step = AddStep(ID, Message, Delay);
+			Step.Setup(StepJson);
+		}
+		catch(const nlohmann::json::exception& e)
+		{
+			dbg_msg("scenario", "invalid step fields: %s", e.what());
+		}
 	}
 
 	// the first step of the blueprint starts the scenario
