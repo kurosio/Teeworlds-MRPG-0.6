@@ -74,7 +74,7 @@
             "x": 1049,
             "y": 1009
           },
-          "type": "universal_door_control",
+          "type": "door_control",
           "action": "create"
         },
         {
@@ -108,7 +108,7 @@
         },
         {
           "key": "door_1_1",
-          "type": "universal_door_control",
+          "type": "door_control",
           "action": "remove",
           "next_step_id": "part_1_2",
           "position": {
@@ -128,7 +128,7 @@
             "x": 2016,
             "y": 768
           },
-          "type": "universal_door_control",
+          "type": "door_control",
           "action": "create"
         },
         {
@@ -161,7 +161,7 @@
         },
         {
           "key": "door_1_2",
-          "type": "universal_door_control",
+          "type": "door_control",
           "action": "remove"
         }
       ],
@@ -251,7 +251,7 @@
             "x": 856,
             "y": 1777
           },
-          "type": "universal_door_control",
+          "type": "door_control",
           "action": "create"
         },
         {
@@ -268,7 +268,7 @@
         },
         {
           "key": "door_2_1",
-          "type": "universal_door_control",
+          "type": "door_control",
           "action": "remove"
         }
       ],
@@ -283,7 +283,7 @@
             "x": 1329,
             "y": 1777
           },
-          "type": "universal_door_control",
+          "type": "door_control",
           "action": "create"
         },
         {
@@ -318,7 +318,7 @@
         },
         {
           "key": "door_2_2",
-          "type": "universal_door_control",
+          "type": "door_control",
           "action": "remove"
         }
       ],
@@ -338,7 +338,7 @@
             "x": 1696,
             "y": 1169
           },
-          "type": "universal_door_control",
+          "type": "door_control",
           "action": "create"
         },
         {
@@ -376,11 +376,11 @@
             "value": 1
           },
           "broadcast": "Pick up the item that appeared nearby by using\nthe hammer strike!",
-          "type": "universal_pick_item_task"
+          "type": "pick_item_task"
         },
         {
           "key": "door_2_3",
-          "type": "universal_door_control",
+          "type": "door_control",
           "action": "remove"
         }
       ],
@@ -395,7 +395,7 @@
             "x": 2440,
             "y": 1777
           },
-          "type": "universal_door_control",
+          "type": "door_control",
           "action": "create"
         },
         {
@@ -435,11 +435,11 @@
               "health": 3
             }
           ],
-          "type": "universal_shootmarkers"
+          "type": "shootmarkers"
         },
         {
           "key": "door_2_4",
-          "type": "universal_door_control",
+          "type": "door_control",
           "action": "remove"
         }
       ],
@@ -509,7 +509,7 @@
               "health": 3
             }
           ],
-          "type": "universal_shootmarkers"
+          "type": "shootmarkers"
         },
         {
           "type": "message",
@@ -540,7 +540,7 @@
             "x": 910,
             "y": 2193
           },
-          "type": "universal_door_control",
+          "type": "door_control",
           "action": "create"
         },
         {
@@ -549,7 +549,7 @@
             "x": 2996,
             "y": 2225
           },
-          "type": "universal_door_control",
+          "type": "door_control",
           "action": "create"
         },
         {
@@ -586,19 +586,21 @@
         },
         {
           "key": "door_3_1",
-          "type": "universal_door_control",
+          "type": "door_control",
           "action": "remove"
         },
         {
           "quest_id": 100,
           "step": 2,
-          "type": "quest_condition",
-          "condition": "finished",
+          "type": "dynamic_condition",
+          "condition_type": "quest_state",
+          "quest_state": "finished",
+          "show_progress": false,
           "entire_group": false
         },
         {
           "key": "door_3_2",
-          "type": "universal_door_control",
+          "type": "door_control",
           "action": "remove"
         }
       ],
@@ -636,7 +638,7 @@
           "item_id": 40,
           "required": 1,
           "show_progress": true,
-          "type": "universal_condition_item",
+          "type": "item_condition",
           "remove": false
         },
         {
@@ -684,7 +686,7 @@
           "required": 1,
           "remove": true,
           "show_progress": true,
-          "type": "universal_condition_item"
+          "type": "item_condition"
         }
       ],
       "completion_logic": "sequential"
@@ -698,7 +700,7 @@
             "x": 2966,
             "y": 1201
           },
-          "type": "universal_door_control",
+          "type": "door_control",
           "action": "create"
         },
         {
@@ -736,11 +738,11 @@
             "value": 1
           },
           "broadcast": "Pick up the item that appeared nearby by using\nthe hammer strike!",
-          "type": "universal_pick_item_task"
+          "type": "pick_item_task"
         },
         {
           "key": "door_4_1",
-          "type": "universal_door_control",
+          "type": "door_control",
           "action": "remove"
         }
       ],

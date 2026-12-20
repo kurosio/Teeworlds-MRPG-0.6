@@ -338,16 +338,19 @@ private:
 
 /**
  * @class ScenarioDoorComponent
- * @brief Creates or removes a door of the scenario — one implementation for every kind.
+ * @brief Creates or removes a door of the scenario — one implementation and one JSON name for
+ *        every kind and every form.
  *
  * A door belongs to the scenario and is addressed by `key`, so one step can create it and a
  * later step can remove it. Who the door blocks (and who sees it) is decided by the scenario:
- * the participants of a single-player scenario, of a dungeon or of a world.
+ * the participants of a single-player scenario, of a dungeon or of a world. That is why the name
+ * carries no scope prefix: `universal_door_control` and `dungeon_door_control` are aliases of
+ * this type (see ComponentRegistry::Aliases()).
  *
  * @code{.json}
- * { "type": "universal_door_control", "key": "door_1_1",
+ * { "type": "door_control", "key": "door_1_1",
  *   "position": { "x": 1049, "y": 1009 }, "action": "create" }
- * { "type": "universal_door_control", "key": "door_1_1", "action": "remove",
+ * { "type": "door_control", "key": "door_1_1", "action": "remove",
  *   "next_step_id": "part_1_2" }
  * @endcode
  *
@@ -372,7 +375,7 @@ public:
 	}
 
 	//! JSON `type` of this component in a scenario blueprint.
-	static constexpr std::string_view Name = "universal_door_control";
+	static constexpr std::string_view Name = "door_control";
 
 private:
 	void OnStartImpl() override
@@ -391,25 +394,6 @@ private:
 
 		Finish();
 	}
-};
-
-/**
- * @brief The very same door under the JSON name the dungeon blueprints already use.
- *
- * Only the name differs: the fields (`key`, `position`, `action`) and the behaviour are
- * identical, so the two names never drift apart. The name is a dungeon one, so the type itself
- * is a dungeon type — a tutorial or a world event uses `universal_door_control`.
- */
-class DungeonDoorControlComponent final : public ScenarioDoorComponent
-{
-public:
-	explicit DungeonDoorControlComponent(const nlohmann::json& j)
-		: ScenarioDoorComponent(j) { }
-
-	//! JSON `type` of this component in a scenario blueprint.
-	static constexpr std::string_view Name = "dungeon_door_control";
-	//! Dungeon only, see scenario_kind.h.
-	static constexpr int SceneKinds = SCENEKIND_DUNGEON;
 };
 
 // -------------------------------------------------------
@@ -443,7 +427,7 @@ public:
 	}
 
 	//! JSON `type` of this component in a scenario blueprint.
-	static constexpr std::string_view Name = "set_group_flags";
+	static constexpr std::string_view Name = "group_set_flags";
 	//! Group state of a run of several participants, see scenario_kind.h.
 	static constexpr int SceneForms = SCENARIOFORM_GROUP;
 
@@ -459,8 +443,9 @@ private:
  * @class ScenarioGroupLivesComponent
  * @brief Sets, adds or subtracts the lives of the participants.
  *
- * JSON fields: action (set/add/sub), value (int). Not final on purpose: the legacy world name
- * exposes the same behaviour (see WorldGroupLivesComponent below).
+ * JSON fields: action (set/add/sub), value (int). The type owns group state, so the name carries
+ * the `group_` prefix; the legacy `world_group_lives` and `set_group_lives` names are aliases of
+ * this type (see ComponentRegistry::Aliases()).
  */
 class ScenarioGroupLivesComponent : public PlayerAwareComponent
 {
@@ -482,7 +467,7 @@ public:
 	}
 
 	//! JSON `type` of this component in a scenario blueprint.
-	static constexpr std::string_view Name = "set_group_lives";
+	static constexpr std::string_view Name = "group_set_lives";
 	//! Group state of a run of several participants, see scenario_kind.h.
 	static constexpr int SceneForms = SCENARIOFORM_GROUP;
 
@@ -519,7 +504,7 @@ public:
 	}
 
 	//! JSON `type` of this component in a scenario blueprint.
-	static constexpr std::string_view Name = "set_group_spawn";
+	static constexpr std::string_view Name = "group_set_spawn";
 	//! Group state of a run of several participants, see scenario_kind.h.
 	static constexpr int SceneForms = SCENARIOFORM_GROUP;
 
@@ -536,41 +521,21 @@ private:
 };
 
 /**
- * @class WorldGroupLivesComponent
- * @brief Sets, adds or subtracts the lives under the legacy world name.
- *
- * Same behaviour as set_group_lives, registered under the legacy name that the world
- * blueprints in server_data already use. The JSON contract is unchanged.
- */
-class WorldGroupLivesComponent final : public ScenarioGroupLivesComponent
-{
-public:
-	explicit WorldGroupLivesComponent(const nlohmann::json& j)
-		: ScenarioGroupLivesComponent(j) { }
-
-	//! JSON `type` of this component in a scenario blueprint.
-	static constexpr std::string_view Name = "world_group_lives";
-	//! World only: the dungeon and the universal scenarios use `set_group_lives`.
-	static constexpr int SceneKinds = SCENEKIND_WORLD;
-	//! Group state, as set_group_lives.
-	static constexpr int SceneForms = SCENARIOFORM_GROUP;
-};
-
-/**
- * @class WorldCompleteComponent
+ * @class ScenarioCompleteComponent
  * @brief Ends the scenario, plays the completion sound and hands out the rewards.
  *
  * Rewards come from the context that started the scenario (see ScenarioBase::RewardEntry),
  * so a scenario without rewards completes without them. The scenario itself decides what
  * completing means (OnScenarioComplete()), so the component only asks for it.
  *
- * This is the completion of every scenario kind: the name is the legacy world one, and the same
- * class is the base of the dungeon finish (DungeonCompleteComponent), which only drops the sound
- * and the rewards. A dungeon that wants to hand out its own rewards uses this type as well.
+ * This is the completion of every kind and every form, which is why the name carries no scope
+ * prefix; `world_complete` is its alias. The dungeon finish (DungeonCompleteComponent) derives
+ * from it and only drops the sound and the rewards. A dungeon that wants to hand out its own
+ * rewards uses this type as well.
  *
  * JSON fields: successful (bool, default true).
  */
-class WorldCompleteComponent : public PlayerAwareComponent
+class ScenarioCompleteComponent : public PlayerAwareComponent
 {
 protected:
 	bool m_Successful { true };
@@ -592,14 +557,14 @@ private:
 	}
 
 public:
-	explicit WorldCompleteComponent(const nlohmann::json& j)
+	explicit ScenarioCompleteComponent(const nlohmann::json& j)
 	{
 		InitCommonFields(j);
 		m_Successful = j.value("successful", true);
 	}
 
 	//! JSON `type` of this component in a scenario blueprint.
-	static constexpr std::string_view Name = "world_complete";
+	static constexpr std::string_view Name = "scenario_complete";
 
 private:
 	void OnStartImpl() override
@@ -625,23 +590,22 @@ private:
  * @class DungeonCompleteComponent
  * @brief The dungeon finish: it completes the run under the name dungeon blueprints already use.
  *
- * The very same completion as world_complete, registered under the name the dungeon blueprints
- * already use — and without the sound and the rewards, exactly as before, so an existing
- * dungeon keeps its presentation and its reward flow (the mode awards the group itself).
- * The dungeon finish belongs to the dungeon: a tutorial or a world event completes with
- * `world_complete`, or simply ends with its last step.
+ * The same completion as `scenario_complete`, without the sound and the rewards — exactly as
+ * before, so an existing dungeon keeps its presentation and its reward flow (the mode awards the
+ * group itself). The finish belongs to the dungeon, hence the `dungeon_` prefix: a tutorial or a
+ * world event completes with `scenario_complete`, or simply ends with its last step.
  */
-class DungeonCompleteComponent final : public WorldCompleteComponent
+class DungeonCompleteComponent final : public ScenarioCompleteComponent
 {
 public:
-	explicit DungeonCompleteComponent(const nlohmann::json& j) : WorldCompleteComponent(j)
+	explicit DungeonCompleteComponent(const nlohmann::json& j) : ScenarioCompleteComponent(j)
 	{
 		m_CompletionEffects = false;
 	}
 
 	//! JSON `type` of this component in a scenario blueprint.
 	static constexpr std::string_view Name = "dungeon_complete";
-	//! Dungeon only, see scenario_kind.h. Hides the world mask of the base class.
+	//! Dungeon only, see scenario_kind.h: the base class is universal.
 	static constexpr int SceneKinds = SCENEKIND_DUNGEON;
 };
 

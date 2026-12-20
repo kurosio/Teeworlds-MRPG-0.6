@@ -8,7 +8,8 @@
  * The kind belongs to the run, not to a component: the scenario class answers it
  * (ScenarioBase::GetSceneKind), and a step component declares the kinds it is written for
  * (IStepComponent::SceneKinds). A universal component names every kind, a targeted one names its
- * own — `dungeon_complete` is a dungeon finish, `world_complete` is a world finish.
+ * own — `dungeon_complete` is a dungeon finish, `scenario_complete` is the completion of every
+ * kind.
  *
  * The three kinds are the three blueprint modes of the editor (`scenario_mode`): `universal`
  * (a tutorial or a quest scene), `dungeon` and `world`.

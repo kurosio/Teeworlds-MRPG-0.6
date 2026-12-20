@@ -33,7 +33,7 @@
  * @class ScenarioShootmarkersComponent
  * @brief Step: destroy every shooting marker of the step.
  *
- * JSON: { "type": "universal_shootmarkers", "markers": [ { "position": {x, y}, "health": 3 } ] }
+ * JSON: { "type": "shootmarkers", "markers": [ { "position": {x, y}, "health": 3 } ] }
  *
  * The JSON name is the original one and is kept for backwards compatibility: existing
  * blueprints and stored ScenarioData reference it.
@@ -62,7 +62,7 @@ public:
 	}
 
 	//! JSON `type` of this component in a scenario blueprint.
-	static constexpr std::string_view Name = "universal_shootmarkers";
+	static constexpr std::string_view Name = "shootmarkers";
 
 private:
 	void AnnounceObjective() const
@@ -106,10 +106,11 @@ private:
  * decides how many of them have to collect: `true` — everybody, `false` — the first one is
  * enough. A blueprint without the field keeps the historical meaning of this type (`everybody`).
  *
- * JSON: { "type": "universal_pick_item_task", "position": {x, y}, "item": { "id": 5, "value": 1 },
+ * JSON: { "type": "pick_item_task", "position": {x, y}, "item": { "id": 5, "value": 1 },
  *         "chat": "...", "broadcast": "...", "entire_group": true }
  *
- * The JSON name is the original one and is kept for backwards compatibility.
+ * The objective works for one participant and for a group alike, so the name carries no scope
+ * prefix; `universal_pick_item_task` is its alias.
  */
 class ScenarioPickItemTaskComponent final : public PlayerAwareComponent
 {
@@ -139,7 +140,7 @@ public:
 	}
 
 	//! JSON `type` of this component in a scenario blueprint.
-	static constexpr std::string_view Name = "universal_pick_item_task";
+	static constexpr std::string_view Name = "pick_item_task";
 
 private:
 	/**

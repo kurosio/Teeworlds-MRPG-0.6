@@ -1,5 +1,67 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index be4f507..12c3b62 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,19 +2,22 @@
+ 
+ ## Unreleased
+ 
+-- Scenarios: every mode now offers the whole component catalogue. The game server registers a
+-  scenario component once and allows it in any kind of scenario, so the editor no longer hides
+-  `universal_*` objectives in dungeons or `dungeon_complete` in worlds — the mode only names the
+-  scenario and the file it is stored in.
+-- Scenarios: the four legacy names (`dungeon_door_control`, `world_group_lives`,
+-  `dungeon_complete`, `quest_condition`) are presets of their universal component instead of
+-  copies, so a preset cannot drift from the behaviour the server runs. `dungeon_complete` now
+-  exposes its `successful` flag, and `quest_condition` the `quest_state`, `step`, `invert`,
+-  `check_once` and `show_progress` fields the server already read.
+-- Scenarios: a file saved with a name the server dropped (`check_has_item`, `pick_item_task`,
+-  `shootmarkers`, `accept_quest`, `reset_quest`, `check_quest_accepted`, `check_quest_finished`,
+-  `check_quest_step_finished`, `universal_teleport`, `universal_use_chat`,
+-  `dungeon_use_chat_code`) is converted when it is opened: the editor renames the component,
++- Scenarios: a component name now says where the component lives, and the palette of every mode
++  is the same split the server enforces: no prefix — every scenario type and both forms, `group_`
++  — a group only, `dungeon_` — a dungeon only. `universal_door_control` and `dungeon_door_control`
++  are one `door_control`, `world_complete` is `scenario_complete`, `set_group_*` is `group_set_*`,
++  and the item, pick-up and marker objectives lost their `universal_` prefix.
++- Scenarios: the legacy names (`universal_door_control`, `dungeon_door_control`,
++  `universal_condition_item`, `universal_pick_item_task`, `universal_shootmarkers`,
++  `world_complete`, `set_group_flags`, `set_group_lives`, `world_group_lives`, `set_group_spawn`,
++  `quest_condition`) are aliases of the component that replaced them, in the server
++  (`ComponentRegistry::Aliases()`), in the editor and in the PHP side, so an old file keeps its
++  steps. `dungeon_complete` stays a preset and keeps its `successful` flag; the quest gate is the
++  `dynamic_condition` preset to `quest_state` with `step -1` and no progress reminder.
++- Scenarios: a file saved with an older editor name (`check_has_item`, `accept_quest`,
++  `reset_quest`, `check_quest_accepted`, `check_quest_finished`, `check_quest_step_finished`,
++  `universal_teleport`, `universal_use_chat`, `dungeon_use_chat_code`) is converted when it is
++  opened: the editor renames the component,
+   moves `chat` to `code` and `condition` to `quest_state`, reports how many components it
+   changed and marks the scenario as unsaved. The PHP validation names the replacement in its
+   `legacy_component_type` warning, the AI schema returns the same map in `component_aliases`,
+@@ -22,7 +25,7 @@
+ - Scenarios: every component form shows **Run time (ticks)** (`execution_time`), which the
+   server reads for each component, the modal no longer injects that field for three types only,
+   and the unused `actionSchemas` table is gone — the components are the only catalogue.
+-- Scenarios: `universal_door_control` is described as what the server runs — a door that stops the
++- Scenarios: `door_control` is described as what the server runs — a door that stops the
+   players of its own scenario and the mobs it spawned, while everybody else walks through and
+   does not see it — instead of a personal door with no effect in practice, and
+   `SCENARIO_LOGIC.md` gains the rules that follow from it: two players on one map never share a
+diff --git a/editor-studio/AI_API.md b/editor-studio/AI_API.md
+index 1ca7b96..dc4ba7a 100644
+--- a/editor-studio/AI_API.md
++++ b/editor-studio/AI_API.md
+@@ -527,7 +527,7 @@ automatically assigns a deterministic `tempId`, performs the substitution and re
+               "id": "start",
+               "components": [
+                 { "type": "message", "delay": 0, "chat": "Take the key and open the gate!" },
+-                { "type": "universal_condition_item", "item_id": "$guard_key", "required": 1, "remove": false }
++                { "type": "item_condition", "item_id": "$guard_key", "required": 1, "remove": false }
+               ]
+             }
+           ]
 diff --git a/editor-studio/SCENARIO_LOGIC.md b/editor-studio/SCENARIO_LOGIC.md
-index 66b9bef..c4276c9 100644
+index 66b9bef..ec2a8a4 100644
 --- a/editor-studio/SCENARIO_LOGIC.md
 +++ b/editor-studio/SCENARIO_LOGIC.md
 @@ -4,23 +4,41 @@ The components in the add menu are grouped by purpose; the search looks through
@@ -58,32 +120,132 @@ index 66b9bef..c4276c9 100644
  
  ## Component catalogue
  
+@@ -37,23 +55,20 @@ not necessarily end its step: the step completion logic, other components and st
+ | `moving_disable` | Enables or disables movement on participants with a character. |
+ | `restore_resources` | Restores selected health, mana and ammunition for participants with a character. |
+ | `quest_action` | Accepts or resets a quest for each participant. Accepting an already accepted quest resets it first. |
+-| `universal_door_control` | Creates or removes a scenario-owned door by key. Creation uses the position; an empty key does nothing. |
+-| `dungeon_door_control` | Same door behaviour and fields as `universal_door_control`. |
+-| `set_group_flags` | Replaces the scenario's participant-interaction flags for damage, collision, hooking and PvP. |
+-| `set_group_lives` | Sets, adds or subtracts scenario lives. The resulting count is clamped to zero or higher. |
+-| `world_group_lives` | Same lives behaviour and fields as `set_group_lives`. |
+-| `set_group_spawn` | Sets the scenario respawn position, or resets it when `enable_spawn` is false. |
+-| `world_complete` | Completes the scenario and plays a success or failure sound; on success it also grants any configured completion rewards. |
++| `door_control` | Creates or removes a scenario-owned door by key in every scenario type. Creation uses the position; an empty key does nothing. |
++| `group_set_flags` | Replaces the scenario's participant-interaction flags for damage, collision, hooking and PvP. |
++| `group_set_lives` | Sets, adds or subtracts scenario lives. The resulting count is clamped to zero or higher. |
++| `group_set_spawn` | Sets the scenario respawn position, or resets it when `enable_spawn` is false. |
++| `scenario_complete` | Completes the scenario and plays a success or failure sound; on success it also grants any configured completion rewards. |
+ | `dungeon_complete` | Completes the scenario without this component playing a sound or granting rewards; the surrounding mode may award its own rewards. |
+ | `wait` | Waits `duration` seconds from component start; zero or less finishes on the next active update. |
+ | `dynamic_condition` | Checks participant count, alive count, item count or quest state. It can wait, decide once, invert the result, and branch on success or timeout. |
+-| `quest_condition` | The quest-state variant of `dynamic_condition`; it defaults to step -1 and no progress reminder. |
+ | `condition_movement` | Waits for any participant within 128 units or, with `entire_group`, all within 256 units. It supports success and timeout branches. |
+ | `branch_random` | Rolls once using `chance_percent` and selects the true or false step. |
+ | `use_chat_code` | Waits for an exact chat message from any participant. `hidden` hides the objective reminder, not the chat message itself. |
+-| `universal_condition_item` | Waits until every participant has the required quantity, optionally removing that quantity from each. |
+-| `universal_pick_item_task` | Creates personal drops for eligible participants and waits for all pickups; unused drops are cleaned up at step end. |
+-| `universal_shootmarkers` | Creates markers and waits until participants destroy all of them with projectiles; remaining markers are cleaned up at step end. |
++| `item_condition` | Waits until the participants (one of them, or all of them with `entire_group`) have the required quantity, optionally removing that quantity from each. |
++| `pick_item_task` | Creates personal drops for eligible participants and waits for the pickups (all of them with `entire_group`); unused drops are cleaned up at step end. |
++| `shootmarkers` | Creates markers and waits until participants destroy all of them with projectiles; remaining markers are cleaned up at step end. |
+ | `defeat_mobs` | Spawns configured mobs. Annihilation waits until none remain, wave counts kills, and survival waits for a timer; scenario mobs are cleaned up at step end. |
+ | `dungeon_activate_point` | Requires one or all participants at a point for `duration` seconds. Leaving interrupts the capture and resets its timer. |
+ 
+@@ -84,31 +99,37 @@ Every component reads these fields; the form exposes group selection where the s
+   actions such as teleportation; use a separate `wait` component in a sequential step for that.
+ - **Go to step (if needed)** — `next_step_id`: where the scenario continues after the component
+   finishes; an empty value keeps the normal order.
+-- **Require for the whole group** — `entire_group` controls the quest-state, movement and
+-  activation-point checks. Other components may ignore it. In particular, `universal_condition_item`
+-  always requires every participant to have the items, regardless of this flag.
++- **Require for the whole group** — `entire_group` is the single switch every participant check
++  reads: `false` needs one participant, `true` needs all of them. The item and pick-up objectives
++  default to `true`, because that is what their names always meant.
+ 
+ ## Legacy names
+ 
+-A few JSON names are older than the components they produce. Each of them is a **preset** of the
+-universal component in the server and in the editor, so both always behave the same:
+-
+-| Legacy name | Component behind it | Difference |
+-| ----------- | ------------------- | ---------- |
+-| `dungeon_door_control` | `universal_door_control` | none |
+-| `world_group_lives` | `set_group_lives` | none |
+-| `dungeon_complete` | `world_complete` | completes silently: no sound, no rewards |
+-| `quest_condition` | `dynamic_condition` | pinned to `quest_state`, silent unless asked |
+-
+-Names that the server dropped entirely are converted when a file is opened:
++A component name carries its scope, so a name only says where the component lives: no prefix —
++every scenario type and both forms, `group_` — a group only, `dungeon_` — a dungeon only. The names
++from before that rule are aliases of the current components, in the server
++(`ComponentRegistry::Aliases()`) and in the editor (`componentAliases`), so an old file keeps its
++steps:
++
++| Old name | Current component | Note |
++| -------- | ----------------- | ---- |
++| `universal_door_control`, `dungeon_door_control` | `door_control` | one door for every scenario type |
++| `universal_condition_item` | `item_condition` | every participant unless `entire_group` is false |
++| `universal_pick_item_task` | `pick_item_task` | same |
++| `universal_shootmarkers` | `shootmarkers` | same |
++| `world_complete` | `scenario_complete` | the completion of every scenario type |
++| `set_group_flags`, `set_group_lives`, `set_group_spawn` | `group_set_flags`, `group_set_lives`, `group_set_spawn` | the prefix comes first |
++| `world_group_lives` | `group_set_lives` | group state, not a world type |
++| `quest_condition` | `dynamic_condition` | `condition_type: quest_state`, `step: -1`, no progress reminder |
++| `dungeon_complete` | `dungeon_complete` | a preset: completes silently, no sound and no rewards |
++
++Older names that only the editor knew are converted the same way:
+ 
+ | Old name | Becomes |
+ | -------- | ------- |
+-| `check_has_item` | `universal_condition_item` |
+-| `pick_item_task` | `universal_pick_item_task` |
+-| `shootmarkers` | `universal_shootmarkers` |
++| `check_has_item` | `item_condition` |
+ | `accept_quest`, `reset_quest` | `quest_action` with `action` |
+-| `check_quest_accepted`, `check_quest_finished`, `check_quest_step_finished` | `quest_condition` with `quest_state` |
++| `check_quest_accepted`, `check_quest_finished`, `check_quest_step_finished` | `dynamic_condition` with `quest_state` |
+ | `universal_teleport` | `teleport` |
+ | `universal_use_chat`, `dungeon_use_chat_code` | `use_chat_code` (`chat` becomes `code`) |
+ 
+diff --git a/editor-studio/api/ai-openapi.json b/editor-studio/api/ai-openapi.json
+index fce1f00..6180676 100644
+--- a/editor-studio/api/ai-openapi.json
++++ b/editor-studio/api/ai-openapi.json
+@@ -1827,7 +1827,7 @@
+                                     "chat": "You found the Rune Key!"
+                                   },
+                                   {
+-                                    "type": "universal_condition_item",
++                                    "type": "item_condition",
+                                     "item_id": 2000000101,
+                                     "required": 1,
+                                     "remove": false
 diff --git a/editor-studio/api/ai-schema.php b/editor-studio/api/ai-schema.php
-index 185532b..afff68b 100644
+index 185532b..4a4903e 100644
 --- a/editor-studio/api/ai-schema.php
 +++ b/editor-studio/api/ai-schema.php
-@@ -313,37 +313,45 @@ function ai_schema_scenario_definitions(): array
+@@ -313,37 +313,42 @@ function ai_schema_scenario_definitions(): array
          return $cache;
      }
  
 -    // The server accepts every registered type in every mode. These mode lists describe
 -    // the editor's recommended add palette, not validation or loading restrictions.
+-    $groupComponents = ['set_group_flags', 'set_group_lives', 'set_group_spawn'];
+-    $hiddenPresets = ['dungeon_door_control', 'world_group_lives', 'quest_condition'];
+-    $commonComponents = array_values(array_diff(
 +    // The palette of each mode is the same split the server enforces (scenario_kind.h):
 +    // universal types work everywhere, group types need a group, the dungeon and the world keep
 +    // their own targeted types. A type outside its mode is not created by the server.
-     $groupComponents = ['set_group_flags', 'set_group_lives', 'set_group_spawn'];
++    $groupComponents = ['group_set_flags', 'group_set_lives', 'group_set_spawn'];
 +    $dungeonOnlyComponents = ['dungeon_complete', 'dungeon_activate_point'];
-+    $worldOnlyComponents = ['world_group_lives'];
-     $hiddenPresets = ['dungeon_door_control', 'world_group_lives', 'quest_condition'];
--    $commonComponents = array_values(array_diff(
++    // the prefix of a type is its scope: none — every mode, group_ — the group form, dungeon_ — the dungeon
 +    $universalComponents = array_values(array_diff(
          scenario_known_component_types(),
          $groupComponents,
 -        $hiddenPresets,
 -        ['dungeon_complete']
-+        $dungeonOnlyComponents,
-+        $worldOnlyComponents,
-+        $hiddenPresets
++        $dungeonOnlyComponents
      ));
      $cache = [
          'modes' => [
@@ -113,15 +275,24 @@ index 185532b..afff68b 100644
                  'description' => 'A scenario for every player in the world',
 -                'components' => array_merge($commonComponents, $groupComponents),
 +                'form' => 'group',
-+                'components' => array_merge($universalComponents, $groupComponents, $worldOnlyComponents),
++                'components' => array_merge($universalComponents, $groupComponents),
              ],
          ],
          'events' => [
+@@ -973,7 +978,7 @@ function ai_schema_examples(): array
+                             [
+                                 'id' => 'step_reward',
+                                 'components' => [
+-                                    ['type' => 'universal_condition_item', 'item_id' => 1, 'required' => 1, 'remove' => false],
++                                    ['type' => 'item_condition', 'item_id' => 1, 'required' => 1, 'remove' => false],
+                                 ],
+                             ],
+                         ],
 diff --git a/editor-studio/api/scenario-files.php b/editor-studio/api/scenario-files.php
-index 7c52304..c66b8c9 100644
+index 7c52304..e2f15d6 100644
 --- a/editor-studio/api/scenario-files.php
 +++ b/editor-studio/api/scenario-files.php
-@@ -295,8 +295,9 @@ function scenario_remap_references(mixed $content, array $idMap): mixed
+@@ -295,12 +295,16 @@ function scenario_remap_references(mixed $content, array $idMap): mixed
  
  /**
   * Канонический перечень типов компонентов сценария (из editor-core/registry.js).
@@ -130,11 +301,82 @@ index 7c52304..c66b8c9 100644
 + * Сервер регистрирует каждый компонент один раз, а доступность решает по двум осям:
 + * вид сценария (kind) и вид участников (form) — см. scenario_kind.h. Перечень совпадает с
 + * componentSchemas редактора один в один, а раскладка по режимам — с scenarioModeSchemas.
++ * Префикс имени — область существования: без префикса — везде, group_ — только в группе,
++ * dungeon_ — только в подземелье.
   */
  function scenario_known_component_types(): array
  {
+     return [
++        // no prefix: created in every kind and every form
+         'branch_random',
+         'use_chat_code',
+         'message',
+@@ -312,21 +316,20 @@ function scenario_known_component_types(): array
+         'moving_disable',
+         'emote',
+         'quest_action',
+-        'quest_condition',
+         'defeat_mobs',
+         'restore_resources',
+-        'set_group_flags',
+-        'set_group_lives',
+-        'set_group_spawn',
+-        'dungeon_door_control',
++        'door_control',
++        'item_condition',
++        'pick_item_task',
++        'shootmarkers',
++        'scenario_complete',
++        // group_: the group form only
++        'group_set_flags',
++        'group_set_lives',
++        'group_set_spawn',
++        // dungeon_: the dungeon only
+         'dungeon_activate_point',
+         'dungeon_complete',
+-        'universal_door_control',
+-        'universal_condition_item',
+-        'universal_pick_item_task',
+-        'universal_shootmarkers',
+-        'world_group_lives',
+-        'world_complete',
+     ];
+ }
+ 
+@@ -340,14 +343,25 @@ function scenario_known_component_types(): array
+ function scenario_component_aliases(): array
+ {
+     return [
+-        'check_has_item' => 'universal_condition_item',
+-        'pick_item_task' => 'universal_pick_item_task',
+-        'shootmarkers' => 'universal_shootmarkers',
++        // the names from before the name said where a component lives (server: ComponentRegistry::Aliases)
++        'universal_door_control' => 'door_control',
++        'dungeon_door_control' => 'door_control',
++        'universal_condition_item' => 'item_condition',
++        'universal_pick_item_task' => 'pick_item_task',
++        'universal_shootmarkers' => 'shootmarkers',
++        'world_complete' => 'scenario_complete',
++        'set_group_flags' => 'group_set_flags',
++        'set_group_lives' => 'group_set_lives',
++        'world_group_lives' => 'group_set_lives',
++        'set_group_spawn' => 'group_set_spawn',
++        'quest_condition' => 'dynamic_condition',
++        // older editor names
++        'check_has_item' => 'item_condition',
+         'reset_quest' => 'quest_action',
+         'accept_quest' => 'quest_action',
+-        'check_quest_accepted' => 'quest_condition',
+-        'check_quest_finished' => 'quest_condition',
+-        'check_quest_step_finished' => 'quest_condition',
++        'check_quest_accepted' => 'dynamic_condition',
++        'check_quest_finished' => 'dynamic_condition',
++        'check_quest_step_finished' => 'dynamic_condition',
+         'universal_teleport' => 'teleport',
+         'universal_use_chat' => 'use_chat_code',
+         'dungeon_use_chat_code' => 'use_chat_code',
 diff --git a/editor-studio/editor-core/registry.js b/editor-studio/editor-core/registry.js
-index 51fe96a..ea039f4 100644
+index 51fe96a..bce122d 100644
 --- a/editor-studio/editor-core/registry.js
 +++ b/editor-studio/editor-core/registry.js
 @@ -58,9 +58,10 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
@@ -149,7 +391,57 @@ index 51fe96a..ea039f4 100644
          next_step_id: createField('text', 'Next step', ''),
          hidden: createField('boolean', 'Hide', true)
        }
-@@ -142,10 +143,11 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+@@ -76,7 +77,7 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+         restore_ammo: createField('boolean', 'Restore Ammo', true)
+       }
+     },
+-    world_complete: {
++    scenario_complete: {
+       name: 'Finish scenario',
+       class: 'interactive',
+       icon: 'fa-solid fa-flag-checkered',
+@@ -85,7 +86,7 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+         successful: createField('boolean', 'Success', true)
+       }
+     },
+-    set_group_flags: {
++    group_set_flags: {
+       name: 'Set group flags',
+       class: 'logic',
+       icon: 'fa-solid fa-flag',
+@@ -97,7 +98,7 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+         disable_group_pvp: createField('boolean', 'No PvP between allies', false)
+       }
+     },
+-	set_group_lives: {
++	group_set_lives: {
+       name: 'Group lives control',
+       class: 'logic',
+       icon: 'fa-solid fa-earth-europe',
+@@ -112,7 +113,7 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+         value: createField('number', 'Lives amount', 1, { ui: { min: 0, max: 9999 } })
+       }
+     },	
+-	set_group_spawn: {
++	group_set_spawn: {
+       name: 'Group respawn point',
+       class: 'logic',
+       icon: 'fa-solid fa-flag',
+@@ -123,7 +124,7 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+       }
+     },
+ 
+-    universal_door_control: {
++    door_control: {
+       name: 'Door control',
+       class: 'interactive',
+       icon: 'fa-solid fa-door-open',
+@@ -138,14 +139,15 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+         key: createField('text', 'Key', '', { ui: { placeholder: 'Enter the door key' } })
+       }
+     },
+-    universal_condition_item: {
++    item_condition: {
        name: 'Item check',
        class: 'condition',
        icon: 'fa-solid fa-box-open',
@@ -162,7 +454,12 @@ index 51fe96a..ea039f4 100644
          remove: createField('boolean', 'Remove after check', false),
          show_progress: createField('boolean', 'Show progress', false)
        }
-@@ -166,10 +168,11 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+@@ -162,19 +164,20 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+         })
+       }
+     },
+-    universal_pick_item_task: {
++    pick_item_task: {
        name: 'Collect item objective',
        class: 'interactive',
        icon: 'fa-solid fa-hand',
@@ -175,6 +472,12 @@ index 51fe96a..ea039f4 100644
          chat: createField('text', 'Chat', '', { ui: { placeholder: 'Enter chat text', format: 'textarea' } }),
          broadcast: createField('text', 'Broadcast to everyone', '', { ui: { placeholder: 'Enter the announcement text', format: 'textarea' } })
        }
+     },
+-    universal_shootmarkers: {
++    shootmarkers: {
+       name: 'Shooting markers',
+       class: 'combat',
+       icon: 'fa-solid fa-bullseye',
 @@ -309,10 +312,10 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
            ui: {
              type: 'select',
@@ -197,27 +500,147 @@ index 51fe96a..ea039f4 100644
          }),
          invert: createField('boolean', 'Invert the result', false),
          check_once: createField('boolean', 'Decide immediately', false, { ui: { help: 'Check once and take the failure path immediately if false; otherwise wait until success or timeout.' } }),
-@@ -579,34 +582,58 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+@@ -433,51 +436,10 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+     };
+   };
+ 
+-  // The server's quest gate is the universal condition pinned to `quest_state`: it keeps the
+-  // server's own defaults, so the blueprint behaves the same whichever name it uses.
+-  const dynamicFields = componentSchemas.dynamic_condition.fields;
+-  componentSchemas.quest_condition = makePreset(
+-    'dynamic_condition',
+-    'Quest condition',
+-    'Check a quest state for one or all participants; supports branching and timeout.',
+-    {
+-      icon: 'fa-solid fa-list-check',
+-      forced: { condition_type: 'quest_state' },
+-      fields: {
+-        // the fields of the universal gate, copied so the two forms cannot affect each other
+-        quest_id: { ...dynamicFields.quest_id },
+-        quest_state: { ...dynamicFields.quest_state, ui: { ...dynamicFields.quest_state.ui, showWhen: null } },
+-        step: {
+-          type: 'number',
+-          label: 'Quest step number (from)',
+-          default: -1,
+-          validate: null,
+-          ui: { min: -1, max: 9999, showWhen: (data) => data.quest_state === 'step_finished' }
+-        },
+-        entire_group: { ...dynamicFields.entire_group, ui: { ...dynamicFields.entire_group.ui, showWhen: null } },
+-        invert: { ...dynamicFields.invert },
+-        check_once: { ...dynamicFields.check_once },
+-        timeout: { ...dynamicFields.timeout },
+-        pass_step_id: { ...dynamicFields.pass_step_id },
+-        fail_step_id: { ...dynamicFields.fail_step_id },
+-        show_progress: { ...dynamicFields.show_progress, default: false }
+-      }
+-    }
+-  );
+-
+-  // These legacy names differ from their universal component only in presentation.
+-  componentSchemas.dungeon_door_control = makePreset(
+-    'universal_door_control',
+-    'Dungeon: door control',
+-    'Create or remove a scenario door by key; identical to universal door control.'
+-  );
+-  componentSchemas.world_group_lives = makePreset(
+-    'set_group_lives',
+-    'World: group lives control',
+-    'Set, add or subtract scenario lives; identical to group lives control.'
+-  );
++  // The dungeon finish is the completion of every mode with the sound and the rewards switched
++  // off; the server reads the same `successful` field, so the preset writes it.
+   componentSchemas.dungeon_complete = makePreset(
+-    'world_complete',
++    'scenario_complete',
+     'Dungeon: finish the dungeon',
+     'Complete the scenario without this component playing sounds or granting rewards.',
+     { forced: { successful: true } }
+@@ -499,17 +461,29 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+ 
+   /**
+    * Old editor and server names mapped to the component that replaced them. `rename` moves a
+-   * stored value to the key the current server reads, `set` fills in what the old name implied.
++   * stored value to the key the current server reads, `set` writes what the old name implied and
++   * `defaults` writes it only when the blueprint does not set the field itself.
+    */
+   const componentAliases = {
+-    check_has_item: { type: 'universal_condition_item' },
+-    pick_item_task: { type: 'universal_pick_item_task' },
+-    shootmarkers: { type: 'universal_shootmarkers' },
++    // the names from before the name said where a component lives (server: ComponentRegistry::Aliases)
++    universal_door_control: { type: 'door_control' },
++    dungeon_door_control: { type: 'door_control' },
++    universal_condition_item: { type: 'item_condition' },
++    universal_pick_item_task: { type: 'pick_item_task' },
++    universal_shootmarkers: { type: 'shootmarkers' },
++    world_complete: { type: 'scenario_complete' },
++    set_group_flags: { type: 'group_set_flags' },
++    set_group_lives: { type: 'group_set_lives' },
++    world_group_lives: { type: 'group_set_lives' },
++    set_group_spawn: { type: 'group_set_spawn' },
++    quest_condition: { type: 'dynamic_condition', defaults: { condition_type: 'quest_state', step: -1, show_progress: false } },
++    // older editor names
++    check_has_item: { type: 'item_condition' },
+     reset_quest: { type: 'quest_action', set: { action: 'reset' } },
+     accept_quest: { type: 'quest_action', set: { action: 'accept' } },
+-    check_quest_accepted: { type: 'quest_condition', set: { quest_state: 'accepted' } },
+-    check_quest_finished: { type: 'quest_condition', set: { quest_state: 'finished' } },
+-    check_quest_step_finished: { type: 'quest_condition', set: { quest_state: 'step_finished' } },
++    check_quest_accepted: { type: 'dynamic_condition', defaults: { condition_type: 'quest_state', quest_state: 'accepted', step: -1, show_progress: false } },
++    check_quest_finished: { type: 'dynamic_condition', defaults: { condition_type: 'quest_state', quest_state: 'finished', step: -1, show_progress: false } },
++    check_quest_step_finished: { type: 'dynamic_condition', defaults: { condition_type: 'quest_state', quest_state: 'step_finished', step: -1, show_progress: false } },
+     universal_teleport: { type: 'teleport' },
+     universal_use_chat: { type: 'use_chat_code', rename: { chat: 'code' } },
+     dungeon_use_chat_code: { type: 'use_chat_code' }
+@@ -541,6 +515,10 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+         component[key] = value;
+       });
+ 
++      Object.entries(alias.defaults || {}).forEach(([key, value]) => {
++        if (component[key] === undefined) component[key] = value;
++      });
++
+       changed = true;
+     }
+ 
+@@ -556,15 +534,6 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+       }
+     }
+ 
+-    // the quest gate stored its state under `condition` before it became a preset
+-    if (component.type === 'quest_condition' && component.condition !== undefined) {
+-      if (component.quest_state === undefined) {
+-        component.quest_state = component.condition;
+-      }
+-      delete component.condition;
+-      changed = true;
+-    }
+-
+     Object.entries(componentSchemas[component.type]?.preset?.forced || {}).forEach(([key, value]) => {
+       if (component[key] === undefined) {
+         component[key] = value;
+@@ -579,34 +548,55 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
    // Scenario modes
    // -------------------------------------------------------
  
 -  // This is an authoring palette, not a server validation rule. All registered schemas stay
 -  // available for loading and editing existing files, including legacy presets.
+-  const groupComponentTypes = ['set_group_flags', 'set_group_lives', 'set_group_spawn'];
+-  const hiddenPresets = ['dungeon_door_control', 'world_group_lives', 'quest_condition'];
+-  const commonComponentTypes = Object.keys(componentSchemas).filter(type =>
+-    !groupComponentTypes.includes(type) && !hiddenPresets.includes(type) && type !== 'dungeon_complete'
 +  // The palette of each scenario mode is the same split the server enforces (scenario_kind.h):
 +  // universal types work in every mode, group types need a group, the dungeon and the world keep
 +  // their own targeted types. All registered schemas stay available for loading and editing
 +  // existing files, including the legacy presets that are not offered in the add menu.
-   const groupComponentTypes = ['set_group_flags', 'set_group_lives', 'set_group_spawn'];
++  const groupComponentTypes = ['group_set_flags', 'group_set_lives', 'group_set_spawn'];
 +  const dungeonOnlyComponentTypes = ['dungeon_complete', 'dungeon_activate_point'];
-+  const worldOnlyComponentTypes = ['world_group_lives'];
-   const hiddenPresets = ['dungeon_door_control', 'world_group_lives', 'quest_condition'];
--  const commonComponentTypes = Object.keys(componentSchemas).filter(type =>
--    !groupComponentTypes.includes(type) && !hiddenPresets.includes(type) && type !== 'dungeon_complete'
++  // no world-only type is left: the world names were group state and the plain completion
++  const worldOnlyComponentTypes = [];
 +  const universalComponentTypes = Object.keys(componentSchemas).filter(type =>
 +    !groupComponentTypes.includes(type) &&
 +    !dungeonOnlyComponentTypes.includes(type) &&
-+    !worldOnlyComponentTypes.includes(type) &&
-+    !hiddenPresets.includes(type)
++    !worldOnlyComponentTypes.includes(type)
    );
  
 +  // The rule behind the palette, one entry per type that is not universal: the kinds it belongs
@@ -226,11 +649,9 @@ index 51fe96a..ea039f4 100644
 +  const componentAvailability = {
 +    dungeon_complete: { kinds: ['dungeon'], form: 'group' },
 +    dungeon_activate_point: { kinds: ['dungeon'], form: 'group' },
-+    dungeon_door_control: { kinds: ['dungeon'], form: 'group' },
-+    world_group_lives: { kinds: ['world'], form: 'group' },
-+    set_group_flags: { kinds: null, form: 'group' },
-+    set_group_lives: { kinds: null, form: 'group' },
-+    set_group_spawn: { kinds: null, form: 'group' }
++    group_set_flags: { kinds: null, form: 'group' },
++    group_set_lives: { kinds: null, form: 'group' },
++    group_set_spawn: { kinds: null, form: 'group' }
 +  };
 +
    const scenarioModeSchemas = {
@@ -264,7 +685,7 @@ index 51fe96a..ea039f4 100644
      }
    };
  
-@@ -649,6 +676,7 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+@@ -649,6 +639,7 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
    window.EditorCore.schemas = {
      componentSchemas,
      scenarioModeSchemas,
@@ -272,8 +693,29 @@ index 51fe96a..ea039f4 100644
      componentAliases,
      normalizeComponent,
      applyDefaults,
+diff --git a/editor-studio/localization/lang_ru.js b/editor-studio/localization/lang_ru.js
+index 08335f0..b89df80 100644
+--- a/editor-studio/localization/lang_ru.js
++++ b/editor-studio/localization/lang_ru.js
+@@ -3385,7 +3385,16 @@ window.EditorCoreLocalization.register({
+     "Create or remove a scenario door by key; identical to universal door control.": "Создаёт или удаляет дверь сценария по ключу; работает так же, как универсальная дверь.",
+     "Set, add or subtract scenario lives; identical to group lives control.": "Устанавливает, добавляет или отнимает жизни сценария; работает так же, как управление жизнями группы.",
+     "Complete the scenario without this component playing sounds or granting rewards.": "Завершает сценарий без звука и наград от этого компонента.",
++    "Wait for a participant to write the exact code in chat; optionally show a hint.": "Ждёт, пока участник напишет точный код в чате; подсказку можно показать.",
++    "Wait until the participants have the required item quantity; optionally remove it from each.": "Ждёт, пока у участников будет нужное количество предмета; после проверки предмет можно забрать у каждого.",
++    "Create a personal item drop for each eligible participant and wait for the pickups.": "Создаёт персональный дроп для каждого подходящего участника и ждёт, пока его заберут.",
++    "Every participant has to own it": "Нужно у каждого участника",
++    "Every participant has to collect it": "Нужно собрать каждому участнику",
++    "Every participant has to write it": "Код должен написать каждый участник",
++    "Each participant on his own": "Каждый участник сам по себе",
++    "Who has to pass is the \"whole group\" switch below, not this field.": "Кто должен пройти, решает переключатель «вся группа» ниже, а не это поле.",
+     "Minimum completion time (ticks)": "Минимальное время завершения (тики)",
++    "Minimum completion time (ticks):": "Минимальное время завершения (тики):",
+     "Duration (seconds)": "Длительность (секунды)",
+     "Finish scenario": "Завершить сценарий",
+     "Door control": "Управление дверью",
 diff --git a/editor-studio/scenario-editor.html b/editor-studio/scenario-editor.html
-index 9d30ef6..a2c6b4f 100644
+index 9d30ef6..cfdc3f7 100644
 --- a/editor-studio/scenario-editor.html
 +++ b/editor-studio/scenario-editor.html
 @@ -1485,6 +1485,26 @@
@@ -308,10 +750,24 @@ index 9d30ef6..a2c6b4f 100644
                  }
  
 -                const families = [['dungeon', /^(dungeon_complete|dungeon_door_control)$/], ['world', /^world_group_lives$/]];
-+                const families = [['dungeon', /^(dungeon_complete|dungeon_door_control|dungeon_activate_point)$/], ['world', /^world_group_lives$/]];
++                const families = [['dungeon', /^(dungeon_complete|dungeon_activate_point)$/]];
                  const types = data.steps
                      .flatMap(step => (Array.isArray(step?.components) ? step.components : []))
                      .map(component => String(component?.type || ''));
+@@ -2984,11 +3004,11 @@
+                 // a preset writes the values that keep the meaning of its legacy name
+                 Object.assign(originalComponent, this.allComponentTypes[originalComponent.type]?.preset?.forced || {});
+ 
+-                if (originalComponent.type === 'quest_condition' && originalComponent.quest_state !== 'step_finished') {
++                if (originalComponent.type === 'dynamic_condition' && originalComponent.condition_type === 'quest_state' && originalComponent.quest_state !== 'step_finished') {
+                     delete originalComponent.step;
+                 }
+ 
+-                if ((originalComponent.type === 'dungeon_door_control' || originalComponent.type === 'universal_door_control') && originalComponent.action === 'remove') {
++                if (originalComponent.type === 'door_control' && originalComponent.action === 'remove') {
+                     delete originalComponent.position;
+                 }
+ 
 @@ -3295,6 +3315,12 @@
                      this.applyBlueprintBlock(raw, payload, eventStepIdMaps, baseIdMap);
                  }
@@ -325,3 +781,465 @@ index 9d30ef6..a2c6b4f 100644
                  this.uiState.collapsedSteps.clear(); // Clear old state on new scenario load
                  this.renderAll();
                  this.dirty.setClean();
+@@ -3886,7 +3912,7 @@
+                 const keys = new Set();
+                 this.scenarioData.steps.forEach(step => {
+                     (step.components || []).forEach(data => {
+-                        if (data.type === 'dungeon_door_control' && data.action === 'create' && data.key) {
++                        if (data.type === 'door_control' && data.action === 'create' && data.key) {
+                             keys.add(data.key);
+                         }
+                     });
+@@ -3939,14 +3965,13 @@
+                     switch (data.type) {
+                         case 'message': return `"${E(String(data.text || '').substring(0, 50))}..."`;
+                         case 'branch_random': return T('Random branch: <b>{0}%</b> (T → <b>{1}</b>, F → <b>{2}</b>)', [E(data.chance_percent ?? 50), E(data.true_step_id || '?'), E(data.false_step_id || '?')]);
+-                        case 'dungeon_door_control': return T('Action: <b>{0}</b>, Key: <b>{1}</b>', [E(data.action), E(data.key || T('none'))]);
++                        case 'door_control': return T('Action: <b>{0}</b>, Key: <b>{1}</b>', [E(data.action), E(data.key || T('none'))]);
+                         case 'use_chat_code': return T('Code: "<b>{0}</b>", go to → <b>{1}</b>', [E(data.code), E(data.next_step_id || '?')]);
+                         case 'restore_resources': return T('Resources: HP <b>{0}</b>, MP <b>{1}</b>, Ammo <b>{2}</b>', [data.restore_hp ? 'ON' : 'OFF', data.restore_mp ? 'ON' : 'OFF', data.restore_ammo ? 'ON' : 'OFF']);
+-                        case 'set_group_lives': return T('Group lives: <b>{0}</b> → <b>{1}</b>', [E(data.action || 'set'), E(data.value ?? 0)]);
+-                        case 'set_group_spawn': return T('Group respawn (<b>{0}, {1}</b>), {2}', [E(data.position?.x), E(data.position?.y), data.enable_spawn ? T('on') : T('off')]);
+-                        case 'universal_condition_item': return T('Item: <b>{0}</b>, required: <b>{1}</b>', [E(data.item_id || '?'), E(data.required || 1)]);
++                        case 'group_set_lives': return T('Group lives: <b>{0}</b> → <b>{1}</b>', [E(data.action || 'set'), E(data.value ?? 0)]);
++                        case 'group_set_spawn': return T('Group respawn (<b>{0}, {1}</b>), {2}', [E(data.position?.x), E(data.position?.y), data.enable_spawn ? T('on') : T('off')]);
++                        case 'item_condition': return T('Item: <b>{0}</b>, required: <b>{1}</b>', [E(data.item_id || '?'), E(data.required || 1)]);
+                         case 'quest_action': return T('Quest: <b>{0}</b>, action: <b>{1}</b>', [E(data.quest_id || '?'), E(data.action || '?')]);
+-                        case 'quest_condition': return T('Quest: <b>{0}</b>, state: <b>{1}</b>{2}', [E(data.quest_id || '?'), E(data.quest_state || 'accepted'), data.entire_group ? T(', the whole group') : '']) + this.formatBranchSuffix(data);
+                         case 'dynamic_condition': {
+                             const labels = {
+                                 players_count: T('participants'),
+@@ -3959,14 +3984,13 @@
+                             if (data.condition_type === 'quest_state') return T('Condition: <b>quest {0}</b>, state <b>{1}</b>{2}', [E(data.quest_id || '?'), E(data.quest_state || 'accepted'), data.entire_group ? T(', the whole group') : '']) + suffix;
+                             return T('Condition: <b>{0}</b> {1} <b>{2}</b>{3}', [E(labels[data.condition_type] || data.condition_type || 'players_count'), E(data.compare || '>='), E(data.value ?? 1), data.invert ? T(', inverted') : '']) + suffix;
+                         }
+-                        case 'universal_pick_item_task': return T('Pick up item: <b>{0}</b> x <b>{1}</b>', [E(data.item?.id || '?'), E(data.item?.value || 0)]);
+-                        case 'universal_shootmarkers': return T('Markers: <b>{0}</b>', [E(data.markers?.length || 0)]);
++                        case 'pick_item_task': return T('Pick up item: <b>{0}</b> x <b>{1}</b>', [E(data.item?.id || '?'), E(data.item?.value || 0)]);
++                        case 'shootmarkers': return T('Markers: <b>{0}</b>', [E(data.markers?.length || 0)]);
+                         case 'defeat_mobs': return T('Mode: <b>{0}</b>, {1} group(s)', [E(data.mode || 'annihilation'), E(data.mobs?.length || 0)]);
+                         case 'wait': return T('Wait: <b>{0}</b> sec.', [E(data.duration)]);
+                         case 'follow_camera': return T('To the point (<b>{0}, {1}</b>), {2}', [E(data.position?.x), E(data.position?.y), data.smooth ? T('smoothly') : T('instantly')]);
+                         case 'condition_movement': return T('Reach the point (<b>{0}, {1}</b>), {2}', [E(data.position?.x), E(data.position?.y), data.entire_group ? T('the whole group') : T('one player')]) + this.formatBranchSuffix(data);
+                         case 'teleport': return T('To the point (<b>{0}, {1}</b>)', [E(data.position?.x), E(data.position?.y)]);
+-                        case 'universal_door_control': return T('Action: <b>{0}</b>, Key: <b>{1}</b>', [E(data.action), E(data.key || T('none'))]);
+                         case 'dungeon_activate_point': return T('Text: "<b>{0}</b>", Time: <b>{1}</b> sec.', [E(data.action_text || ''), E(data.duration)]);
+                         case 'dungeon_complete': return T('Dungeon completion');
+                         default: return ``;
+@@ -4414,11 +4438,11 @@
+                     return `${type} ${info.name} ${info.desc || ''}`.toLowerCase().includes(q);
+                 });
+                 const categories = [
+-                    ['Logic & conditions', ['branch_random', 'dynamic_condition', 'quest_condition', 'condition_movement', 'defeat_mobs', 'use_chat_code', 'universal_condition_item', 'universal_pick_item_task', 'universal_shootmarkers']],
++                    ['Logic & conditions', ['branch_random', 'dynamic_condition', 'condition_movement', 'defeat_mobs', 'use_chat_code', 'item_condition', 'pick_item_task', 'shootmarkers']],
+                     ['Messages & presentation', ['message', 'wait', 'follow_camera', 'emote']],
+                     ['Player & quests', ['teleport', 'moving_disable', 'quest_action', 'restore_resources']],
+-                    ['Scenario actions', ['dungeon_activate_point', 'universal_door_control', 'world_complete']],
+-                    ['Group & dungeon', ['set_group_flags', 'set_group_lives', 'set_group_spawn', 'dungeon_complete']]
++                    ['Scenario actions', ['dungeon_activate_point', 'door_control', 'scenario_complete']],
++                    ['Group & dungeon', ['group_set_flags', 'group_set_lives', 'group_set_spawn', 'dungeon_complete']]
+                 ];
+                 const assigned = new Set(categories.flatMap(([, types]) => types));
+                 categories.push(['Other', entries.map(([type]) => type).filter(type => !assigned.has(type))]);
+diff --git a/editor-studio/scenarios/4errerer.json b/editor-studio/scenarios/4errerer.json
+index 36fe713..afd26b5 100644
+--- a/editor-studio/scenarios/4errerer.json
++++ b/editor-studio/scenarios/4errerer.json
+@@ -44,7 +44,7 @@
+                     "text": "Выбери правильное действие и дверь откроется!"
+                 },
+                 {
+-                    "type": "dungeon_door_control",
++                    "type": "door_control",
+                     "action": "create",
+                     "position": {
+                         "x": 1140,
+@@ -99,7 +99,7 @@
+             "id": "succes_message_condition_1",
+             "components": [
+                 {
+-                    "type": "dungeon_door_control",
++                    "type": "door_control",
+                     "action": "remove",
+                     "position": {
+                         "x": 100,
+diff --git a/editor-studio/scenarios/tutorial_data.json b/editor-studio/scenarios/tutorial_data.json
+index 3fe8a38..6c11094 100644
+--- a/editor-studio/scenarios/tutorial_data.json
++++ b/editor-studio/scenarios/tutorial_data.json
+@@ -47,7 +47,7 @@
+                         "x": 1049,
+                         "y": 1009
+                     },
+-                    "type": "universal_door_control",
++                    "type": "door_control",
+                     "action": "create"
+                 },
+                 {
+@@ -81,7 +81,7 @@
+                 },
+                 {
+                     "key": "door_1_1",
+-                    "type": "universal_door_control",
++                    "type": "door_control",
+                     "action": "remove",
+                     "next_step_id": "part_1_2",
+                     "position": {
+@@ -101,7 +101,7 @@
+                         "x": 2016,
+                         "y": 768
+                     },
+-                    "type": "universal_door_control",
++                    "type": "door_control",
+                     "action": "create"
+                 },
+                 {
+@@ -134,7 +134,7 @@
+                 },
+                 {
+                     "key": "door_1_2",
+-                    "type": "universal_door_control",
++                    "type": "door_control",
+                     "action": "remove"
+                 }
+             ],
+@@ -223,7 +223,7 @@
+                         "x": 856,
+                         "y": 1777
+                     },
+-                    "type": "universal_door_control",
++                    "type": "door_control",
+                     "action": "create"
+                 },
+                 {
+@@ -240,7 +240,7 @@
+                 },
+                 {
+                     "key": "door_2_1",
+-                    "type": "universal_door_control",
++                    "type": "door_control",
+                     "action": "remove"
+                 }
+             ],
+@@ -255,7 +255,7 @@
+                         "x": 1329,
+                         "y": 1777
+                     },
+-                    "type": "universal_door_control",
++                    "type": "door_control",
+                     "action": "create"
+                 },
+                 {
+@@ -290,7 +290,7 @@
+                 },
+                 {
+                     "key": "door_2_2",
+-                    "type": "universal_door_control",
++                    "type": "door_control",
+                     "action": "remove"
+                 }
+             ],
+@@ -310,7 +310,7 @@
+                         "x": 1696,
+                         "y": 1169
+                     },
+-                    "type": "universal_door_control",
++                    "type": "door_control",
+                     "action": "create"
+                 },
+                 {
+@@ -348,11 +348,11 @@
+                         "value": 1
+                     },
+                     "broadcast": "Pick up the item that appeared nearby by using\nthe hammer strike!",
+-                    "type": "universal_pick_item_task"
++                    "type": "pick_item_task"
+                 },
+                 {
+                     "key": "door_2_3",
+-                    "type": "universal_door_control",
++                    "type": "door_control",
+                     "action": "remove"
+                 }
+             ],
+@@ -367,7 +367,7 @@
+                         "x": 2440,
+                         "y": 1777
+                     },
+-                    "type": "universal_door_control",
++                    "type": "door_control",
+                     "action": "create"
+                 },
+                 {
+@@ -407,11 +407,11 @@
+                             "health": 3
+                         }
+                     ],
+-                    "type": "universal_shootmarkers"
++                    "type": "shootmarkers"
+                 },
+                 {
+                     "key": "door_2_4",
+-                    "type": "universal_door_control",
++                    "type": "door_control",
+                     "action": "remove"
+                 }
+             ],
+@@ -481,7 +481,7 @@
+                             "health": 3
+                         }
+                     ],
+-                    "type": "universal_shootmarkers"
++                    "type": "shootmarkers"
+                 },
+                 {
+                     "type": "message",
+@@ -512,7 +512,7 @@
+                         "x": 910,
+                         "y": 2193
+                     },
+-                    "type": "universal_door_control",
++                    "type": "door_control",
+                     "action": "create"
+                 },
+                 {
+@@ -521,7 +521,7 @@
+                         "x": 2996,
+                         "y": 2225
+                     },
+-                    "type": "universal_door_control",
++                    "type": "door_control",
+                     "action": "create"
+                 },
+                 {
+@@ -558,18 +558,20 @@
+                 },
+                 {
+                     "key": "door_3_1",
+-                    "type": "universal_door_control",
++                    "type": "door_control",
+                     "action": "remove"
+                 },
+                 {
+                     "quest_id": 1,
+                     "step": 2,
+-                    "type": "quest_condition",
+-                    "condition": "step_finished"
++                    "type": "dynamic_condition",
++                    "condition_type": "quest_state",
++                    "quest_state": "step_finished",
++                    "show_progress": false
+                 },
+                 {
+                     "key": "door_3_2",
+-                    "type": "universal_door_control",
++                    "type": "door_control",
+                     "action": "remove"
+                 }
+             ],
+@@ -607,7 +609,7 @@
+                     "item_id": 40,
+                     "required": 1,
+                     "show_progress": true,
+-                    "type": "universal_condition_item",
++                    "type": "item_condition",
+                     "remove": false
+                 },
+                 {
+@@ -655,7 +657,7 @@
+                     "required": 1,
+                     "remove": true,
+                     "show_progress": true,
+-                    "type": "universal_condition_item"
++                    "type": "item_condition"
+                 }
+             ],
+             "completion_logic": "sequential"
+@@ -669,7 +671,7 @@
+                         "x": 2966,
+                         "y": 1201
+                     },
+-                    "type": "universal_door_control",
++                    "type": "door_control",
+                     "action": "create"
+                 },
+                 {
+@@ -707,11 +709,11 @@
+                         "value": 1
+                     },
+                     "broadcast": "Pick up the item that appeared nearby by using\nthe hammer strike!",
+-                    "type": "universal_pick_item_task"
++                    "type": "pick_item_task"
+                 },
+                 {
+                     "key": "door_4_1",
+-                    "type": "universal_door_control",
++                    "type": "door_control",
+                     "action": "remove"
+                 }
+             ],
+diff --git a/editor-studio/tests/game-server-compat.test.cjs b/editor-studio/tests/game-server-compat.test.cjs
+index cda71d4..680addf 100644
+--- a/editor-studio/tests/game-server-compat.test.cjs
++++ b/editor-studio/tests/game-server-compat.test.cjs
+@@ -78,7 +78,7 @@ mainRepoTest('editor can represent every registered server scenario component',
+     .flatMap(file => [...fs.readFileSync(path.join(repo, dir, file), 'utf8')
+       .matchAll(/static constexpr std::string_view Name = "([^"]+)";/g)].map(m => m[1]));
+ 
+-  assert.equal(names.length, 26, 'the server registers 26 components');
++  assert.equal(names.length, 23, 'the server registers 23 components');
+   assert.deepEqual(sorted(Object.keys(componentSchemas)), sorted(names),
+     'componentSchemas must be exactly the components the server registers');
+ 
+@@ -87,12 +87,19 @@ mainRepoTest('editor can represent every registered server scenario component',
+     for (const type of config.componentTypes) assert.ok(names.includes(type), `${mode}: unknown type ${type}`);
+   }
+ 
+-  // The four legacy names are presets of a universal component, not separate implementations.
+-  assert.equal(componentSchemas.dungeon_door_control.preset.of, 'universal_door_control');
+-  assert.equal(componentSchemas.world_group_lives.preset.of, 'set_group_lives');
+-  assert.equal(componentSchemas.dungeon_complete.preset.of, 'world_complete');
+-  assert.equal(componentSchemas.quest_condition.preset.of, 'dynamic_condition');
+-  assert.deepEqual(plain(componentSchemas.quest_condition.preset.forced), { condition_type: 'quest_state' });
++  // The dungeon finish is a preset; the other legacy names are aliases of a component that exists once.
++  assert.equal(componentSchemas.dungeon_complete.preset.of, 'scenario_complete');
++  for (const alias of ['universal_door_control', 'dungeon_door_control', 'universal_condition_item',
++    'universal_pick_item_task', 'universal_shootmarkers', 'world_complete', 'set_group_flags',
++    'set_group_lives', 'world_group_lives', 'set_group_spawn', 'quest_condition']) {
++    assert.equal(componentSchemas[alias], undefined, `${alias} is not a component of its own`);
++  }
++  // A name says where a component lives: no prefix is every mode, group_ and dungeon_ are scoped.
++  for (const [type, schema] of Object.entries(componentSchemas)) {
++    if (type.startsWith('group_')) assert.ok(true, type);
++    assert.doesNotMatch(type, /^universal_|^set_group_|^world_/, `${type} keeps a legacy scope prefix`);
++    assert.ok(schema, type);
++  }
+ 
+   // Every component reads `execution_time` and `next_step_id`; the forms show them.
+   for (const [type, schema] of Object.entries(componentSchemas)) {
+@@ -118,11 +125,17 @@ mainRepoTest('editor can represent every registered server scenario component',
+     return component;
+   };
+   assert.deepEqual(plain(convert({ type: 'check_has_item', item_id: 3, required: 1 })),
+-    { type: 'universal_condition_item', item_id: 3, required: 1 });
++    { type: 'item_condition', item_id: 3, required: 1 });
++  assert.deepEqual(plain(convert({ type: 'universal_door_control', key: 'a' })), { type: 'door_control', key: 'a' });
++  assert.deepEqual(plain(convert({ type: 'dungeon_door_control', key: 'a' })), { type: 'door_control', key: 'a' });
++  assert.deepEqual(plain(convert({ type: 'world_group_lives', action: 'add', value: 2 })),
++    { type: 'group_set_lives', action: 'add', value: 2 });
+   assert.deepEqual(plain(convert({ type: 'universal_use_chat', chat: '/rules' })),
+     { type: 'use_chat_code', code: '/rules' });
+-  assert.deepEqual(plain(convert({ type: 'check_quest_finished', quest_id: 7 })),
+-    { type: 'quest_condition', quest_id: 7, quest_state: 'finished', condition_type: 'quest_state' });
++  assert.deepEqual(plain(convert({ type: 'check_quest_finished', quest_id: 7 })), {
++    type: 'dynamic_condition', quest_id: 7, quest_state: 'finished',
++    condition_type: 'quest_state', step: -1, show_progress: false
++  });
+ });
+ 
+ mainRepoTest('scenario timing uses server ticks and saves execution_time for every component', () => {
+@@ -158,7 +171,7 @@ mainRepoTest('scenario branch components, component defaults, completion_logic,
+   vm.runInNewContext(read('editor-core/registry.js'), context);
+   const { componentSchemas } = context.window.EditorCore.schemas;
+ 
+-  for (const type of ['quest_condition', 'condition_movement']) {
++  for (const type of ['dynamic_condition', 'condition_movement']) {
+     const schema = componentSchemas[type];
+     assert.ok(schema, `missing schema ${type}`);
+     assert.deepEqual(plain(schema.linkTargets), ['pass_step_id', 'fail_step_id'], `${type} must expose pass/fail linkTargets`);
+@@ -168,7 +181,7 @@ mainRepoTest('scenario branch components, component defaults, completion_logic,
+   }
+ 
+   assert.equal(componentSchemas.use_chat_code.fields.hidden.default, true);
+-  assert.equal(componentSchemas.set_group_spawn.fields.enable_spawn.default, true);
++  assert.equal(componentSchemas.group_set_spawn.fields.enable_spawn.default, true);
+   assert.equal(componentSchemas.condition_movement.fields.entire_group.default, false);
+   assert.equal(componentSchemas.dungeon_activate_point.fields.entire_group.default, false);
+   assert.equal(componentSchemas.dungeon_activate_point.fields.duration.ui.min, 0);
+diff --git a/editor-studio/tests/scenario-mode-palette.test.cjs b/editor-studio/tests/scenario-mode-palette.test.cjs
+index b5901aa..c745f27 100644
+--- a/editor-studio/tests/scenario-mode-palette.test.cjs
++++ b/editor-studio/tests/scenario-mode-palette.test.cjs
+@@ -8,7 +8,7 @@ const root = path.join(__dirname, '..');
+ const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+ const context = { window: {} };
+ vm.runInNewContext(read('editor-core/registry.js'), context);
+-const { componentSchemas, scenarioModeSchemas } = context.window.EditorCore.schemas;
++const { componentSchemas, scenarioModeSchemas, componentAliases } = context.window.EditorCore.schemas;
+ const html = read('scenario-editor.html');
+ const source = html.slice(html.indexOf('        class ScenarioEditor {'), html.indexOf('        const ScenarioApp ='));
+ const ScenarioEditor = vm.runInNewContext(`${source}\nScenarioEditor`, { EditorCore: { utils: { cloneData: value => JSON.parse(JSON.stringify(value)), escapeHtml: value => String(value) } } });
+@@ -25,15 +25,18 @@ test('palette offers common actions once and scopes group and dungeon components
+   const e = editor();
+   for (const mode of Object.keys(scenarioModeSchemas)) {
+     const items = e.getComponentTypesByMode(mode);
+-    for (const type of ['world_complete', 'universal_door_control', 'universal_condition_item', 'universal_pick_item_task', 'universal_shootmarkers', 'dungeon_activate_point', 'dynamic_condition']) {
++    for (const type of ['scenario_complete', 'door_control', 'item_condition', 'pick_item_task', 'shootmarkers', 'dynamic_condition']) {
+       assert.ok(items[type], `${mode}: missing shared ${type}`);
+     }
++    // a dungeon type is offered by the dungeon only, and it is the same door/lives/finish elsewhere
++    assert.equal(Boolean(items.dungeon_activate_point), mode === 'dungeon');
+     for (const type of ['dungeon_door_control', 'world_group_lives', 'quest_condition']) {
+-      assert.equal(items[type], undefined, `${mode}: redundant preset ${type}`);
+-      assert.ok(componentSchemas[type], 'existing files retain their schema');
++      assert.equal(items[type], undefined, `${mode}: the old name is an alias ${type}`);
++      assert.equal(componentSchemas[type], undefined, `${type} is not a component of its own`);
++      assert.ok(componentAliases[type], `${type} still loads through its alias`);
+     }
+     assert.equal(Boolean(items.dungeon_complete), mode === 'dungeon');
+-    for (const type of ['set_group_lives', 'set_group_flags', 'set_group_spawn']) {
++    for (const type of ['group_set_lives', 'group_set_flags', 'group_set_spawn']) {
+       assert.equal(Boolean(items[type]), mode === 'dungeon' || mode === 'world', `${mode}: ${type}`);
+     }
+   }
+@@ -41,13 +44,13 @@ test('palette offers common actions once and scopes group and dungeon components
+ 
+ test('changing mode only changes the palette and preserves existing components', () => {
+   const e = editor();
+-  e.scenarioData.steps = [{ id: 'one', components: [{ type: 'dungeon_complete', successful: false }, { type: 'world_group_lives', action: 'add', value: 4 }] }];
++  e.scenarioData.steps = [{ id: 'one', components: [{ type: 'dungeon_complete', successful: false }, { type: 'group_set_lives', action: 'add', value: 4 }] }];
+   const before = JSON.stringify(e.scenarioData.steps);
+   e.applyMode('universal');
+   assert.equal(JSON.stringify(e.scenarioData.steps), before);
+   assert.equal(e.componentTypes.dungeon_complete, undefined);
+   assert.ok(e.allComponentTypes.dungeon_complete);
+-  assert.ok(e.allComponentTypes.world_group_lives);
++  assert.ok(e.allComponentTypes.group_set_lives);
+   e.applyMode('dungeon');
+   assert.ok(e.componentTypes.dungeon_complete);
+   assert.equal(JSON.stringify(e.scenarioData.steps), before);
+@@ -55,13 +58,14 @@ test('changing mode only changes the palette and preserves existing components',
+ 
+ test('generic historical names do not imply a targeted mode', () => {
+   const e = editor();
+-  for (const type of ['world_complete', 'dungeon_activate_point', 'universal_pick_item_task']) {
++  for (const type of ['scenario_complete', 'pick_item_task']) {
+     assert.equal(e.detectModeFromScenarioData({ steps: [{ components: [{ type }] }] }), 'default');
+   }
+   assert.equal(e.detectModeFromScenarioData({ steps: [{ components: [{ type: 'dungeon_complete' }] }] }), 'dungeon');
+   assert.equal(e.detectModeFromScenarioData({ scenario_mode: 'world', steps: [{ components: [{ type: 'dungeon_complete' }] }] }), 'world');
+   e.currentMode = 'dungeon';
+-  assert.equal(e.detectModeFromScenarioData({ steps: [{ components: [{ type: 'world_complete' }] }] }), 'default');
++  assert.equal(e.detectModeFromScenarioData({ steps: [{ components: [{ type: 'dungeon_activate_point' }] }] }), 'dungeon');
++  assert.equal(e.detectModeFromScenarioData({ steps: [{ components: [{ type: 'scenario_complete' }] }] }), 'default');
+ });
+ 
+ test('editing components hidden from palette still uses their complete schema', () => {
+@@ -101,13 +105,13 @@ test('rendered add menu reflects the selected mode, including search', { skip: !
+   e.applyMode('universal');
+   e._renderAddComponentList('');
+   assert.equal(e.addComponentMenu.element.querySelector('[data-type="dungeon_complete"]'), null);
+-  assert.equal(e.addComponentMenu.element.querySelector('[data-type="set_group_lives"]'), null);
+-  assert.ok(e.addComponentMenu.element.querySelector('[data-type="world_complete"]'));
++  assert.equal(e.addComponentMenu.element.querySelector('[data-type="group_set_lives"]'), null);
++  assert.ok(e.addComponentMenu.element.querySelector('[data-type="scenario_complete"]'));
+   e._renderAddComponentList('dungeon');
+   assert.equal(e.addComponentMenu.element.querySelector('[data-type="dungeon_complete"]'), null);
+   e.applyMode('dungeon');
+   e._renderAddComponentList('');
+   assert.ok(e.addComponentMenu.element.querySelector('[data-type="dungeon_complete"]'));
+-  assert.ok(e.addComponentMenu.element.querySelector('[data-type="set_group_lives"]'));
+-  assert.equal(e.addComponentMenu.element.querySelector('[data-type="dungeon_door_control"]'), null);
++  assert.ok(e.addComponentMenu.element.querySelector('[data-type="group_set_lives"]'));
++  assert.equal(e.addComponentMenu.element.querySelector('[data-type="dungeon_activate_point"]') === null, false);
+ });

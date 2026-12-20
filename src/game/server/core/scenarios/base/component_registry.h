@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <string_view>
+#include <vector>
 
 /**
  * @file component_registry.h
@@ -24,8 +25,13 @@
  *
  * The registry is also the one gate for component availability: it stores the `SceneKinds` and
  * `SceneForms` masks of every class and refuses a component that does not belong to the scenario
- * being built — a `dungeon_complete` in a universal scenario, a `world_group_lives` in a dungeon, a
- * `set_group_lives` in a scene of one player.
+ * being built — a `dungeon_complete` in a universal scenario, a `group_set_lives` in a scene of
+ * one player.
+ *
+ * The JSON name of a component says where it lives, so the name of a targeted type carries the
+ * prefix of its scope (`group_`, `dungeon_`, `world_`) and a universal one carries none. The names
+ * the blueprints used before that rule are kept as aliases here, in one table, so an old file
+ * loads as it was written instead of losing its components.
  */
 
 //! Every registered type must be a step component constructible from its blueprint JSON.
@@ -43,6 +49,45 @@ class ComponentRegistry
 		int m_SceneKinds {};
 		int m_SceneForms {};
 	};
+
+	/**
+	 * @brief An old JSON name of a component and the type that replaced it.
+	 *
+	 * `m_Preset` holds the fields the old name implied; a field the blueprint sets itself wins.
+	 */
+	struct SAlias
+	{
+		std::string_view m_Old;
+		std::string_view m_New;
+		nlohmann::json m_Preset {};
+	};
+
+	/**
+	 * @brief The names that were renamed when the names started to say where a component lives.
+	 *
+	 * The three presets moved here as well: a door, the group lives and the quest gate exist once,
+	 * and the names the dungeons, the world events and the tutorials were written with now point to
+	 * that one type.
+	 */
+	static const std::vector<SAlias>& Aliases()
+	{
+		static const std::vector<SAlias> s_Aliases = {
+			{"universal_door_control", "door_control"},
+			{"dungeon_door_control", "door_control"},
+			{"universal_condition_item", "item_condition"},
+			{"universal_pick_item_task", "pick_item_task"},
+			{"universal_shootmarkers", "shootmarkers"},
+			{"world_complete", "scenario_complete"},
+			{"set_group_flags", "group_set_flags"},
+			{"set_group_lives", "group_set_lives"},
+			{"world_group_lives", "group_set_lives"},
+			{"set_group_spawn", "group_set_spawn"},
+			{"quest_condition", "dynamic_condition",
+				{{"condition_type", "quest_state"}, {"step", -1}, {"show_progress", false}}},
+		};
+
+		return s_Aliases;
+	}
 
 	// heterogeneous lookup: the JSON name is a string_view, no temporary string per lookup
 	std::map<std::string, SFactory, std::less<>> m_Factories;
@@ -94,7 +139,7 @@ public:
 	 *
 	 * A universal component is created everywhere, a targeted one only in its own kind, and a
 	 * group one only in a group scenario: the blueprint keeps the entry, the step runs without it
-	 * and the log says why (a `dungeon_complete` does not end a tutorial, a `set_group_lives` does
+	 * and the log says why (a `dungeon_complete` does not end a tutorial, a `group_set_lives` does
 	 * not set the lives of a single player).
 	 *
 	 * @return nullptr for an unknown type or for a type of another kind or form (all logged): the
@@ -103,6 +148,32 @@ public:
 	 */
 	std::unique_ptr<IStepComponent> Create(std::string_view Name, const nlohmann::json& ComponentJson, ScenarioBase* pScenario) const
 	{
+		// an old name says the same as its current one; the preset adds what the old name implied
+		nlohmann::json AliasJson;
+		const nlohmann::json* pJson = &ComponentJson;
+
+		for(const auto& Alias : Aliases())
+		{
+			if(Alias.m_Old != Name)
+				continue;
+
+			dbg_msg("scenario", "component type '%s' is the old name of '%s'", std::string(Alias.m_Old).c_str(), std::string(Alias.m_New).c_str());
+			Name = Alias.m_New;
+
+			if(Alias.m_Preset.is_object())
+			{
+				AliasJson = ComponentJson;
+				for(const auto& [Key, Value] : Alias.m_Preset.items())
+				{
+					if(!AliasJson.contains(Key))
+						AliasJson[Key] = Value;
+				}
+				pJson = &AliasJson;
+			}
+
+			break;
+		}
+
 		const auto It = m_Factories.find(Name);
 		if(It == m_Factories.end())
 		{
@@ -129,7 +200,7 @@ public:
 			}
 		}
 
-		std::unique_ptr<IStepComponent> pComponent = It->second.m_Factory(ComponentJson);
+		std::unique_ptr<IStepComponent> pComponent = It->second.m_Factory(*pJson);
 		if(pComponent)
 			pComponent->AttachTo(pScenario);
 

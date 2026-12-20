@@ -67,7 +67,7 @@ private:
 // -------------------------------------------------------
 
 /**
- * @brief Quest state a gate can wait for (`quest_condition`, `dynamic_condition`).
+ * @brief Quest state a gate can wait for (`dynamic_condition` with `condition_type: quest_state`).
  */
 enum class EQuestConditionState
 {
@@ -122,8 +122,9 @@ inline bool IsQuestInState(const CPlayer* pPlayer, int QuestID, EQuestConditionS
  *        PlayerAwareComponent::MatchesParticipants().
  * @param invert (bool): invert final result.
  *
- * Not final on purpose: `quest_condition` is this gate preset to `quest_state` (see the end of
- * the file), so the two JSON names can never drift apart.
+ * The legacy `quest_condition` name is an alias of this gate with `condition_type: quest_state`
+ * (see ComponentRegistry::Aliases()), so the old blueprints keep the meaning they were written
+ * with and no second implementation can drift away from this one.
  *
  * Dynamic branching (optional, see ConditionBranchComponent):
  * @param pass_step_id (string): jump here when the condition is satisfied.
@@ -411,47 +412,6 @@ private:
 	}
 };
 
-/**
- * @class ScenarioQuestConditionComponent
- * @brief The quest gate: `dynamic_condition` preset to `quest_state`.
- *
- * The two JSON names differ only in their defaults, so they share one implementation:
- *
- * | field           | `quest_condition`              | `dynamic_condition`    |
- * | --------------- | ------------------------------ | ---------------------- |
- * | condition type  | always `quest_state`           | `condition_type` field |
- * | `step`          | -1                             | 0                      |
- * | `show_progress` | false (silent unless it is set) | true                   |
- *
- * `quest_id`, `entire_group`, `invert`, `check_once`, `pass_step_id`, `timeout` and
- * `fail_step_id` work exactly as in the universal gate.
- */
-class ScenarioQuestConditionComponent final : public ScenarioDynamicConditionComponent
-{
-	//! The blueprint with the preset fields applied, so the shared constructor reads them.
-	static nlohmann::json MakePresetJson(const nlohmann::json& j)
-	{
-		nlohmann::json Preset = j;
-		Preset["condition_type"] = "quest_state";
-
-		if(!Preset.contains("step"))
-			Preset["step"] = -1;
-
-		// this gate used to be silent; a blueprint may still ask for the progress line
-		if(!Preset.contains("show_progress"))
-			Preset["show_progress"] = false;
-
-		return Preset;
-	}
-
-public:
-	explicit ScenarioQuestConditionComponent(const nlohmann::json& j)
-		: ScenarioDynamicConditionComponent(MakePresetJson(j)) { }
-
-	//! JSON `type` of this component in a scenario blueprint.
-	static constexpr std::string_view Name = "quest_condition";
-};
-
 // -------------------------------------------------------
 // Gates
 // -------------------------------------------------------
@@ -563,7 +523,7 @@ private:
 };
 
 /**
- * @class UniversalConditionItemComponent
+ * @class ItemConditionComponent
  * @brief Waits until the participants own a required amount of an item.
  *
  * `entire_group` decides who has to own it: `true` — every participant, `false` — one of them.
@@ -575,7 +535,7 @@ private:
  *
  * JSON fields: item_id (int), required (int), remove (bool), show_progress (bool).
  */
-class UniversalConditionItemComponent final : public PlayerAwareComponent
+class ItemConditionComponent final : public PlayerAwareComponent
 {
 	int m_ItemID { -1 };
 	int m_Required {};
@@ -583,7 +543,7 @@ class UniversalConditionItemComponent final : public PlayerAwareComponent
 	bool m_ShowProgress {};
 
 public:
-	explicit UniversalConditionItemComponent(const nlohmann::json& j)
+	explicit ItemConditionComponent(const nlohmann::json& j)
 	{
 		InitCommonFields(j);
 		m_ItemID = j.value("item_id", -1);
@@ -598,7 +558,7 @@ public:
 	}
 
 	//! JSON `type` of this component in a scenario blueprint.
-	static constexpr std::string_view Name = "universal_condition_item";
+	static constexpr std::string_view Name = "item_condition";
 
 private:
 	void OnActiveImpl() override

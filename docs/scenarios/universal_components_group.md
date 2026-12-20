@@ -1,11 +1,15 @@
-# Универсальные objective-компоненты: `universal_shootmarkers` и `universal_pick_item_task`
+# Универсальные objective-компоненты: `shootmarkers` и `pick_item_task`
 
 Задача: открыть «мишени со здоровьем» и «собрать предметы» для подземелий и миров,
 не сломав старые сценарии. Сделано рефакторингом сценариев, а не заплаткой в общем классе.
 
 - Сервер: `kurosio/Teeworlds-MRPG-0.6` (этот репозиторий) — реализовано в исходниках.
 - Редактор: `kurosio/Teeworlds-MRPG-0.6-Web` — один патч
-  `docs/patches/universal-objectives-web.patch`.
+  `docs/patches/scenario-kinds-and-forms-web.patch`.
+
+Документ — журнал раундов: в §1–§13 имена компонентов те, с которыми раунды делались
+(`universal_door_control`, `world_complete`, `quest_condition`…). Текущие имена, правило, по
+которому они устроены, и таблица переименований — в §16.
 
 ## 1. Было
 
@@ -210,13 +214,14 @@ JSON шага остаётся прежним:
 
 Правила, по которым это работает:
 
-- **вид важнее темы**: `quest_action` и `quest_condition` лежат в разных файлах, потому что
-  один делает, а другой ждёт; `defeat_mobs` лежит с мишенями, потому что заводит сущности;
+- **вид важнее темы**: `quest_action` и `dynamic_condition` (квест-гейт) лежат в разных файлах,
+  потому что один делает, а другой ждёт; `defeat_mobs` лежит с мишенями, потому что заводит
+  сущности;
 - **`Scenario*Component`** — общий компонент, работает в любом виде сценария
   (в его основе `PlayerAwareComponent`, который спрашивает участников у сценария);
-- **`Universal*`** — универсальное имя: компонент работает в любом виде сценария (§10);
-  **`Dungeon*` / `World*`** — целенаправленные имена: такой компонент относится только к
-  своему виду, в чужом его не создают (§14). Префикс остался ради совместимости blueprint-ов;
+- **имя JSON говорит, где компонент живёт** (§16): без префикса — в любом виде и в любой форме,
+  `group_` — только в группе, `dungeon_` — только в подземелье. Имена классов от этого не
+  зависят: `ItemConditionComponent`, `ScenarioCompleteComponent`, `ScenarioDoorComponent`;
 - **базы** (`base.h`) не регистрируются и не являются компонентами — это только общий код
   для наследников.
 
@@ -232,29 +237,25 @@ JSON шага остаётся прежним:
 | `dynamic_condition` | `conditions.h` | `ScenarioDynamicConditionComponent` | `ConditionBranchComponent` |
 | `condition_movement` | `conditions.h` | `ScenarioMovementConditionComponent` | `ConditionBranchComponent` |
 | `quest_action` | `actions.h` | `ScenarioQuestActionComponent` | `PlayerAwareComponent` |
-| `quest_condition` | `conditions.h` | `ScenarioQuestConditionComponent` | `ScenarioDynamicConditionComponent` (пресет) |
 | `branch_random` | `conditions.h` | `ScenarioBranchRandomComponent` | `PlayerAwareComponent` |
 | `use_chat_code` | `conditions.h` | `ScenarioUseChatComponent` | `PlayerAwareComponent` |
 | `defeat_mobs` | `objectives.h` | `ScenarioDefeatMobsComponent` | `PlayerAwareComponent` |
-| `set_group_flags` | `actions.h` | `ScenarioGroupFlagsComponent` | `PlayerAwareComponent` |
-| `set_group_lives` | `actions.h` | `ScenarioGroupLivesComponent` | `PlayerAwareComponent` |
-| `set_group_spawn` | `actions.h` | `ScenarioGroupSpawnComponent` | `PlayerAwareComponent` |
-| `universal_shootmarkers` | `objectives.h` | `ScenarioShootmarkersComponent` | `PlayerAwareComponent` |
-| `universal_pick_item_task` | `objectives.h` | `ScenarioPickItemTaskComponent` | `PlayerAwareComponent` |
-| `universal_door_control` | `actions.h` | `ScenarioDoorComponent` | `PlayerAwareComponent` |
-| `universal_condition_item` | `conditions.h` | `UniversalConditionItemComponent` | `PlayerAwareComponent` |
-| `dungeon_door_control` | `actions.h` | `DungeonDoorControlComponent` (наследник `ScenarioDoorComponent`) | `PlayerAwareComponent` |
+| `door_control` | `actions.h` | `ScenarioDoorComponent` | `PlayerAwareComponent` |
+| `shootmarkers` | `objectives.h` | `ScenarioShootmarkersComponent` | `PlayerAwareComponent` |
+| `pick_item_task` | `objectives.h` | `ScenarioPickItemTaskComponent` | `PlayerAwareComponent` |
+| `item_condition` | `conditions.h` | `ItemConditionComponent` | `PlayerAwareComponent` |
+| `scenario_complete` | `actions.h` | `ScenarioCompleteComponent` | `PlayerAwareComponent` |
+| `group_set_flags` | `actions.h` | `ScenarioGroupFlagsComponent` | `PlayerAwareComponent` |
+| `group_set_lives` | `actions.h` | `ScenarioGroupLivesComponent` | `PlayerAwareComponent` |
+| `group_set_spawn` | `actions.h` | `ScenarioGroupSpawnComponent` | `PlayerAwareComponent` |
 | `dungeon_activate_point` | `objectives.h` | `DungeonActivatePointComponent` | `PlayerAwareComponent` |
-| `dungeon_complete` | `actions.h` | `DungeonCompleteComponent` | `WorldCompleteComponent` (пресет) |
-| `world_group_lives` | `actions.h` | `WorldGroupLivesComponent` | `ScenarioGroupLivesComponent` |
-| `world_complete` | `actions.h` | `WorldCompleteComponent` | `PlayerAwareComponent` |
+| `dungeon_complete` | `actions.h` | `DungeonCompleteComponent` | `ScenarioCompleteComponent` (пресет) |
 
-Имена JSON не изменились ни у одного компонента: набор из 26 значений `static constexpr std::string_view Name`
-совпадает с прежним (сверено диффом списков имён с исходной версией).
+Раскладка раунда 4 дала 26 JSON-имён; после §16 их 23: три имени-пресета (`dungeon_door_control`,
+`world_group_lives`, `quest_condition`) стали алиасами одного типа.
 
-Виды сценария у каждого типа перечислены в §14: 22 типа универсальны (создаются в любом виде),
-4 целенаправленных (`dungeon_door_control`, `dungeon_activate_point`, `dungeon_complete`,
-`world_group_lives`) относятся только к своему виду.
+Виды и формы каждого типа перечислены в §14: 21 тип создаётся в любом виде, 2 целенаправленных
+(`dungeon_activate_point`, `dungeon_complete`) относятся только к подземелью.
 
 ### 6.1. Что улучшено по ходу раскладки
 
@@ -262,13 +263,12 @@ JSON шага остаётся прежним:
   `ScenarioBase::IsParticipant(ClientID)` (проверка «свой ли игрок» без построения списка)
   и `ScenarioBase::IsGroupScenario()` (нужен для баланса силы мобов). Оба переопределены
   в `PlayerScenarioBase`/`GroupScenarioBase`.
-- **Групповые компоненты перестали молчать**: `set_group_flags/lives/spawn` были на
+- **Групповые компоненты перестали молчать**: `group_set_*` были на
   `Component<ScenarioBase, ...>` с `dynamic_cast<GroupScenarioBase*>` внутри `OnStartImpl` и
   молча ничего не делали в одиночном сценарии. С §10 состояние (жизни, флаги, точка
   спавна) живёт в `ScenarioBase`, поэтому те же компоненты работают в любом виде сценария.
-- **`world_group_lives` больше не копия `set_group_lives`**: класс наследует
-  `ScenarioGroupLivesComponent` и меняет только имя (`Name`). Дублирование логики убрано,
-  JSON-контракт прежний.
+- **`world_group_lives` больше не копия `group_set_lives`**: тогда это был класс-наследник с
+  другим именем, в §16 имя стало алиасом, и копии не осталось вовсе.
 - **Двери сценариев инкапсулированы**: сценарий сам владеет своими дверями
   (`CreateDoor/RemoveDoor/HasDoor`), компонент не лезет во внутреннее поле. В раунде 5 обе
   реализации (персональная и групповая) заменены одной моделью — см. §8.
@@ -306,7 +306,7 @@ JSON шага остаётся прежним:
 ### 6.2. Как проверить раскладку
 
 ```bash
-# все имена компонентов на месте (26 штук)
+# все имена компонентов на месте (23 штуки)
 grep -rh "static constexpr std::string_view Name = " src/game/server/core/scenarios/impl/components/*.h | sort
 
 # ни одного dynamic_cast по типу сценария внутри компонентов
@@ -1220,36 +1220,33 @@ grep -rn "PruneVanishedMobs" src/game/server/core/scenarios
 
 | JSON `type` | вид | почему |
 | --- | --- | --- |
-| `dungeon_door_control` | dungeon | имя и blueprint-ы подземелья |
 | `dungeon_activate_point` | dungeon | точка захвата подземелья |
 | `dungeon_complete` | dungeon | Dungeon Finish: финиш подземелья без звука и наград |
-| `world_group_lives` | world | имя и blueprint-ы мирового события |
-| остальные 22 | все три вида | работают через участников сценария (§10, §11) |
+| остальные 21 | все три вида | работают через участников сценария (§10, §11) |
 
-`world_complete` — не мировой тип, несмотря на имя: это завершение сценария со звуком и наградами
-для любого вида (имя осталось от мировых blueprint-ов), поэтому оно доступно везде. Свой финиш у
-подземелья — `dungeon_complete`; он наследует `world_complete`, поэтому вид объявляет заново
+`scenario_complete` — не мировой тип, несмотря на прежнее имя `world_complete`: это завершение
+сценария со звуком и наградами для любого вида, поэтому оно доступно везде. Свой финиш у
+подземелья — `dungeon_complete`; он наследует `scenario_complete`, поэтому вид объявляет заново
 (`SceneKinds = SCENEKIND_DUNGEON`) — наследник не наследует чужую целенаправленность.
 
 Второе измерение — **вид участников** (`SceneForms`): `SCENARIOFORM_SINGLE` (один игрок) и
-`SCENARIOFORM_GROUP` (группа). Групповыми объявлены `set_group_flags`, `set_group_lives`,
-`set_group_spawn`, `world_group_lives` и целенаправленные типы подземелья: состояние группы не
-ставится в сценарии одного игрока. Всё остальное работает в обеих формах.
+`SCENARIOFORM_GROUP` (группа). Групповыми объявлены `group_set_flags`, `group_set_lives`,
+`group_set_spawn` и целенаправленные типы подземелья: состояние группы не ставится в сценарии
+одного игрока. Всё остальное работает в обеих формах.
 
 | форма | типы |
 | --- | --- |
-| одиночный и групповой (`SCENARIOFORM_ANY`) | 19 типов: действия, условия, цели, `world_complete` |
-| только групповой (`SCENARIOFORM_GROUP`) | `set_group_flags`, `set_group_lives`, `set_group_spawn`, `world_group_lives`, `dungeon_door_control`, `dungeon_activate_point`, `dungeon_complete` |
+| одиночный и групповой (`SCENARIOFORM_ANY`) | 18 типов: действия, условия, цели, `scenario_complete` |
+| только групповой (`SCENARIOFORM_GROUP`) | `group_set_flags`, `group_set_lives`, `group_set_spawn`, `dungeon_activate_point`, `dungeon_complete` |
 
 Проверка в реестре одна на оба измерения: `SceneKinds & GetSceneKind()` и
 `SceneForms & (IsGroupScenario() ? GROUP : SINGLE)`; чужая запись пишется в лог и пропускается.
 
-Совместимость проверена по данным: `dungeon_door_control` встречается только в
-dungeon-blueprint-ах (16 записей), `dungeon_complete` — только там же (2), `world_complete` — в
-world (3) и остаётся доступным везде; `dungeon_activate_point` и `world_group_lives` в текущих
-данных не встречаются. Универсальные типы, наоборот, уже живут во всех режимах: `message` и
-`follow_camera` — во всех трёх, `defeat_mobs` и `set_group_lives` — в подземелье и мире, поэтому
-их доступность не сужается.
+Совместимость проверена по данным: двери (`door_control`, прежнее имя `dungeon_door_control`)
+встречаются только в dungeon-blueprint-ах (16 записей), `dungeon_complete` — только там же (2),
+`scenario_complete` — в world (3) и остаётся доступным везде; групповые
+(`group_set_flags/lives/spawn`) — в одном подземелье и двух мировых событиях, то есть ровно там,
+где они и работают; `dungeon_activate_point` в текущих данных не встречается.
 
 Проверка при ревью:
 
@@ -1265,7 +1262,7 @@ grep -rn "ComponentRegistry::GetInstance().Create" src/game
 ## 15. Раунд 14: один переключатель «любой / все участники»
 
 Проверки участников в группе делали это по-разному: `condition_movement` и
-`dungeon_activate_point` спрашивали `entire_group`, `universal_condition_item` всегда требовал
+`dungeon_activate_point` спрашивали `entire_group`, `item_condition` всегда требовал
 всех, у `dynamic_condition` для предметов был свой третий переключатель (`item_scope:
 all_players`), а `use_chat_code` завершался на первом написавшем. Один и тот же вопрос — «кто
 именно должен пройти» — имел три разных ответа в трёх компонентах.
@@ -1277,11 +1274,11 @@ all_players`), а `use_chat_code` завершался на первом нап�
 | компонент | что проверяет | `entire_group` без поля в blueprint-е |
 | --- | --- | --- |
 | `dynamic_condition` (`item_count`) | у кого есть предмет | `false` (как было); старый `item_scope: all_players` = `true` |
-| `dynamic_condition` / `quest_condition` (`quest_state`) | у кого квест в нужном состоянии | `false` |
+| `dynamic_condition` (`quest_state`; сюда же ведёт старое имя `quest_condition`) | у кого квест в нужном состоянии | `false` |
 | `condition_movement` | кто стоит в зоне | `false` (и радиус зоны 128 / 256) |
 | `dungeon_activate_point` | кто держит точку | `false` |
-| `universal_condition_item` | у кого есть предмет | `true` — этот тип и раньше требовал всех |
-| `universal_pick_item_task` | кто забрал свой дроп | `true` — как раньше, дроп персональный |
+| `item_condition` | у кого есть предмет | `true` — этот тип и раньше требовал всех |
+| `pick_item_task` | кто забрал свой дроп | `true` — как раньше, дроп персональный |
 | `use_chat_code` | кто написал код | `false` — как раньше, достаточно первого |
 
 Два следствия для тех, кто пишет blueprint:
@@ -1305,5 +1302,76 @@ all_players`), а `use_chat_code` завершался на первом нап�
 grep -rn "MatchesParticipants" src/game/server/core/scenarios/impl/components | wc -l
 # ручных Any/All по участникам в компонентах не осталось
 grep -rn "Participants.All(\|Participants.Any(" src/game/server/core/scenarios/impl/components
+```
+
+## 16. Раунд 15: имя компонента говорит, где он живёт
+
+Имена складывались исторически: `universal_door_control` и `dungeon_door_control` были одной
+дверью, `world_complete` — завершением сценария любого вида, `set_group_lives` — групповыми
+жизнями, а `world_group_lives` — их же копией под мировым именем. По имени нельзя было понять ни
+где компонент работает, ни почему таких имён два.
+
+Правило теперь одно и оно читается в самом имени: **префикс — это область существования**.
+
+| префикс | где создаётся | типы |
+| --- | --- | --- |
+| нет | любой вид, любая форма | `message`, `emote`, `follow_camera`, `teleport`, `moving_disable`, `restore_resources`, `quest_action`, `door_control`, `scenario_complete`, `wait`, `dynamic_condition`, `condition_movement`, `branch_random`, `use_chat_code`, `item_condition`, `shootmarkers`, `pick_item_task`, `defeat_mobs` |
+| `group_` | только групповой сценарий | `group_set_flags`, `group_set_lives`, `group_set_spawn` |
+| `dungeon_` | только подземелье | `dungeon_activate_point`, `dungeon_complete` |
+
+`world_` остался свободен: мировых типов не осталось — `world_group_lives` оказался групповым
+состоянием, а `world_complete` — обычным завершением.
+
+### 16.1. Переименования
+
+| было | стало | почему |
+| --- | --- | --- |
+| `universal_door_control` | `door_control` | дверь работает в любом виде, префикс не нужен |
+| `dungeon_door_control` | `door_control` | та же дверь: один тип, а не два |
+| `universal_condition_item` | `item_condition` | универсальная проверка предметов |
+| `universal_pick_item_task` | `pick_item_task` | цель работает и на одного, и на группу |
+| `universal_shootmarkers` | `shootmarkers` | то же |
+| `world_complete` | `scenario_complete` | завершение любого сценария со звуком и наградами |
+| `set_group_flags` | `group_set_flags` | префикс первым: сразу видно форму |
+| `set_group_lives` | `group_set_lives` | то же |
+| `set_group_spawn` | `group_set_spawn` | то же |
+| `world_group_lives` | `group_set_lives` | те же жизни группы, мирового поведения не было |
+| `quest_condition` | `dynamic_condition` | пресет квест-гейта; поля `condition_type: quest_state`, `step: -1`, `show_progress: false` |
+
+Три последних столбца — не только переименование: `dungeon_door_control`, `world_group_lives` и
+`quest_condition` были отдельными классами-пресетами (копия поведения под другим именем). Теперь
+класс один, а старое имя живёт строкой в таблице алиасов.
+
+### 16.2. Как старые файлы остаются рабочими
+
+`ComponentRegistry::Aliases()` — одна таблица «старое имя → текущий тип» (+ поля, которые старое
+имя подразумевало). `ComponentRegistry::Create()` разворачивает имя до поиска фабрики, пишет в лог
+одну строку и создаёт текущий тип:
+
+```
+scenario: component type 'dungeon_door_control' is the old name of 'door_control'
+```
+
+Поэтому `mrpg_shared.sql`, `server_data/tutorial_data.json` и базы игроков продолжают грузиться без
+миграции, а новый blueprint пишется уже новыми именами. Данные в репозитории переведены на новые
+имена (`mrpg_shared.sql`: 16 дверей, 3 завершения, 10 групповых; `tutorial_data.json`: 18 дверей,
+2 проверки предметов, 2 цели, 2 мишени, 1 квест-гейт), но алиасы остаются: они и есть контракт
+совместимости.
+
+Классы при этом названы без оглядки на префикс — по смыслу: `ScenarioDoorComponent`,
+`ScenarioCompleteComponent` (+ `DungeonCompleteComponent`), `ItemConditionComponent`,
+`ScenarioGroupLivesComponent`.
+
+### 16.3. Проверка при ревью
+
+```bash
+# имена: 18 без префикса, 3 group_, 2 dungeon_, ни одного universal_/world_/set_group_
+grep -rh "static constexpr std::string_view Name = " src/game/server/core/scenarios/impl/components/*.h | sort
+
+# алиасы покрывают все имена, которые встречаются в данных, но не зарегистрированы
+grep -n "Aliases()" -A 16 src/game/server/core/scenarios/base/component_registry.h
+
+# старых имён в коде больше нет (только в таблице алиасов и в комментариях)
+grep -rn "universal_door_control\|universal_condition_item\|universal_shootmarkers\|universal_pick_item_task\|world_complete\|world_group_lives\|set_group_" src/ | grep -v Aliases
 ```
 

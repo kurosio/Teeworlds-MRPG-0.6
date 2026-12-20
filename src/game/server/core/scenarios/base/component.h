@@ -53,7 +53,7 @@ class IServer;
  *
  *  - `SceneKinds` — the precise kind (`SCENEKIND_ALL` by default, `dungeon_complete` is a
  *    dungeon type);
- *  - `SceneForms` — one participant or a group (`SCENARIOFORM_ANY` by default, `set_group_lives`
+ *  - `SceneForms` — one participant or a group (`SCENARIOFORM_ANY` by default, `group_set_lives`
  *    is a group type).
  *
  * A universal component declares neither and is created everywhere. A targeted or group one names
@@ -88,7 +88,7 @@ public:
 	 * @brief Scenario forms the component may be created in, as a mask of ScenarioForm.
 	 *
 	 * Default is both: a component that works for a participant works for one player and for a
-	 * group alike. A component that owns group state (`set_group_lives`) or a group objective
+	 * group alike. A component that owns group state (`group_set_lives`) or a group objective
 	 * (`dungeon_activate_point`) redefines it with `SCENARIOFORM_GROUP`.
 	 */
 	static constexpr int SceneForms = SCENARIOFORM_ANY;
@@ -121,7 +121,7 @@ public:
  *         InitCommonFields(j);          // `execution_time` and `next_step_id`, both optional
  *         m_Value = j.value("value", 0);
  *     }
- *     static constexpr std::string_view Name = "set_group_lives";
+ *     static constexpr std::string_view Name = "group_set_lives";
  *
  * private:
  *     void OnStartImpl() override { Scenario()->SetLives(m_Value); Finish(); }
