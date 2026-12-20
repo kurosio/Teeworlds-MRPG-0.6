@@ -17,6 +17,8 @@ class CUniversalScenario final : public PlayerScenarioBase
 public:
 	explicit CUniversalScenario(const nlohmann::json& Blueprint) { SetBlueprint(Blueprint); }
 
+	int GetSceneKind() const override { return SCENEKIND_UNIVERSAL; }
+
 protected:
 	bool OnStopConditions() override;
 };

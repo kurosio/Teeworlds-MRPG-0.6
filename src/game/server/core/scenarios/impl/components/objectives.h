@@ -512,7 +512,11 @@ private:
 
 /**
  * @class DungeonActivatePointComponent
- * @brief Capture point: the group (or one member) has to stand in the area for N seconds.
+ * @brief The dungeon capture point: the group (or one member) stands in the area for N seconds.
+ *
+ * The name is a dungeon one, so the type is a dungeon type; the capture itself uses only the
+ * participants of the run (see ScenarioBase), which is why the same class serves one player and
+ * a group alike — a dungeon may run either.
  *
  * JSON fields: position (vec2), entire_group (bool), duration (int seconds), action_text (string).
  */
@@ -566,6 +570,8 @@ public:
 
 	//! JSON `type` of this component in a scenario blueprint.
 	static constexpr std::string_view Name = "dungeon_activate_point";
+	//! Dungeon only, see scenario_kind.h.
+	static constexpr int SceneKinds = SCENEKIND_DUNGEON;
 
 private:
 	void OnStartImpl() override

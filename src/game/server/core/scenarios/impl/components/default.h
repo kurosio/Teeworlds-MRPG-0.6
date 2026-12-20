@@ -17,8 +17,15 @@
  *  - objectives.h  owns a goal in the world: universal_shootmarkers, universal_pick_item_task,
  *                  defeat_mobs, dungeon_activate_point
  *
- * Every component works in every scenario kind: a `type` is never bound to a scenario class,
- * so the same blueprint entry serves a tutorial, a dungeon and a world (see base.h).
+ * Two rules keep a `type` where it belongs (see scenario_kind.h):
+ *
+ *  - a universal component is never bound to a scenario class, so the same blueprint entry
+ *    serves a tutorial, a dungeon and a world (see base.h), and it is created in all of them;
+ *  - a targeted component names its kind (`SceneKinds`) and exists only there: the dungeon keeps
+ *    `dungeon_door_control`, `dungeon_activate_point` and its finish `dungeon_complete`, the
+ *    world keeps `world_group_lives` and its finish `world_complete`. The registry refuses a
+ *    targeted type in a foreign scenario and logs it, so a dungeon finish can never be the
+ *    accidental end of a tutorial.
  *
  * Names that came from the dungeon and world blueprints are presets of a universal component,
  * not separate implementations — the JSON name is kept, the code is not repeated:

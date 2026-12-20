@@ -17,6 +17,8 @@ class CWorldScenario : public WorldScenarioBase, public IEventListener
 public:
 	explicit CWorldScenario(const nlohmann::json& Blueprint) { SetBlueprint(Blueprint); }
 
+	int GetSceneKind() const override { return SCENEKIND_WORLD; }
+
 protected:
 	void OnScenarioStart() override;
 	void OnScenarioEnd() override;

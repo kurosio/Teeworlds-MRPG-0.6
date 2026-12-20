@@ -16,6 +16,9 @@ class CEidolonScenario final : public PlayerScenarioBase
 public:
 	CEidolonScenario() = default;
 
+	//! The scenario has no steps, so no component is ever created for it: universal by default.
+	int GetSceneKind() const override { return SCENEKIND_UNIVERSAL; }
+
 protected:
 	bool OnStopConditions() override;
 };

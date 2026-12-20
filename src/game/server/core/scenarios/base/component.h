@@ -3,6 +3,8 @@
 
 #include <base/types.h>
 
+#include <scenarios/base/scenario_kind.h>
+
 #include <optional>
 #include <string_view>
 
@@ -44,6 +46,12 @@ class IServer;
  * participants, the doors, the lives, the flags, the respawn point, "the scenario is
  * completed" — it asks ScenarioBase, so the same class serves a single-player scene, a
  * dungeon and a world.
+ *
+ * @par Who may use it
+ * `SceneKinds` says which kinds may create the component. A universal component keeps the
+ * default (`SCENEKIND_ALL`) and is created everywhere; a targeted one names its kind
+ * (`dungeon_complete`, `world_group_lives`) and the registry refuses it anywhere else, so a
+ * dungeon-only type cannot end up in a tutorial or a world event.
  */
 class IStepComponent
 {
@@ -60,6 +68,14 @@ public:
 	virtual void OnStart() { }
 	virtual void OnActive() { }
 	virtual void OnEnd() { }
+
+	/**
+	 * @brief Scenario kinds the component may be created in, as a mask of SceneKind.
+	 *
+	 * Default is every kind: a universal component works in a tutorial, a dungeon and a world.
+	 * A targeted component redefines it with its own kind.
+	 */
+	static constexpr int SceneKinds = SCENEKIND_ALL;
 
 	//! True once the component did its job and its optional `execution_time` delay ran out.
 	virtual bool IsFinished() const noexcept { return true; }

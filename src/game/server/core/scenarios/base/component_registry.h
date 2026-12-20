@@ -21,6 +21,10 @@
  * template struct ComponentRegistrar<ScenarioUseChatComponent>;
  * @endcode
  * After the server starts the registry is only read, which is why no locking is involved.
+ *
+ * The registry is also the one gate for component availability: it stores the `SceneKinds` mask
+ * of every class and refuses a targeted component (a `dungeon_complete` in a universal scenario,
+ * a `world_complete` in a dungeon) instead of letting it half-work in a foreign kind.
  */
 
 //! Every registered type must be a step component constructible from its blueprint JSON.
@@ -31,8 +35,15 @@ class ComponentRegistry
 {
 	using FactoryFunc = std::function<std::unique_ptr<IStepComponent>(const nlohmann::json&)>;
 
+	//! One registered JSON type: how to build it, and the scenario kinds that may use it.
+	struct SFactory
+	{
+		FactoryFunc m_Factory;
+		int m_SceneKinds {};
+	};
+
 	// heterogeneous lookup: the JSON name is a string_view, no temporary string per lookup
-	std::map<std::string, FactoryFunc, std::less<>> m_Factories;
+	std::map<std::string, SFactory, std::less<>> m_Factories;
 
 	ComponentRegistry() = default;
 
@@ -64,10 +75,12 @@ public:
 
 		// the key is built once: the map owns it, the log message reuses it on a duplicate
 		const std::string Key(Name);
-		const auto [It, Inserted] = m_Factories.try_emplace(Key, [](const nlohmann::json& j) -> std::unique_ptr<IStepComponent>
-		{
-			return std::make_unique<T>(j);
-		});
+		const auto [It, Inserted] = m_Factories.try_emplace(Key, SFactory {
+			[](const nlohmann::json& j) -> std::unique_ptr<IStepComponent>
+			{
+				return std::make_unique<T>(j);
+			},
+			T::SceneKinds });
 
 		if(!Inserted)
 			dbg_msg("scenario", "component type '%s' is already registered, the duplicate is ignored", Key.c_str());
@@ -76,8 +89,13 @@ public:
 	/**
 	 * @brief Creates the component for one entry of a step's `components` array.
 	 *
-	 * @return nullptr for an unknown type (logged): the step simply runs without that
-	 *         component. A blueprint must never be able to take the server down.
+	 * A universal component is created in every kind, a targeted one only in its own: the
+	 * blueprint keeps the entry, the step runs without it and the log says why (a `dungeon_complete`
+	 * does not end a tutorial, a `world_complete` does not end a dungeon run).
+	 *
+	 * @return nullptr for an unknown type or for a type of another scenario kind (both logged):
+	 *         the step simply runs without that component. A blueprint must never be able to
+	 *         take the server down.
 	 */
 	std::unique_ptr<IStepComponent> Create(std::string_view Name, const nlohmann::json& ComponentJson, ScenarioBase* pScenario) const
 	{
@@ -88,7 +106,14 @@ public:
 			return nullptr;
 		}
 
-		std::unique_ptr<IStepComponent> pComponent = It->second(ComponentJson);
+		if(pScenario && (It->second.m_SceneKinds & pScenario->GetSceneKind()) == 0)
+		{
+			dbg_msg("scenario", "component type '%s' belongs to a %s scenario and is skipped in a %s one",
+				std::string(Name).c_str(), SceneKindName(It->second.m_SceneKinds), SceneKindName(pScenario->GetSceneKind()));
+			return nullptr;
+		}
+
+		std::unique_ptr<IStepComponent> pComponent = It->second.m_Factory(ComponentJson);
 		if(pComponent)
 			pComponent->AttachTo(pScenario);
 
