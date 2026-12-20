@@ -4,6 +4,7 @@
 #include <base/types.h>
 
 #include <scenarios/base/scenario_doors.h>
+#include <scenarios/base/scenario_kind.h>
 #include <scenarios/base/scenario_step.h>
 
 #include <algorithm>
@@ -229,6 +230,13 @@ public:
 	int64_t GetClientsMask() const;
 	//! Whether the scenario drives a group (dungeon, world) instead of a single player.
 	virtual bool IsGroupScenario() const { return false; }
+	/**
+	 * @brief The kind of run this is: one SceneKind of scenario_kind.h.
+	 *
+	 * Answered by the concrete scenario class, because the kind is what a blueprint cannot say
+	 * about itself: a step component checks it against its own SceneKinds before it is created.
+	 */
+	virtual int GetSceneKind() const = 0;
 	/**
 	 * @brief Client id to bind scenario objective entities to.
 	 *

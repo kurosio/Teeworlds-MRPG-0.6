@@ -33,7 +33,7 @@
  * @class ScenarioShootmarkersComponent
  * @brief Step: destroy every shooting marker of the step.
  *
- * JSON: { "type": "universal_shootmarkers", "markers": [ { "position": {x, y}, "health": 3 } ] }
+ * JSON: { "type": "shootmarkers", "markers": [ { "position": {x, y}, "health": 3 } ] }
  *
  * The JSON name is the original one and is kept for backwards compatibility: existing
  * blueprints and stored ScenarioData reference it.
@@ -62,7 +62,7 @@ public:
 	}
 
 	//! JSON `type` of this component in a scenario blueprint.
-	static constexpr std::string_view Name = "universal_shootmarkers";
+	static constexpr std::string_view Name = "shootmarkers";
 
 private:
 	void AnnounceObjective() const
@@ -102,11 +102,15 @@ private:
  * @class ScenarioPickItemTaskComponent
  * @brief Step: participants have to pick up a dropped item.
  *
- * JSON: { "type": "universal_pick_item_task", "position": {x, y}, "item": { "id": 5, "value": 1 },
- *         "chat": "...", "broadcast": "..." }
+ * Every participant gets his own drop, so a teammate cannot collect it for him. `entire_group`
+ * decides how many of them have to collect: `true` — everybody, `false` — the first one is
+ * enough. A blueprint without the field keeps the historical meaning of this type (`everybody`).
  *
- * Every participant gets own drop, so in a group the objective can not be completed by a
- * teammate. The JSON name is the original one and is kept for backwards compatibility.
+ * JSON: { "type": "pick_item_task", "position": {x, y}, "item": { "id": 5, "value": 1 },
+ *         "chat": "...", "broadcast": "...", "entire_group": true }
+ *
+ * The objective works for one participant and for a group alike, so the name carries no scope
+ * prefix; `universal_pick_item_task` is its alias.
  */
 class ScenarioPickItemTaskComponent final : public PlayerAwareComponent
 {
@@ -117,6 +121,8 @@ class ScenarioPickItemTaskComponent final : public PlayerAwareComponent
 
 	CItemPickupObjective m_Objective {};
 	bool m_ObjectiveStarted {};
+	//! Drops created for this step: with `entire_group: false` one collected drop is enough.
+	int m_InitialDrops {};
 
 public:
 	explicit ScenarioPickItemTaskComponent(const nlohmann::json& j)
@@ -127,10 +133,14 @@ public:
 		m_Broadcast = j.value("broadcast", "");
 		if(j.contains("item"))
 			j["item"].get_to(m_Item);
+
+		// the type always meant "everybody" before the choice existed
+		if(!j.contains("entire_group"))
+			m_EntireGroup = true;
 	}
 
 	//! JSON `type` of this component in a scenario blueprint.
-	static constexpr std::string_view Name = "universal_pick_item_task";
+	static constexpr std::string_view Name = "pick_item_task";
 
 private:
 	/**
@@ -159,6 +169,8 @@ private:
 			Finish();
 			return false;
 		}
+
+		m_InitialDrops = m_Objective.GetRemaining();
 
 		GS()->CreatePlayerSpawn(m_Pos, Scenario()->GetClientsMask());
 		if(!m_Chat.empty())
@@ -205,7 +217,11 @@ private:
 		if(Scenario()->IsSecondBoundary())
 			AnnounceObjective();
 
-		if(m_Objective.IsCompleted())
+		// everybody collected, or — for entire_group: false — the first one did
+		const bool Collected = m_EntireGroup
+			? m_Objective.IsCompleted()
+			: m_Objective.GetRemaining() < m_InitialDrops;
+		if(Collected)
 			Finish();
 	}
 
@@ -512,7 +528,11 @@ private:
 
 /**
  * @class DungeonActivatePointComponent
- * @brief Capture point: the group (or one member) has to stand in the area for N seconds.
+ * @brief The dungeon capture point: the group (or one member) stands in the area for N seconds.
+ *
+ * The name is a dungeon one, so the type is a dungeon type; the capture itself uses only the
+ * participants of the run (see ScenarioBase), which is why the same class serves one player and
+ * a group alike — a dungeon may run either.
  *
  * JSON fields: position (vec2), entire_group (bool), duration (int seconds), action_text (string).
  */
@@ -566,6 +586,10 @@ public:
 
 	//! JSON `type` of this component in a scenario blueprint.
 	static constexpr std::string_view Name = "dungeon_activate_point";
+	//! Dungeon only, see scenario_kind.h.
+	static constexpr int SceneKinds = SCENEKIND_DUNGEON;
+	//! A capture point is taken by a group.
+	static constexpr int SceneForms = SCENARIOFORM_GROUP;
 
 private:
 	void OnStartImpl() override
