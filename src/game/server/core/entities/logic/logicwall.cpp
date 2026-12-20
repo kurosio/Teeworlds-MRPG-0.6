@@ -128,15 +128,11 @@ void CLogicWallFire::Snap(int SnappingClient)
 
 /////////////////////////////////////////
 CLogicWallWall::CLogicWallWall(CGameWorld *pGameWorld, vec2 Pos, int Mode, int Health)
-: CEntity(pGameWorld, CGameWorld::ENTTYPE_TOOLS, Pos, 14)
+: CBaseDoor(pGameWorld, CGameWorld::ENTTYPE_TOOLS, Pos, 14, Mode == 0 ? vec2(0, -1) : vec2(1, 0))
 {
-	vec2 Direction = Mode == 0 ? vec2(0, -1) : vec2(1, 0);
-	GS()->Collision()->FillLengthWall(Direction, &m_Pos, &m_PosTo);
-	GS()->Collision()->SetDoorFromToCollisionAt(m_Pos, m_PosTo, TILE_STOPA, 0, GetID());
-
+	m_Health = Health;
+	m_SaveHealth = Health;
 	m_RespawnTick = Server()->TickSpeed()*10;
-
-	GameWorld()->InsertEntity(this);
 }
 
 void CLogicWallWall::TakeDamage()
@@ -146,27 +142,18 @@ void CLogicWallWall::TakeDamage()
 
 void CLogicWallWall::SetDestroy(int Sec) { m_RespawnTick = Server()->TickSpeed()*Sec, m_Health = m_SaveHealth; }
 
+bool CLogicWallWall::Blocks(const CCharacter* pChar) const
+{
+	(void)pChar;
+	return m_RespawnTick == 0;
+}
+
 void CLogicWallWall::Tick()
 {
 	if(m_RespawnTick)
 		m_RespawnTick--;
 
-	if(!m_RespawnTick)
-	{
-		for (auto* pChar = (CCharacter*)GameWorld()->FindFirst(CGameWorld::ENTTYPE_CHARACTER); pChar; pChar = (CCharacter*)pChar->TypeNext())
-		{
-			if(is_within_distance_to_segment_sq(DOOR_ACTIVATION_RADIUS_SQUARED, m_Pos, m_PosTo, pChar->m_Core.m_Pos))
-				pChar->SetDoorHit(GetID());
-		}
-	}
-}
-
-void CLogicWallWall::Snap(int SnappingClient)
-{
-	if (m_RespawnTick > 0 || NetworkClipped(SnappingClient))
-		return;
-
-	GS()->SnapLaser(SnappingClient, GetID(), m_Pos, m_PosTo, Server()->Tick() - 2, LASERTYPE_DOOR);
+	CBaseDoor::Tick();
 }
 
 /////////////////////////////////////////
@@ -226,41 +213,17 @@ void CLogicWallLine::Snap(int SnappingClient)
 /////////////////////////////////////////
 /////////////////////////////////////////
 CLogicDoorKey::CLogicDoorKey(CGameWorld *pGameWorld, vec2 Pos, int ItemID, int Mode)
-: CEntity(pGameWorld, CGameWorld::ENTTYPE_LASER, Pos, 128)
+: CBaseDoor(pGameWorld, CGameWorld::ENTTYPE_LASER, Pos, 128, Mode == 0 ? vec2(0, -1) : vec2(1, 0)), m_ItemID(ItemID)
 {
-	vec2 Direction = Mode == 0 ? vec2(0, -1) : vec2(1, 0);
-	GS()->Collision()->FillLengthWall(Direction, &m_Pos, &m_PosTo);
-	GS()->Collision()->SetDoorFromToCollisionAt(m_Pos, m_PosTo, TILE_STOPA, 0, GetID());
-
-	m_ItemID = ItemID;
-
-	GameWorld()->InsertEntity(this);
 }
 
-void CLogicDoorKey::Tick()
+bool CLogicDoorKey::Blocks(const CCharacter* pChar) const
 {
-	for (CCharacter* pChar = (CCharacter*)GameWorld()->FindFirst(CGameWorld::ENTTYPE_CHARACTER); pChar; pChar = (CCharacter*)pChar->TypeNext())
-	{
-		CPlayer* pPlayer = pChar->GetPlayer();
-		if(pPlayer->GetItem(m_ItemID)->GetValue())
-			continue;
-
-		vec2 IntersectPos;
-		if(closest_point_on_line(m_Pos, m_PosTo, pChar->m_Core.m_Pos, IntersectPos))
-		{
-			float Distance = distance(IntersectPos, pChar->m_Core.m_Pos);
-			if(Distance <= GetRadius())
-				GS()->Broadcast(pChar->GetPlayer()->GetCID(), BroadcastPriority::GameWarning, 100, "You need {}", GS()->GetItemInfo(m_ItemID)->GetName());
-
-			pChar->SetDoorHit(GetID());
-		}
-	}
+	auto* pPlayer = pChar->GetPlayer();
+	return !pPlayer || !pPlayer->GetItem(m_ItemID)->GetValue();
 }
 
-void CLogicDoorKey::Snap(int SnappingClient)
+void CLogicDoorKey::OnStopped(CCharacter* pChar) const
 {
-	if (NetworkClipped(SnappingClient))
-		return;
-
-	GS()->SnapLaser(SnappingClient, GetID(), m_Pos, m_PosTo, Server()->Tick() - 3, LASERTYPE_DOOR);
+	GS()->Broadcast(pChar->GetPlayer()->GetCID(), BroadcastPriority::GameWarning, 100, "You need {}", GS()->GetItemInfo(m_ItemID)->GetName());
 }

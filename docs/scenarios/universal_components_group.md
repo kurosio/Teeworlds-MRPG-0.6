@@ -36,7 +36,7 @@ scenarios/
     scenario_base_world.h/.cpp    состав + фильтр по миру
     scenario_doors.h/.cpp         ScenarioDoors: двери сценария по ключу blueprint
   entities/
-    scenario_door.h/.cpp          (новое) CEntityScenarioDoor: одна дверь для всех видов сценария
+    scenario_door.h/.cpp          (новое) CEntityScenarioDoor: дверь сценария на общей CBaseDoor
     shootmarker_objective.h/.cpp  (новое) CShootmarkerObjective: мишени одного шага
     item_pickup_objective.h/.cpp  (новое) CItemPickupObjective: дропы одного шага
   impl/
@@ -472,24 +472,30 @@ TryAdvanceSequentialComponent/CanConcludeCurrentStep/SetupStep` — вместо
 `ENTTYPE_DUNGEON_DOOR`/`ENTTYPE_DEFAULT_DOOR`, а `ENTTYPE_BOT_DOOR` не искал). Это
 последовательнее: сквозь солидную для игрока дверь телепорт и не должен проходить.
 
-### 8.2. Стало: одна сущность, дверь сценария
+### 8.2. Стало: дверь сценария — частный случай двери мира
 
 ```cpp
-// entities/scenario_door.h
-class CEntityScenarioDoor final : public CEntity
+// entities/logic/base_door.h — общая механика всех непроходимых дверей (§8.10)
+class CBaseDoor : public CEntity
+{
+    int m_WallNumber {};                           // номер стены, а не сущности (§8.8)
+    virtual bool Blocks(const CCharacter*) const = 0;
+    void BuildWall() const;                        // тайлы TILE_STOPA с номером стены
+    void Tick() override;                          // стена + SetDoorHit() тем, кого держит
+    void Snap(int SnappingClient) override;        // лазер LASERTYPE_DOOR
+    ...
+};
+
+// entities/scenario_door.h — дверь сценария: только ответ «кого она держит»
+class CEntityScenarioDoor final : public CBaseDoor
 {
     int64_t m_ClientMask {};                       // участники сценария
-    int WallNumber() const;                        // номер стены, а не сущности (§8.8)
-    void BuildCollision() const;
-    CEntityScenarioDoor* FindDoorOnSameColumn();
-    static bool Blocks(const CPlayer*, int64_t ClientMask);
+    bool Blocks(const CCharacter* pChar) const override;
+    bool IsVisibleFor(int SnappingClient) const override;
 
 public:
     CEntityScenarioDoor(CGameWorld* pGameWorld, vec2 Pos, int64_t ClientMask);
-    ~CEntityScenarioDoor() override;                // снимает тайлы или передаёт стену соседу
-    void SetClientMask(int64_t ClientMask);
-    void Tick() override;                           // стена для участников и мобов сценария
-    void Snap(int SnappingClient) override;         // лазер только участникам
+    void SetClientMask(int64_t ClientMask);        // состав сценария изменился
 };
 ```
 
@@ -497,8 +503,9 @@ public:
 останавливает ровно две категории персонажей:
 
 ```cpp
-static bool Blocks(const CPlayer* pPlayer, int64_t ClientMask)
+bool CEntityScenarioDoor::Blocks(const CCharacter* pChar) const
 {
+    const CPlayer* pPlayer = pChar->GetPlayer();
     if(!pPlayer) return false;
 
     // моб — существо того сценария, который его создал: он не должен уходить из арены
@@ -506,7 +513,7 @@ static bool Blocks(const CPlayer* pPlayer, int64_t ClientMask)
         return true;
 
     // остальные — только участники этого сценария
-    return CmaskIsSet(ClientMask, pPlayer->GetCID());
+    return CmaskIsSet(m_ClientMask, pPlayer->GetCID());
 }
 ```
 
@@ -557,17 +564,23 @@ private:
 
 Тайлы живут дольше сущности, и после `RemoveDoor` в карте оставался «фантомный» блок, а новая
 дверь с переиспользованным snap-id становилась солидной ещё и на старом месте. Поэтому
-единственное место, где дверь снимается, — её деструктор, а с раунда 13 он ещё и передаёт
-стену соседу (§8.8):
+единственное место, где дверь снимается, — её деструктор, а стену снимает **последняя** дверь
+на ней (§8.8):
 
 ```cpp
-CEntityScenarioDoor::~CEntityScenarioDoor()
+CBaseDoor::~CBaseDoor()
 {
-    pGS->Collision()->ClearDoorFromToCollisionAt(m_Pos, m_PosTo, WallNumber());
-    if(auto* pTwin = FindDoorOnSameColumn())
-        pTwin->BuildCollision();
+    // счётчик дверей стены: пока хоть одна стоит, тайлы остаются
+    if(--Wall.m_RefCount > 0)
+        return;
+
+    pGS->Collision()->ClearDoorFromToCollisionAt(Wall.m_DeepestPos, m_PosTo, m_WallNumber);
 }
 ```
+
+`m_DeepestPos` — начало самой глубокой двери этой стены: отрезки всех дверей кончаются на одной
+стене, поэтому их объединение и есть «от самого глубокого начала до стены». Это важно для двух
+дверей одной стены с разной глубиной: пережившая дверь не должна получить «обрезанную» стену.
 
 `CCollision::ClearDoorFromToCollisionAt(From, To, Number)` проходит по ограничивающему
 прямоугольнику отрезка и снимает только тайлы с этим `Number`, не трогая чужие двери и стены.
@@ -628,26 +641,27 @@ m_pDoor[Index].m_Number = Number;   // SetDoorFromToCollisionAt — переза
 Поэтому номер теперь принадлежит **стене**:
 
 ```cpp
-int CEntityScenarioDoor::WallNumber() const
-{
-    // отрезок заканчивается на стене, к которой растёт: этот тайл и есть имя стены
-    return WALL_NUMBER_BASE - GS()->Collision()->GetPureMapIndex(m_PosTo);
-}
+// CBaseDoor: отрезок заканчивается на стене, к которой растёт — этот тайл и есть имя стены
+m_WallNumber = WALL_NUMBER_BASE - GS()->Collision()->GetPureMapIndex(m_PosTo);
 ```
+
+Конструктор один на все двери, поэтому номер стены считается в одном месте, а не в каждой
+двери.
 
 - `WALL_NUMBER_BASE = -1000`: snap-id 16-битные, `TEAM_ALL = -2`, `TEAM_SPECTATORS = -1`,
   так что стены сценариев живут в своём отрицательном диапазоне и ни с кем не сталкиваются;
 - все двери одной стены пишут **один и тот же** номер — перезаписи больше нет;
-- «кого останавливает» решается персонально: `SetDoorHit(WallNumber())` получает только тот,
+- «кого останавливает» решается персонально: `SetDoorHit(m_WallNumber)` получает только тот,
   кого дверь блокирует (§8.2). Две независимые двери на одной стене работают одновременно;
-- удаление: `Clear` своего номера, затем уцелевшая дверь в той же колонке
-  (`FindDoorOnSameColumn`, шаг тайла 32) записывает стену заново — порядок удаления не важен,
-  кадра «открытой стены» нет, потому что номер уцелевшей двери уже лежит в `m_vDoorHitSet`
-  персонажей рядом с прошлого тика;
-- последняя дверь соседа не находит — стена исчезает совсем.
+- удаление: у каждой стены в `CBaseDoor` есть счётчик (`s_Walls`), дверь снимает тайлы только
+  когда уходит последняя, поэтому порядок удаления не важен и кадра «открытой стены» нет —
+  номер уцелевшей двери уже лежит в `m_vDoorHitSet` персонажей рядом с прошлого тика;
+- отрезки двух дверей одной колонки не пересекаются: `FillLengthWall` кончается на первой
+  стене, поэтому «своя» стена у каждой двери своя, а общая — только у дверей одной стены.
 
 Поверх этого `Tick()` раз в тик проверяет головной тайл стены (`GetDoorTile`): если тайлы
-пусты, дверь записывает их заново. Это дешёвая страховка правила «нарисованная дверь всегда
+пусты, дверь записывает стену заново (тайл, занятый чужой стеной, не отбирается — две разные
+стены могут пересечься в одном тайле). Это дешёвая страховка правила «нарисованная дверь всегда
 солидна» — один `GetPureMapIndex` + `GetDoorTile` на дверь за тик.
 
 ### 8.9. Что проверить
@@ -659,12 +673,48 @@ grep -n "Blocks" -A 8 src/game/server/core/scenarios/entities/scenario_door.cpp
 # номер стены, а не сущности
 grep -rn "WallNumber\|WALL_NUMBER_BASE" src/game/server/core/scenarios
 
-# тайлы снимаются вместе с сущностью, и стена передаётся уцелевшей двери
-grep -rn "ClearDoorFromToCollisionAt\|FindDoorOnSameColumn" src/
+# тайлы снимает последняя дверь стены, счётчик живёт в базовой двери
+grep -rn "s_Walls\|ClearDoorFromToCollisionAt" src/game/server/core/entities/logic/base_door.cpp
+
+# все двери мира — наследники одной базовой двери
+grep -rn "public CBaseDoor" src/
 
 # маска синхронизируется, пока есть двери
 grep -rn "m_Doors.SetClientMask" src/game/server/core/scenarios
 ```
+
+### 8.10. Одна дверь мира для всех, кто не пропускает
+
+Механика двери не принадлежит сценарию: в игре шесть сущностей пишут одни и те же тайлы
+`TILE_STOPA` и отличаются только ответом «кого я держу». Поэтому вся техника собрана в
+`core/entities/logic/base_door.{h,cpp}` (`CBaseDoor`), а каждая дверь — наследник, который
+отвечает на один вопрос:
+
+| дверь | тип сущности | кого держит (`Blocks`) | лазер (`DrawLaser`) |
+| --- | --- | --- | --- |
+| `CEntityScenarioDoor` | `ENTTYPE_DEFAULT_DOOR` | участники маски + мобы | всегда (только для своей маски) |
+| `CEntityHouseDoor` | `ENTTYPE_DEFAULT_DOOR` | все, кроме владельца/его эйдолона или гильдии-владельца | пока закрыта |
+| `CBotWall` | `ENTTYPE_BOT_DOOR` | боты по флагам (гард-неписи проходят) | пока кого-то держит |
+| `CLogicWallWall` | `ENTTYPE_TOOLS` | всех, пока стена цела | пока цела |
+| `CLogicDoorKey` | `ENTTYPE_LASER` | всех, у кого нет предмета | всегда |
+| `CEntityDungeonWaitingDoor` | `ENTTYPE_DUNGEON_DOOR` | всех, пока комната ожидания закрыта | пока закрыта |
+
+Что даёт общая база:
+
+- **один цикл пометки** вместо шести копий: `CBaseDoor::Tick()` идёт по персонажам,
+  спрашивает `Blocks()` и ставит `SetDoorHit(m_WallNumber)` — то же, что делает `CDoor` в
+  Teeworlds 0.7/DDNet через `GetMoveRestrictions(callback, pUser)`;
+- **номер стены вместо snap-id**: раньше каждая дверь, кроме сценарной, писала `GetID()`, и две
+  двери на одной стене затирали номер друг друга (тот же баг, что в §8.8, но для домов и
+  логических стен);
+- **счётчик стен**: последняя ушедшая дверь снимает тайлы, раньше логические стены и боты-стены
+  не снимали их никогда, а дверь дома — тоже;
+- **одна страховка** «нарисованная дверь солидна» и одно место, где рисуется лазер
+  (`LASERTYPE_DOOR`).
+
+Правило для новой двери: если она не пропускает персонажей, она наследует `CBaseDoor` и
+переопределяет `Blocks()` — больше ничего. Свои тайлы (`SetDoorCollisionAt` напрямую) писать
+нельзя: иначе номер стены снова начнёт перезаписываться.
 
 ## 9. Как добавить новый компонент
 
@@ -1035,9 +1085,9 @@ if(!pPlayer || !CmaskIsSet(m_ClientMask, pPlayer->GetCID()))
 
 Техническая половина этого бага — номер тайла, а не маска (§8.8): две двери на одной стене
 перезаписывали номер друг друга, и удаление второй открывало стену для первой. Номер теперь
-принадлежит стене (`WallNumber()`), а блокировка решается персонально через `SetDoorHit()`,
-поэтому две независимые двери на одной стене работают одновременно, и `FindDoorOnSameColumn()`
-передаёт стену уцелевшей двери.
+принадлежит стене (`m_WallNumber`), а блокировка решается персонально через `SetDoorHit()`,
+поэтому две независимые двери на одной стене работают одновременно, а счётчик стен в
+`CBaseDoor` снимает тайлы только вместе с последней дверью.
 
 ### 13.3. Баг 3: маска проверялась после отправки снапшота
 

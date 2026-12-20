@@ -3,6 +3,7 @@
 #ifndef GAME_SERVER_ENTITIES_LOGIC_H
 #define GAME_SERVER_ENTITIES_LOGIC_H
 
+#include <game/server/core/entities/logic/base_door.h>
 #include <game/server/entity.h>
 
 class CPlayer;
@@ -44,16 +45,19 @@ public:
 	void Tick() override;
 };
 
-class CLogicWallWall : public CEntity
+//! A wall of the game logic that can be destroyed for a while: it holds everything while it stands.
+class CLogicWallWall : public CBaseDoor
 {
 	int m_Health;
 	int m_SaveHealth;
 	int m_RespawnTick;
 
+	bool Blocks(const CCharacter* pChar) const override;
+	bool DrawLaser() const override { return m_RespawnTick == 0; }
+
 public:
 	CLogicWallWall(CGameWorld *pGameWorld, vec2 Pos, int Mode, int Health);
-	virtual void Snap(int SnappingClient);
-	virtual void Tick();
+	void Tick() override;
 
 	void TakeDamage();
 	void SetDestroy(int Sec);
@@ -61,15 +65,16 @@ public:
 	int GetHealth() const { return m_Health; }
 };
 
-class CLogicDoorKey : public CEntity
+//! A door that needs an item: it holds everybody who carries no key.
+class CLogicDoorKey : public CBaseDoor
 {
 	int m_ItemID;
 
+	bool Blocks(const CCharacter* pChar) const override;
+	void OnStopped(CCharacter* pChar) const override;
+
 public:
 	CLogicDoorKey(CGameWorld *pGameWorld, vec2 Pos, int ItemID, int Mode);
-	virtual void Snap(int SnappingClient);
-	virtual void Tick();
-
 };
 
 
