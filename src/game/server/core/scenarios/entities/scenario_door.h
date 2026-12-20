@@ -15,9 +15,18 @@
  * The shape comes from the map, not from the blueprint: from the given position the door scans
  * down to the next wall and blocks the whole segment, exactly like the other doors of the game
  * (houses, dungeon entrance). A blueprint therefore only provides a position.
+ *
+ * Two scenarios may build a door on the same wall (the same step of two players on one map).
+ * They are one wall: the collision map keeps a single door number per tile column, so such doors
+ * share their tiles and a removed door hands the wall over to the one that still stands.
  */
 class CEntityScenarioDoor final : public CEntity
 {
+	//! Puts the wall into the collision map; the entity id is the door number of its tiles.
+	void BuildCollision();
+	//! The door of another scenario in the same column, if one still stands.
+	CEntityScenarioDoor* FindDoorOnSameColumn();
+
 public:
 	CEntityScenarioDoor(CGameWorld* pGameWorld, vec2 Pos);
 	~CEntityScenarioDoor() override;
