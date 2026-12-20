@@ -538,7 +538,7 @@ private:
  * @brief Sets, adds or subtracts the group lives of a world scenario.
  *
  * Same behaviour as set_group_lives, registered under the legacy name that the world
- * blueprints (server_data/*.json) already use. The JSON contract is unchanged.
+ * blueprints in server_data already use. The JSON contract is unchanged.
  */
 class WorldGroupLivesComponent final : public ScenarioGroupLivesComponent
 {
