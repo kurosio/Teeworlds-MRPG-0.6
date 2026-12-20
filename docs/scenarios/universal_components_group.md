@@ -39,10 +39,24 @@ scenarios/
     item_pickup_objective.h/.cpp  (новое) CItemPickupObjective: дропы одного шага
   impl/
     components/
-      player_aware.h              (вынесено из default.h) тонкий миксин над сценарием
-      default.h/.cpp              общие компоненты (message, defeat_mobs, ...)
-      objectives.h/.cpp           (новое) universal_shootmarkers + universal_pick_item_task
+      player_aware.h              тонкий миксин над сценарием (участники любого вида)
+      condition_branch.h          (вынесено из default.h) миксин pass_step_id/timeout/fail_step_id
+      presentation.h              message, follow_camera, wait, emote
+      player_actions.h            teleport, moving_disable, restore_resources
+      conditions.h                dynamic_condition, condition_movement
+      quests.h                    quest_action, quest_condition
+      logic.h                     branch_random, use_chat_code
+      combat.h                    defeat_mobs
+      group.h                     set_group_flags, set_group_lives, set_group_spawn
+      objectives.h/.cpp           universal_shootmarkers + universal_pick_item_task
+      universal.h/.cpp            universal_door_control, universal_condition_item
+      dungeon.h/.cpp              dungeon_door_control, dungeon_activate_point, dungeon_complete
+      world.h/.cpp                world_group_lives, world_complete
+      default.h/.cpp              умбрелла-заголовок + регистрация общих компонентов
     scenario_universal.h/.cpp     только одиночная механика: персональные двери
+    scenario_dungeon.h/.cpp       только механика подземелья: групповые двери
+    scenario_world.h/.cpp         только механика мира: жизни группы, награды, шаги
+    scenario_eidolon.h/.cpp       keep-alive сценарий эйдолона (без шагов)
 ```
 
 `scenario_universal.cpp` похудел на ~150 строк: компоненты и вся работа с сущностями
@@ -181,3 +195,108 @@ JSON шага остаётся прежним:
    ignored`, сервер жив.
 7. Редактор: в режимах Dungeon/World оба компонента есть в «Add component», сохраняются и
    открываются обратно.
+
+## 6. Полная раскладка компонентов (рефакторинг всех компонентов)
+
+`default.h` был файлом на 1276 строк, в котором лежали 17 компонентов, миксин ветвления и
+групповые настройки. Теперь каждый компонент лежит в заголовке своей темы, а `default.h`
+остался умбреллой: он подключает тему-заголовки и больше ничего не объявляет.
+
+Правило раскладки:
+
+- **`Scenario*Component`** — общий компонент, работает в любом виде сценария
+  (в его основе `PlayerAwareComponent`, который спрашивает участников у сценария);
+- **`Universal*` / `Dungeon*` / `World*`** — компонент, которому нужен конкретный класс
+  сценария; он честно типизирован через `Component<TScenario, T>` и получает отказ
+  реестра (с логом) в неподходящем сценарии;
+- **миксины** (`player_aware.h`, `condition_branch.h`) не регистрируются и не являются
+  компонентами — это только общий код для наследников.
+
+| JSON `type` | Заголовок | Класс | База |
+| --- | --- | --- | --- |
+| `message` | `presentation.h` | `ScenarioMessageComponent` | `PlayerAwareComponent` |
+| `follow_camera` | `presentation.h` | `ScenarioFollowCameraComponent` | `PlayerAwareComponent` |
+| `wait` | `presentation.h` | `ScenarioWaitComponent` | `PlayerAwareComponent` |
+| `emote` | `presentation.h` | `ScenarioEmoteComponent` | `PlayerAwareComponent` |
+| `teleport` | `player_actions.h` | `ScenarioTeleportComponent` | `PlayerAwareComponent` |
+| `moving_disable` | `player_actions.h` | `ScenarioMovingDisableComponent` | `PlayerAwareComponent` |
+| `restore_resources` | `player_actions.h` | `ScenarioRestoreResourcesComponent` | `PlayerAwareComponent` |
+| `dynamic_condition` | `conditions.h` | `ScenarioDynamicConditionComponent` | `ConditionBranchComponent` |
+| `condition_movement` | `conditions.h` | `ScenarioMovementConditionComponent` | `ConditionBranchComponent` |
+| `quest_action` | `quests.h` | `ScenarioQuestActionComponent` | `PlayerAwareComponent` |
+| `quest_condition` | `quests.h` | `ScenarioQuestConditionComponent` | `ConditionBranchComponent` |
+| `branch_random` | `logic.h` | `ScenarioBranchRandomComponent` | `PlayerAwareComponent` |
+| `use_chat_code` | `logic.h` | `ScenarioUseChatComponent` | `PlayerAwareComponent` |
+| `defeat_mobs` | `combat.h` | `ScenarioDefeatMobsComponent` | `PlayerAwareComponent` |
+| `set_group_flags` | `group.h` | `ScenarioGroupFlagsComponent` | `Component<GroupScenarioBase>` |
+| `set_group_lives` | `group.h` | `ScenarioGroupLivesComponent` | `Component<GroupScenarioBase>` |
+| `set_group_spawn` | `group.h` | `ScenarioGroupSpawnComponent` | `Component<GroupScenarioBase>` |
+| `universal_shootmarkers` | `objectives.h` | `ScenarioShootmarkersComponent` | `PlayerAwareComponent` |
+| `universal_pick_item_task` | `objectives.h` | `ScenarioPickItemTaskComponent` | `PlayerAwareComponent` |
+| `universal_door_control` | `universal.h` | `UniversalDoorControlComponent` | `Component<CUniversalScenario>` |
+| `universal_condition_item` | `universal.h` | `UniversalConditionItemComponent` | `Component<PlayerScenarioBase>` |
+| `dungeon_door_control` | `dungeon.h` | `DungeonDoorControlComponent` | `Component<CDungeonScenario>` |
+| `dungeon_activate_point` | `dungeon.h` | `DungeonActivatePointComponent` | `PlayerAwareComponent` |
+| `dungeon_complete` | `dungeon.h` | `DungeonCompleteComponent` | `Component<CDungeonScenario>` |
+| `world_group_lives` | `world.h` | `WorldGroupLivesComponent` | `ScenarioGroupLivesComponent` |
+| `world_complete` | `world.h` | `WorldCompleteComponent` | `Component<CWorldScenario>` |
+
+Имена JSON не изменились ни у одного компонента: набор из 26 `DECLARE_COMPONENT_NAME`
+совпадает с прежним (сверено диффом списков имён с исходной версией).
+
+### 6.1. Что улучшено по ходу раскладки
+
+- **Два новых виртуальных вопроса вместо `dynamic_cast` в компонентах**:
+  `ScenarioBase::IsParticipant(ClientID)` (проверка «свой ли игрок» без построения списка)
+  и `ScenarioBase::IsGroupScenario()` (нужен для баланса силы мобов). Оба переопределены
+  в `PlayerScenarioBase`/`GroupScenarioBase`.
+- **Групповые компоненты честно типизированы**: `set_group_flags/lives/spawn` были на
+  `Component<ScenarioBase>` с `dynamic_cast<GroupScenarioBase*>` внутри `OnStartImpl` и
+  молча ничего не делали в одиночном сценарии. Теперь они на
+  `Component<GroupScenarioBase, ...>`: в одиночном сценарии реестр логирует отказ.
+- **`world_group_lives` больше не копия `set_group_lives`**: класс наследует
+  `ScenarioGroupLivesComponent` и меняет только имя (`Name`). Дублирование логики убрано,
+  JSON-контракт прежний.
+- **Двери сценариев инкапсулированы**: `CDungeonScenario` открывает
+  `CreateGroupDoor/RemoveGroupDoor`, карта дверей стала `private` (как у
+  `CUniversalScenario::CreatePersonalDoor`). Компонент больше не лезет во внутреннее поле.
+- **`defeat_mobs` (250 строк) разложен на шаги**: `SpawnMobs`, `ApplyBehaviors`,
+  `ApplyDebuffs`, `ApplyDrops` (`JoinStringValues` для строковых списков),
+  `DestroyScenarioMob`, `BroadcastObjective` (variadic-хелпер вместо трёх копий цикла
+  broadcast). Логика та же, читается сверху вниз.
+- **Условия получают список участников аргументом**: `ConditionBranchComponent::EvaluateCondition(const std::vector<CPlayer*>&)` + `TickBranch(vpPlayers)`. Раньше
+  `condition_movement` собирала список три раза за тик (проверка, прогресс, таймаут),
+  `dynamic_condition` — два раза.
+- **Нет деления на ноль при низком `sv_timestamps`/`TickSpeed`**: `TickSpeed()/2` и
+  `TickSpeed()/5` в `condition_movement`/`dungeon_activate_point` обёрнуты в
+  `std::max(1, ...)`.
+- **Broadcast без временного вектора игроков**: `ForEachClientID` вместо
+  `Scenario()->GetPlayers()` в `dungeon_activate_point` и `world_complete`
+  (и `ForEachScenarioPlayer` вместо ручного цикла по копии вектора в presentation/
+  player_actions/conditions/combat).
+- **`branch_random`** бросает `random_float(100.0f)` того же RNG вместо `rand() % 100`.
+- **`use_chat_code`** проверяет автора через `Scenario()->IsParticipant()` — не строит
+  список участников на каждое сообщение в чате.
+- **`universal_condition_item`**: `required` без значения трактуется как 1 (раньше
+  сравнение `value >= 0` срабатывало сразу, и шаг закрывался на пустом месте; теперь
+  отсутствующее поле означает «нужен хотя бы один предмет», как и ожидается в редакторе).
+  Оба существующих blueprint-а (`tutorial_data.json`, предметы 40 и 41) явно задают
+  `required: 1`, поведение не меняется.
+- **Мёртвый код сценариев убран**: `scenario_eidolon` (неиспользуемые `GetOwner`,
+  `SendRandomChatMessage`, закомментированные тела, лишний `IEventListener`),
+  неинициализированный `ScopedEventListener` в `CDungeonScenario`, пустой
+  `OnScenarioStart`, лишний `IEventListener` у `CUniversalScenario`, устаревший
+  header guard `SCENARIO_TUTORIAL_H` у `scenario_universal.h`.
+- **Пустые шаги больше не теряются**: разбор blueprint (`OnSetupScenario`/`ProcessStep`)
+  во всех трёх сценариях одинаков — один вид, одно поведение (первые шаги, пустой `steps`,
+  отсутствие `components`).
+
+### 6.2. Как проверить раскладку
+
+```bash
+# все имена компонентов на месте (26 штук)
+grep -rh "DECLARE_COMPONENT_NAME(" src/game/server/core/scenarios/impl/components/*.h | sort
+
+# ни одного dynamic_cast по типу сценария внутри компонентов
+grep -rn "dynamic_cast<GroupScenarioBase\*>" src/game/server/core/scenarios/impl/components/ || echo "clean"
+```

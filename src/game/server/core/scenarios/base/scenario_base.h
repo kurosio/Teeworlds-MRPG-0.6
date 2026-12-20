@@ -99,6 +99,10 @@ public:
 	virtual void ForEachClientID(const std::function<void(int)>& /*Func*/) const { }
 	//! Bit mask of the participating clients, used for broadcasts and objective entities.
 	virtual int64_t GetClientsMask() const;
+	//! Whether the client takes part in the scenario right now.
+	virtual bool IsParticipant(int ClientID) const { return false; }
+	//! Whether the scenario drives a group (dungeon, world) instead of a single player.
+	virtual bool IsGroupScenario() const { return false; }
 	/**
 	 * @brief Client id to bind scenario objective entities to.
 	 *

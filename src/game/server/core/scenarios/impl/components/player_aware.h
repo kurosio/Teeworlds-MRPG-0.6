@@ -3,16 +3,21 @@
 
 #include <scenarios/base/scenario_base.h>
 
+#include <game/server/gamecontext.h>
 #include <game/server/player.h>
 
 /**
  * @class PlayerAwareComponent
  * @brief Convenience base for components that work with scenario participants.
  *
- * The scenario itself answers who takes part (ScenarioBase::GetPlayers), so a component
- * does not care whether it runs inside a single-player scenario (tutorial, quest scene)
- * or a group scenario (dungeon, world). Keep this mixin thin: it only shortens the call
- * sites, all the knowledge lives in the scenario bases.
+ * The scenario itself answers who takes part (ScenarioBase::GetPlayers / ForEachClientID), so
+ * a component does not care whether it runs inside a single-player scenario (tutorial, quest
+ * scene) or a group scenario (dungeon, world). Keep this mixin thin: it only shortens the
+ * call sites, all the knowledge lives in the scenario bases.
+ *
+ * Iteration helpers are templates on purpose: the lambdas stay inline and a per-tick loop over
+ * the participants neither builds a player list nor goes through std::function indirection.
+ * Use GetPlayers() only when the list itself is needed (counting, std::all_of/any_of).
  */
 template<typename T>
 class PlayerAwareComponent : public Component<ScenarioBase, T>
@@ -21,19 +26,29 @@ protected:
 	std::vector<CPlayer*> GetPlayers() const
 	{
 		const ScenarioBase* pScenario = this->Scenario();
-		return pScenario ? pScenario->GetPlayers() : std::vector<CPlayer*> {};
+		return pScenario ? pScenario->GetPlayers() : std::vector<CPlayer*>();
 	}
 
-	void ForEachScenarioPlayer(const std::function<void(CPlayer*)>& Func) const
+	template<typename F>
+	void ForEachScenarioPlayer(F&& Func) const
 	{
-		for(auto* pPlayer : GetPlayers())
+		const ScenarioBase* pScenario = this->Scenario();
+		if(!pScenario)
+			return;
+
+		CGS* pGS = pScenario->GS();
+		if(!pGS)
+			return;
+
+		pScenario->ForEachClientID([&Func, pGS](int ClientID)
 		{
-			if(pPlayer)
+			if(CPlayer* pPlayer = pGS->GetPlayer(ClientID))
 				Func(pPlayer);
-		}
+		});
 	}
 
-	void ForEachScenarioClientID(const std::function<void(int)>& Func) const
+	template<typename F>
+	void ForEachScenarioClientID(F&& Func) const
 	{
 		if(const ScenarioBase* pScenario = this->Scenario())
 			pScenario->ForEachClientID(Func);

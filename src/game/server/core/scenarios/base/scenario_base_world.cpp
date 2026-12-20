@@ -11,6 +11,32 @@ std::vector<CPlayer*> WorldScenarioBase::GetPlayers() const
 	return { view.begin(), view.end() };
 }
 
+void WorldScenarioBase::ForEachClientID(const std::function<void(int)>& Func) const
+{
+	for(const int ClientID : m_vParticipantIDs)
+	{
+		const auto* pPlayer = GS()->GetPlayer(ClientID);
+		if(pPlayer && pPlayer->GetCurrentWorldID() == m_WorldID)
+			Func(ClientID);
+	}
+}
+
+int64_t WorldScenarioBase::GetClientsMask() const
+{
+	int64_t Mask = 0;
+	ForEachClientID([&Mask](int ClientID)
+	{
+		Mask |= CmaskOne(ClientID);
+	});
+	return Mask;
+}
+
+bool WorldScenarioBase::IsParticipant(int ClientID) const
+{
+	const auto* pPlayer = GS()->GetPlayer(ClientID);
+	return pPlayer && pPlayer->GetCurrentWorldID() == m_WorldID && GroupScenarioBase::IsParticipant(ClientID);
+}
+
 bool WorldScenarioBase::AddParticipant(int ClientID)
 {
 	auto* pPlayer = GS()->GetPlayer(ClientID);

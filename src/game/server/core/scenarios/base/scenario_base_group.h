@@ -43,6 +43,8 @@ public:
 	std::vector<CPlayer*> GetPlayers() const override;
 	void ForEachClientID(const std::function<void(int)>& Func) const override;
 	int64_t GetClientsMask() const override;
+	bool IsParticipant(int ClientID) const override { return m_vParticipantIDs.contains(ClientID); }
+	bool IsGroupScenario() const override { return true; }
 
 	virtual bool AddParticipant(int ClientID);
 	virtual bool RemoveParticipant(int ClientID);

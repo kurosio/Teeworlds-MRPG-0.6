@@ -1,11 +1,9 @@
-#ifndef GAME_SERVER_CORE_SCENARIOS_SCENARIO_TUTORIAL_H
-#define GAME_SERVER_CORE_SCENARIOS_SCENARIO_TUTORIAL_H
+#ifndef GAME_SERVER_CORE_SCENARIOS_IMPL_SCENARIO_UNIVERSAL_H
+#define GAME_SERVER_CORE_SCENARIOS_IMPL_SCENARIO_UNIVERSAL_H
 
 #include <scenarios/base/scenario_base.h>
 #include <scenarios/base/scenario_base_player.h>
 #include <scenarios/entities/personal_door.h>
-
-#include <game/server/core/tools/event_listener.h>
 
 class CEntityPersonalDoor;
 
@@ -16,7 +14,7 @@ class CEntityPersonalDoor;
  * scenario kind -- collect items, destroy markers, messages, conditions -- are registered
  * from components/default.h and components/objectives.h and are not bound to this class.
  */
-class CUniversalScenario : public PlayerScenarioBase, public IEventListener
+class CUniversalScenario final : public PlayerScenarioBase
 {
 	nlohmann::json m_JsonData {};
 

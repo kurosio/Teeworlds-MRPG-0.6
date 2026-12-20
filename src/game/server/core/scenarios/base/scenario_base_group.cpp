@@ -6,7 +6,7 @@
 // GroupScenarioBase
 bool GroupScenarioBase::HasPlayer(CPlayer* pPlayer) const
 {
-	return pPlayer && m_vParticipantIDs.contains(pPlayer->GetCID());
+	return pPlayer && IsParticipant(pPlayer->GetCID());
 }
 
 std::vector<CPlayer*> GroupScenarioBase::GetPlayers() const
