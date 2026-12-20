@@ -252,9 +252,9 @@ JSON шага остаётся прежним:
 Имена JSON не изменились ни у одного компонента: набор из 26 значений `static constexpr std::string_view Name`
 совпадает с прежним (сверено диффом списков имён с исходной версией).
 
-Виды сценария у каждого типа перечислены в §14: 21 тип универсален (создаётся во всех трёх
-видах), 5 целенаправленных (`dungeon_door_control`, `dungeon_activate_point`,
-`dungeon_complete`, `world_group_lives`, `world_complete`) относятся только к своему виду.
+Виды сценария у каждого типа перечислены в §14: 22 типа универсальны (создаются в любом виде),
+4 целенаправленных (`dungeon_door_control`, `dungeon_activate_point`, `dungeon_complete`,
+`world_group_lives`) относятся только к своему виду.
 
 ### 6.1. Что улучшено по ходу раскладки
 
@@ -1222,18 +1222,32 @@ grep -rn "PruneVanishedMobs" src/game/server/core/scenarios
 | --- | --- | --- |
 | `dungeon_door_control` | dungeon | имя и blueprint-ы подземелья |
 | `dungeon_activate_point` | dungeon | точка захвата подземелья |
-| `dungeon_complete` | dungeon | финиш подземелья (без звука и наград) |
+| `dungeon_complete` | dungeon | Dungeon Finish: финиш подземелья без звука и наград |
 | `world_group_lives` | world | имя и blueprint-ы мирового события |
-| `world_complete` | world | финиш мирового события (звук и награды) |
-| остальные 21 | все три вида | работают через участников сценария (§10, §11) |
+| остальные 22 | все три вида | работают через участников сценария (§10, §11) |
 
-`DungeonCompleteComponent` наследует `WorldCompleteComponent`, поэтому свой вид он объявляет
-заново (`SceneKinds = SCENEKIND_DUNGEON`) — наследник не наследует чужую целенаправленность.
+`world_complete` — не мировой тип, несмотря на имя: это завершение сценария со звуком и наградами
+для любого вида (имя осталось от мировых blueprint-ов), поэтому оно доступно везде. Свой финиш у
+подземелья — `dungeon_complete`; он наследует `world_complete`, поэтому вид объявляет заново
+(`SceneKinds = SCENEKIND_DUNGEON`) — наследник не наследует чужую целенаправленность.
+
+Второе измерение — **вид участников** (`SceneForms`): `SCENARIOFORM_SINGLE` (один игрок) и
+`SCENARIOFORM_GROUP` (группа). Групповыми объявлены `set_group_flags`, `set_group_lives`,
+`set_group_spawn`, `world_group_lives` и целенаправленные типы подземелья: состояние группы не
+ставится в сценарии одного игрока. Всё остальное работает в обеих формах.
+
+| форма | типы |
+| --- | --- |
+| одиночный и групповой (`SCENARIOFORM_ANY`) | 19 типов: действия, условия, цели, `world_complete` |
+| только групповой (`SCENARIOFORM_GROUP`) | `set_group_flags`, `set_group_lives`, `set_group_spawn`, `world_group_lives`, `dungeon_door_control`, `dungeon_activate_point`, `dungeon_complete` |
+
+Проверка в реестре одна на оба измерения: `SceneKinds & GetSceneKind()` и
+`SceneForms & (IsGroupScenario() ? GROUP : SINGLE)`; чужая запись пишется в лог и пропускается.
 
 Совместимость проверена по данным: `dungeon_door_control` встречается только в
-dungeon-blueprint-ах (16 записей), `dungeon_complete` — только там же (2), `world_complete` —
-только в world (3); `dungeon_activate_point` и `world_group_lives` в текущих данных не
-встречаются. Универсальные типы, наоборот, уже живут во всех режимах: `message` и
+dungeon-blueprint-ах (16 записей), `dungeon_complete` — только там же (2), `world_complete` — в
+world (3) и остаётся доступным везде; `dungeon_activate_point` и `world_group_lives` в текущих
+данных не встречаются. Универсальные типы, наоборот, уже живут во всех режимах: `message` и
 `follow_camera` — во всех трёх, `defeat_mobs` и `set_group_lives` — в подземелье и мире, поэтому
 их доступность не сужается.
 
@@ -1247,3 +1261,49 @@ grep -rn "SceneKinds = SCENEKIND_" src/game/server/core/scenarios/impl/component
 # реестр — единственное место создания компонентов
 grep -rn "ComponentRegistry::GetInstance().Create" src/game
 ```
+
+## 15. Раунд 14: один переключатель «любой / все участники»
+
+Проверки участников в группе делали это по-разному: `condition_movement` и
+`dungeon_activate_point` спрашивали `entire_group`, `universal_condition_item` всегда требовал
+всех, у `dynamic_condition` для предметов был свой третий переключатель (`item_scope:
+all_players`), а `use_chat_code` завершался на первом написавшем. Один и тот же вопрос — «кто
+именно должен пройти» — имел три разных ответа в трёх компонентах.
+
+Теперь ответ один, и он читается в одном месте — `PlayerAwareComponent::MatchesParticipants()`:
+`entire_group: false` — достаточно одного участника, `true` — нужны все. Всё остальное решается
+этим полем.
+
+| компонент | что проверяет | `entire_group` без поля в blueprint-е |
+| --- | --- | --- |
+| `dynamic_condition` (`item_count`) | у кого есть предмет | `false` (как было); старый `item_scope: all_players` = `true` |
+| `dynamic_condition` / `quest_condition` (`quest_state`) | у кого квест в нужном состоянии | `false` |
+| `condition_movement` | кто стоит в зоне | `false` (и радиус зоны 128 / 256) |
+| `dungeon_activate_point` | кто держит точку | `false` |
+| `universal_condition_item` | у кого есть предмет | `true` — этот тип и раньше требовал всех |
+| `universal_pick_item_task` | кто забрал свой дроп | `true` — как раньше, дроп персональный |
+| `use_chat_code` | кто написал код | `false` — как раньше, достаточно первого |
+
+Два следствия для тех, кто пишет blueprint:
+
+- **старые файлы не меняют поведения**: у двух компонентов, которые раньше всегда требовали
+  всех, `entire_group` по умолчанию `true`, поэтому отсутствие поля сохраняет прежний смысл, а
+  выбор появляется только когда автор его напишет;
+- **`item_scope` больше не второй переключатель**: у `dynamic_condition` остались `any_player`
+  (по умолчанию) и `total` (сумма по группе), а `all_players` принимается ради старых
+  blueprint-ов и означает «на каждого игрока, но для всей группы» (`entire_group: true`).
+
+Действия (`message`, `emote`, `follow_camera`, `teleport`, `moving_disable`,
+`restore_resources`) переключателя не имеют по смыслу: они применяются ко всем участникам.
+Единственное исключение — `teleport` ждёт, пока у всех участников появится персонаж, иначе
+группа разделилась бы; это не «любой/все», а готовность группы.
+
+Проверка при ревью:
+
+```bash
+# переключатель спрашивается в одном месте
+grep -rn "MatchesParticipants" src/game/server/core/scenarios/impl/components | wc -l
+# ручных Any/All по участникам в компонентах не осталось
+grep -rn "Participants.All(\|Participants.Any(" src/game/server/core/scenarios/impl/components
+```
+

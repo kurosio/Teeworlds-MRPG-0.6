@@ -23,6 +23,7 @@ template struct ComponentRegistrar<ScenarioDoorComponent>;
 template struct ComponentRegistrar<ScenarioGroupFlagsComponent>;
 template struct ComponentRegistrar<ScenarioGroupLivesComponent>;
 template struct ComponentRegistrar<ScenarioGroupSpawnComponent>;
+template struct ComponentRegistrar<WorldCompleteComponent>;
 
 // conditions.h
 template struct ComponentRegistrar<ScenarioWaitComponent>;
@@ -49,4 +50,3 @@ template struct ComponentRegistrar<DungeonActivatePointComponent>;
 // world only: the names the world blueprints already use
 // actions.h
 template struct ComponentRegistrar<WorldGroupLivesComponent>;
-template struct ComponentRegistrar<WorldCompleteComponent>;

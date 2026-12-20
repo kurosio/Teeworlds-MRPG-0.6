@@ -102,11 +102,14 @@ private:
  * @class ScenarioPickItemTaskComponent
  * @brief Step: participants have to pick up a dropped item.
  *
- * JSON: { "type": "universal_pick_item_task", "position": {x, y}, "item": { "id": 5, "value": 1 },
- *         "chat": "...", "broadcast": "..." }
+ * Every participant gets his own drop, so a teammate cannot collect it for him. `entire_group`
+ * decides how many of them have to collect: `true` — everybody, `false` — the first one is
+ * enough. A blueprint without the field keeps the historical meaning of this type (`everybody`).
  *
- * Every participant gets own drop, so in a group the objective can not be completed by a
- * teammate. The JSON name is the original one and is kept for backwards compatibility.
+ * JSON: { "type": "universal_pick_item_task", "position": {x, y}, "item": { "id": 5, "value": 1 },
+ *         "chat": "...", "broadcast": "...", "entire_group": true }
+ *
+ * The JSON name is the original one and is kept for backwards compatibility.
  */
 class ScenarioPickItemTaskComponent final : public PlayerAwareComponent
 {
@@ -117,6 +120,8 @@ class ScenarioPickItemTaskComponent final : public PlayerAwareComponent
 
 	CItemPickupObjective m_Objective {};
 	bool m_ObjectiveStarted {};
+	//! Drops created for this step: with `entire_group: false` one collected drop is enough.
+	int m_InitialDrops {};
 
 public:
 	explicit ScenarioPickItemTaskComponent(const nlohmann::json& j)
@@ -127,6 +132,10 @@ public:
 		m_Broadcast = j.value("broadcast", "");
 		if(j.contains("item"))
 			j["item"].get_to(m_Item);
+
+		// the type always meant "everybody" before the choice existed
+		if(!j.contains("entire_group"))
+			m_EntireGroup = true;
 	}
 
 	//! JSON `type` of this component in a scenario blueprint.
@@ -159,6 +168,8 @@ private:
 			Finish();
 			return false;
 		}
+
+		m_InitialDrops = m_Objective.GetRemaining();
 
 		GS()->CreatePlayerSpawn(m_Pos, Scenario()->GetClientsMask());
 		if(!m_Chat.empty())
@@ -205,7 +216,11 @@ private:
 		if(Scenario()->IsSecondBoundary())
 			AnnounceObjective();
 
-		if(m_Objective.IsCompleted())
+		// everybody collected, or — for entire_group: false — the first one did
+		const bool Collected = m_EntireGroup
+			? m_Objective.IsCompleted()
+			: m_Objective.GetRemaining() < m_InitialDrops;
+		if(Collected)
 			Finish();
 	}
 
@@ -572,6 +587,8 @@ public:
 	static constexpr std::string_view Name = "dungeon_activate_point";
 	//! Dungeon only, see scenario_kind.h.
 	static constexpr int SceneKinds = SCENEKIND_DUNGEON;
+	//! A capture point is taken by a group.
+	static constexpr int SceneForms = SCENARIOFORM_GROUP;
 
 private:
 	void OnStartImpl() override

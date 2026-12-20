@@ -22,9 +22,10 @@
  * @endcode
  * After the server starts the registry is only read, which is why no locking is involved.
  *
- * The registry is also the one gate for component availability: it stores the `SceneKinds` mask
- * of every class and refuses a targeted component (a `dungeon_complete` in a universal scenario,
- * a `world_complete` in a dungeon) instead of letting it half-work in a foreign kind.
+ * The registry is also the one gate for component availability: it stores the `SceneKinds` and
+ * `SceneForms` masks of every class and refuses a component that does not belong to the scenario
+ * being built — a `dungeon_complete` in a universal scenario, a `world_group_lives` in a dungeon, a
+ * `set_group_lives` in a scene of one player.
  */
 
 //! Every registered type must be a step component constructible from its blueprint JSON.
@@ -35,11 +36,12 @@ class ComponentRegistry
 {
 	using FactoryFunc = std::function<std::unique_ptr<IStepComponent>(const nlohmann::json&)>;
 
-	//! One registered JSON type: how to build it, and the scenario kinds that may use it.
+	//! One registered JSON type: how to build it, and where it may be used.
 	struct SFactory
 	{
 		FactoryFunc m_Factory;
 		int m_SceneKinds {};
+		int m_SceneForms {};
 	};
 
 	// heterogeneous lookup: the JSON name is a string_view, no temporary string per lookup
@@ -80,7 +82,8 @@ public:
 			{
 				return std::make_unique<T>(j);
 			},
-			T::SceneKinds });
+			T::SceneKinds,
+			T::SceneForms });
 
 		if(!Inserted)
 			dbg_msg("scenario", "component type '%s' is already registered, the duplicate is ignored", Key.c_str());
@@ -89,13 +92,14 @@ public:
 	/**
 	 * @brief Creates the component for one entry of a step's `components` array.
 	 *
-	 * A universal component is created in every kind, a targeted one only in its own: the
-	 * blueprint keeps the entry, the step runs without it and the log says why (a `dungeon_complete`
-	 * does not end a tutorial, a `world_complete` does not end a dungeon run).
+	 * A universal component is created everywhere, a targeted one only in its own kind, and a
+	 * group one only in a group scenario: the blueprint keeps the entry, the step runs without it
+	 * and the log says why (a `dungeon_complete` does not end a tutorial, a `set_group_lives` does
+	 * not set the lives of a single player).
 	 *
-	 * @return nullptr for an unknown type or for a type of another scenario kind (both logged):
-	 *         the step simply runs without that component. A blueprint must never be able to
-	 *         take the server down.
+	 * @return nullptr for an unknown type or for a type of another kind or form (all logged): the
+	 *         step simply runs without that component. A blueprint must never be able to take the
+	 *         server down.
 	 */
 	std::unique_ptr<IStepComponent> Create(std::string_view Name, const nlohmann::json& ComponentJson, ScenarioBase* pScenario) const
 	{
@@ -106,11 +110,23 @@ public:
 			return nullptr;
 		}
 
-		if(pScenario && (It->second.m_SceneKinds & pScenario->GetSceneKind()) == 0)
+		if(pScenario)
 		{
-			dbg_msg("scenario", "component type '%s' belongs to a %s scenario and is skipped in a %s one",
-				std::string(Name).c_str(), SceneKindName(It->second.m_SceneKinds), SceneKindName(pScenario->GetSceneKind()));
-			return nullptr;
+			const int SceneKind = pScenario->GetSceneKind();
+			if((It->second.m_SceneKinds & SceneKind) == 0)
+			{
+				dbg_msg("scenario", "component type '%s' belongs to a %s scenario and is skipped in a %s one",
+					std::string(Name).c_str(), SceneKindName(It->second.m_SceneKinds), SceneKindName(SceneKind));
+				return nullptr;
+			}
+
+			const int SceneForm = pScenario->IsGroupScenario() ? SCENARIOFORM_GROUP : SCENARIOFORM_SINGLE;
+			if((It->second.m_SceneForms & SceneForm) == 0)
+			{
+				dbg_msg("scenario", "component type '%s' belongs to a %s scenario and is skipped in a %s one",
+					std::string(Name).c_str(), ScenarioFormName(It->second.m_SceneForms), ScenarioFormName(SceneForm));
+				return nullptr;
+			}
 		}
 
 		std::unique_ptr<IStepComponent> pComponent = It->second.m_Factory(ComponentJson);

@@ -444,6 +444,8 @@ public:
 
 	//! JSON `type` of this component in a scenario blueprint.
 	static constexpr std::string_view Name = "set_group_flags";
+	//! Group state of a run of several participants, see scenario_kind.h.
+	static constexpr int SceneForms = SCENARIOFORM_GROUP;
 
 private:
 	void OnStartImpl() override
@@ -481,6 +483,8 @@ public:
 
 	//! JSON `type` of this component in a scenario blueprint.
 	static constexpr std::string_view Name = "set_group_lives";
+	//! Group state of a run of several participants, see scenario_kind.h.
+	static constexpr int SceneForms = SCENARIOFORM_GROUP;
 
 private:
 	void OnStartImpl() override
@@ -516,6 +520,8 @@ public:
 
 	//! JSON `type` of this component in a scenario blueprint.
 	static constexpr std::string_view Name = "set_group_spawn";
+	//! Group state of a run of several participants, see scenario_kind.h.
+	static constexpr int SceneForms = SCENARIOFORM_GROUP;
 
 private:
 	void OnStartImpl() override
@@ -546,18 +552,21 @@ public:
 	static constexpr std::string_view Name = "world_group_lives";
 	//! World only: the dungeon and the universal scenarios use `set_group_lives`.
 	static constexpr int SceneKinds = SCENEKIND_WORLD;
+	//! Group state, as set_group_lives.
+	static constexpr int SceneForms = SCENARIOFORM_GROUP;
 };
 
 /**
  * @class WorldCompleteComponent
- * @brief Ends a world event, plays the completion sound and hands out the rewards.
+ * @brief Ends the scenario, plays the completion sound and hands out the rewards.
  *
  * Rewards come from the context that started the scenario (see ScenarioBase::RewardEntry),
- * so a world event without rewards completes without them. The scenario itself decides what
+ * so a scenario without rewards completes without them. The scenario itself decides what
  * completing means (OnScenarioComplete()), so the component only asks for it.
  *
- * The name is a world one: `world_complete` is not offered to a dungeon or a tutorial, they
- * have their own finish (DungeonCompleteComponent) or simply end with their last step.
+ * This is the completion of every scenario kind: the name is the legacy world one, and the same
+ * class is the base of the dungeon finish (DungeonCompleteComponent), which only drops the sound
+ * and the rewards. A dungeon that wants to hand out its own rewards uses this type as well.
  *
  * JSON fields: successful (bool, default true).
  */
@@ -591,8 +600,6 @@ public:
 
 	//! JSON `type` of this component in a scenario blueprint.
 	static constexpr std::string_view Name = "world_complete";
-	//! World only, see scenario_kind.h.
-	static constexpr int SceneKinds = SCENEKIND_WORLD;
 
 private:
 	void OnStartImpl() override
@@ -621,7 +628,8 @@ private:
  * The very same completion as world_complete, registered under the name the dungeon blueprints
  * already use — and without the sound and the rewards, exactly as before, so an existing
  * dungeon keeps its presentation and its reward flow (the mode awards the group itself).
- * The dungeon finish belongs to the dungeon: a tutorial or a world event has its own.
+ * The dungeon finish belongs to the dungeon: a tutorial or a world event completes with
+ * `world_complete`, or simply ends with its last step.
  */
 class DungeonCompleteComponent final : public WorldCompleteComponent
 {

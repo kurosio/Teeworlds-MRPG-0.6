@@ -48,10 +48,17 @@ class IServer;
  * dungeon and a world.
  *
  * @par Who may use it
- * `SceneKinds` says which kinds may create the component. A universal component keeps the
- * default (`SCENEKIND_ALL`) and is created everywhere; a targeted one names its kind
- * (`dungeon_complete`, `world_group_lives`) and the registry refuses it anywhere else, so a
- * dungeon-only type cannot end up in a tutorial or a world event.
+ * Two masks say where a component may be created, and the registry checks both before the
+ * constructor runs:
+ *
+ *  - `SceneKinds` — the precise kind (`SCENEKIND_ALL` by default, `dungeon_complete` is a
+ *    dungeon type);
+ *  - `SceneForms` — one participant or a group (`SCENARIOFORM_ANY` by default, `set_group_lives`
+ *    is a group type).
+ *
+ * A universal component declares neither and is created everywhere. A targeted or group one names
+ * its mask, and the registry refuses it anywhere else with a log line, so a dungeon finish can
+ * never end a tutorial and group state can never be set in a scene of one player.
  */
 class IStepComponent
 {
@@ -76,6 +83,15 @@ public:
 	 * A targeted component redefines it with its own kind.
 	 */
 	static constexpr int SceneKinds = SCENEKIND_ALL;
+
+	/**
+	 * @brief Scenario forms the component may be created in, as a mask of ScenarioForm.
+	 *
+	 * Default is both: a component that works for a participant works for one player and for a
+	 * group alike. A component that owns group state (`set_group_lives`) or a group objective
+	 * (`dungeon_activate_point`) redefines it with `SCENARIOFORM_GROUP`.
+	 */
+	static constexpr int SceneForms = SCENARIOFORM_ANY;
 
 	//! True once the component did its job and its optional `execution_time` delay ran out.
 	virtual bool IsFinished() const noexcept { return true; }

@@ -23,9 +23,12 @@
  *    serves a tutorial, a dungeon and a world (see base.h), and it is created in all of them;
  *  - a targeted component names its kind (`SceneKinds`) and exists only there: the dungeon keeps
  *    `dungeon_door_control`, `dungeon_activate_point` and its finish `dungeon_complete`, the
- *    world keeps `world_group_lives` and its finish `world_complete`. The registry refuses a
- *    targeted type in a foreign scenario and logs it, so a dungeon finish can never be the
- *    accidental end of a tutorial.
+ *    world keeps `world_group_lives`. The registry refuses a targeted type in a foreign scenario
+ *    and logs it, so a dungeon finish can never be the accidental end of a tutorial;
+ *  - a group component names the form (`SceneForms`, `SCENARIOFORM_GROUP`): `set_group_flags`,
+ *    `set_group_lives`, `set_group_spawn` and the targeted group types above are not created in a
+ *    scenario of one participant. `world_complete` is not one of them: it is the completion of
+ *    every kind — with sound and rewards — and the name is the legacy one.
  *
  * Names that came from the dungeon and world blueprints are presets of a universal component,
  * not separate implementations — the JSON name is kept, the code is not repeated:

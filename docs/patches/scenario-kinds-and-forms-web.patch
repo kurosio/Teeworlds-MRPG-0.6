@@ -1,0 +1,327 @@
+diff --git a/editor-studio/SCENARIO_LOGIC.md b/editor-studio/SCENARIO_LOGIC.md
+index 66b9bef..c4276c9 100644
+--- a/editor-studio/SCENARIO_LOGIC.md
++++ b/editor-studio/SCENARIO_LOGIC.md
+@@ -4,23 +4,41 @@ The components in the add menu are grouped by purpose; the search looks through
+ 
+ ## Component palette by scenario mode
+ 
+-The server can load every registered component in every mode, but the editor's **add menu**
+-shows components by their intended use. General components appear in every mode; group flags,
+-lives and spawn appear in **Dungeon** and **World**; the silent dungeon completion action
+-appears only in **Dungeon**. The general completion action is available in all modes and has
+-different sound and reward behaviour from the dungeon action.
+-
+-The door, capture point, item objectives and condition checks work in all modes despite their
+-historical JSON names. Each general behaviour appears once in the palette: legacy duplicate
+-presets `dungeon_door_control`, `world_group_lives` and `quest_condition` are not offered for
+-new components. Use the door, group lives or universal condition instead. Existing components
+-of every registered type remain visible, editable and serializable in any mode; changing mode
+-does not convert or remove them. The filter is an authoring aid, not a server restriction.
++The server and the editor share one split of the components, on two axes (`scenario_kind.h`):
++the **kind** (universal, dungeon, world) and the **form** (one participant or a group). A type
++outside its kind or form is not created by the server — the step keeps the entry and logs it —
++so the palette below is a rule, not only an authoring aid.
++
++| mode | form | palette |
++| --- | --- | --- |
++| Universal | single player | universal types |
++| Dungeon | group | universal types + group types + dungeon types |
++| World | group | universal types + group types + world types |
++| Default | any | universal types (a scenario without a dungeon or world binding) |
++
++- **universal types** work everywhere: the actions, the conditions, the objectives (doors,
++  markers, drops, mobs), and `world_complete` — the completion with the sound and the rewards.
++- **group types** need several participants: `set_group_flags`, `set_group_lives`,
++  `set_group_spawn`.
++- **dungeon types**: `dungeon_complete` (the silent dungeon finish), `dungeon_activate_point`
++  (the capture point) and the legacy preset `dungeon_door_control`. They belong to a dungeon and
++  are not offered anywhere else.
++- **world types**: the legacy preset `world_group_lives`. The world mode itself is a group mode,
++  so it also gets the group types.
++
++Legacy duplicate presets (`dungeon_door_control`, `world_group_lives`, `quest_condition`) are
++not offered for new components: the general behaviour appears once (`universal_door_control`,
++`set_group_lives`, `universal_condition_item`). Existing components of every registered type
++remain visible, editable and serializable in any mode; changing mode does not convert or remove
++them, and the editor warns when a stored component does not belong to the selected mode.
+ In the standalone editor select the scenario type in the header; embedded editors use the
+ type supplied by the parent record and keep the selector disabled.
+ 
+-Components use the scenario participants in every mode. Depending on the component and its
+-fields, a check may require one participant, every participant, or a total across the group.
++Components use the scenario participants in every mode. Who has to pass is always the
++`entire_group` switch: `false` — one participant is enough, `true` — every participant. Actions
++(`message`, `emote`, `follow_camera`, `teleport`, `moving_disable`, `restore_resources`) apply
++to all participants and have no switch; `teleport` additionally waits until everybody has a
++character, so a group is not split.
+ 
+ ## Component catalogue
+ 
+diff --git a/editor-studio/api/ai-schema.php b/editor-studio/api/ai-schema.php
+index 185532b..afff68b 100644
+--- a/editor-studio/api/ai-schema.php
++++ b/editor-studio/api/ai-schema.php
+@@ -313,37 +313,45 @@ function ai_schema_scenario_definitions(): array
+         return $cache;
+     }
+ 
+-    // The server accepts every registered type in every mode. These mode lists describe
+-    // the editor's recommended add palette, not validation or loading restrictions.
++    // The palette of each mode is the same split the server enforces (scenario_kind.h):
++    // universal types work everywhere, group types need a group, the dungeon and the world keep
++    // their own targeted types. A type outside its mode is not created by the server.
+     $groupComponents = ['set_group_flags', 'set_group_lives', 'set_group_spawn'];
++    $dungeonOnlyComponents = ['dungeon_complete', 'dungeon_activate_point'];
++    $worldOnlyComponents = ['world_group_lives'];
+     $hiddenPresets = ['dungeon_door_control', 'world_group_lives', 'quest_condition'];
+-    $commonComponents = array_values(array_diff(
++    $universalComponents = array_values(array_diff(
+         scenario_known_component_types(),
+         $groupComponents,
+-        $hiddenPresets,
+-        ['dungeon_complete']
++        $dungeonOnlyComponents,
++        $worldOnlyComponents,
++        $hiddenPresets
+     ));
+     $cache = [
+         'modes' => [
+             'default' => [
+                 'label' => 'Default',
+                 'description' => 'A scenario without a group, dungeon or world binding',
+-                'components' => $commonComponents,
++                'form' => 'single',
++                'components' => $universalComponents,
+             ],
+             'dungeon' => [
+                 'label' => 'Dungeon',
+                 'description' => 'A group scenario started by a dungeon',
+-                'components' => array_merge($commonComponents, $groupComponents, ['dungeon_complete']),
++                'form' => 'group',
++                'components' => array_merge($universalComponents, $groupComponents, $dungeonOnlyComponents),
+             ],
+             'universal' => [
+                 'label' => 'Universal',
+                 'description' => 'A scenario of one player',
+-                'components' => $commonComponents,
++                'form' => 'single',
++                'components' => $universalComponents,
+             ],
+             'world' => [
+                 'label' => 'World',
+                 'description' => 'A scenario for every player in the world',
+-                'components' => array_merge($commonComponents, $groupComponents),
++                'form' => 'group',
++                'components' => array_merge($universalComponents, $groupComponents, $worldOnlyComponents),
+             ],
+         ],
+         'events' => [
+diff --git a/editor-studio/api/scenario-files.php b/editor-studio/api/scenario-files.php
+index 7c52304..c66b8c9 100644
+--- a/editor-studio/api/scenario-files.php
++++ b/editor-studio/api/scenario-files.php
+@@ -295,8 +295,9 @@ function scenario_remap_references(mixed $content, array $idMap): mixed
+ 
+ /**
+  * Канонический перечень типов компонентов сценария (из editor-core/registry.js).
+- * Сервер регистрирует каждый компонент один раз и разрешает его в любом виде сценария,
+- * поэтому перечень совпадает с componentSchemas редактора один в один.
++ * Сервер регистрирует каждый компонент один раз, а доступность решает по двум осям:
++ * вид сценария (kind) и вид участников (form) — см. scenario_kind.h. Перечень совпадает с
++ * componentSchemas редактора один в один, а раскладка по режимам — с scenarioModeSchemas.
+  */
+ function scenario_known_component_types(): array
+ {
+diff --git a/editor-studio/editor-core/registry.js b/editor-studio/editor-core/registry.js
+index 51fe96a..ea039f4 100644
+--- a/editor-studio/editor-core/registry.js
++++ b/editor-studio/editor-core/registry.js
+@@ -58,9 +58,10 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+       name: 'Chat code',
+       class: 'interactive',
+       icon: 'fa-solid fa-key',
+-      desc: 'Wait for any participant to write the exact code in chat; optionally show a hint.',
++      desc: 'Wait for a participant to write the exact code in chat; optionally show a hint.',
+       fields: {
+         code: createField('text', 'Code', 'secret', { ui: { placeholder: 'Enter the code word' } }),
++        entire_group: createField('boolean', 'Every participant has to write it', false),
+         next_step_id: createField('text', 'Next step', ''),
+         hidden: createField('boolean', 'Hide', true)
+       }
+@@ -142,10 +143,11 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+       name: 'Item check',
+       class: 'condition',
+       icon: 'fa-solid fa-box-open',
+-      desc: 'Wait until every participant has the required item quantity; optionally remove it from each.',
++      desc: 'Wait until the participants have the required item quantity; optionally remove it from each.',
+       fields: {
+         item_id: createDbSelect('Item', 0, 'item', { ui: { placeholder: '— select an item —' } }),
+         required: createField('number', 'Quantity', 1, { ui: { min: 1, max: 9999 } }),
++        entire_group: createField('boolean', 'Every participant has to own it', true),
+         remove: createField('boolean', 'Remove after check', false),
+         show_progress: createField('boolean', 'Show progress', false)
+       }
+@@ -166,10 +168,11 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+       name: 'Collect item objective',
+       class: 'interactive',
+       icon: 'fa-solid fa-hand',
+-      desc: 'Create a personal item drop for each eligible participant and wait for all pickups.',
++      desc: 'Create a personal item drop for each eligible participant and wait for the pickups.',
+       fields: {
+         position: createField('vec2', 'Position', { x: 0, y: 0 }, { ui: { min: -99999, max: 99999, step: 0.1 } }),
+         item: createField('item', 'Item', { id: 0, value: 0 }, { ui: { datasource: 'items', placeholder: '— select an item —', min: 0, max: 999999 } }),
++        entire_group: createField('boolean', 'Every participant has to collect it', true),
+         chat: createField('text', 'Chat', '', { ui: { placeholder: 'Enter chat text', format: 'textarea' } }),
+         broadcast: createField('text', 'Broadcast to everyone', '', { ui: { placeholder: 'Enter the announcement text', format: 'textarea' } })
+       }
+@@ -309,10 +312,10 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+           ui: {
+             type: 'select',
+             options: [
+-              { value: 'any_player', label: 'Enough for any player' },
+-              { value: 'all_players', label: 'Required for every player' },
++              { value: 'any_player', label: 'Each participant on his own' },
+               { value: 'total', label: 'Sum over all participants' }
+             ],
++            help: 'Who has to pass is the "whole group" switch below, not this field.',
+             showWhen: { path: 'condition_type', equals: 'item_count' }
+           }
+         }),
+@@ -337,7 +340,7 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+           ui: { min: 0, max: 9999, showWhen: (data) => data.condition_type === 'quest_state' && data.quest_state === 'step_finished' }
+         }),
+         entire_group: createField('boolean', 'Require for the whole group', false, {
+-          ui: { showWhen: { path: 'condition_type', equals: 'quest_state' } }
++          ui: { showWhen: { path: 'condition_type', in: ['quest_state', 'item_count'] } }
+         }),
+         invert: createField('boolean', 'Invert the result', false),
+         check_once: createField('boolean', 'Decide immediately', false, { ui: { help: 'Check once and take the failure path immediately if false; otherwise wait until success or timeout.' } }),
+@@ -579,34 +582,58 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+   // Scenario modes
+   // -------------------------------------------------------
+ 
+-  // This is an authoring palette, not a server validation rule. All registered schemas stay
+-  // available for loading and editing existing files, including legacy presets.
++  // The palette of each scenario mode is the same split the server enforces (scenario_kind.h):
++  // universal types work in every mode, group types need a group, the dungeon and the world keep
++  // their own targeted types. All registered schemas stay available for loading and editing
++  // existing files, including the legacy presets that are not offered in the add menu.
+   const groupComponentTypes = ['set_group_flags', 'set_group_lives', 'set_group_spawn'];
++  const dungeonOnlyComponentTypes = ['dungeon_complete', 'dungeon_activate_point'];
++  const worldOnlyComponentTypes = ['world_group_lives'];
+   const hiddenPresets = ['dungeon_door_control', 'world_group_lives', 'quest_condition'];
+-  const commonComponentTypes = Object.keys(componentSchemas).filter(type =>
+-    !groupComponentTypes.includes(type) && !hiddenPresets.includes(type) && type !== 'dungeon_complete'
++  const universalComponentTypes = Object.keys(componentSchemas).filter(type =>
++    !groupComponentTypes.includes(type) &&
++    !dungeonOnlyComponentTypes.includes(type) &&
++    !worldOnlyComponentTypes.includes(type) &&
++    !hiddenPresets.includes(type)
+   );
+ 
++  // The rule behind the palette, one entry per type that is not universal: the kinds it belongs
++  // to (null = every kind) and the form it needs. The server refuses everything else, so the
++  // editor can warn about a stored component the current mode would lose.
++  const componentAvailability = {
++    dungeon_complete: { kinds: ['dungeon'], form: 'group' },
++    dungeon_activate_point: { kinds: ['dungeon'], form: 'group' },
++    dungeon_door_control: { kinds: ['dungeon'], form: 'group' },
++    world_group_lives: { kinds: ['world'], form: 'group' },
++    set_group_flags: { kinds: null, form: 'group' },
++    set_group_lives: { kinds: null, form: 'group' },
++    set_group_spawn: { kinds: null, form: 'group' }
++  };
++
+   const scenarioModeSchemas = {
+     default: {
+       label: 'Default',
+       description: 'A scenario without a group, dungeon or world binding',
+-      componentTypes: [...commonComponentTypes]
++      form: 'single',
++      componentTypes: [...universalComponentTypes]
+     },
+     dungeon: {
+       label: 'Dungeon',
+       description: 'A group scenario started by a dungeon',
+-      componentTypes: [...commonComponentTypes, ...groupComponentTypes, 'dungeon_complete']
++      form: 'group',
++      componentTypes: [...universalComponentTypes, ...groupComponentTypes, ...dungeonOnlyComponentTypes]
+     },
+     universal: {
+       label: 'Universal',
+       description: 'A scenario of one player',
+-      componentTypes: [...commonComponentTypes]
++      form: 'single',
++      componentTypes: [...universalComponentTypes]
+     },
+     world: {
+       label: 'World',
+       description: 'A scenario for every player in the world',
+-      componentTypes: [...commonComponentTypes, ...groupComponentTypes]
++      form: 'group',
++      componentTypes: [...universalComponentTypes, ...groupComponentTypes, ...worldOnlyComponentTypes]
+     }
+   };
+ 
+@@ -649,6 +676,7 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+   window.EditorCore.schemas = {
+     componentSchemas,
+     scenarioModeSchemas,
++    componentAvailability,
+     componentAliases,
+     normalizeComponent,
+     applyDefaults,
+diff --git a/editor-studio/scenario-editor.html b/editor-studio/scenario-editor.html
+index 9d30ef6..a2c6b4f 100644
+--- a/editor-studio/scenario-editor.html
++++ b/editor-studio/scenario-editor.html
+@@ -1485,6 +1485,26 @@
+                 return Object.fromEntries(types.filter(type => this.allComponentTypes[type]).map(type => [type, this.allComponentTypes[type]]));
+             }
+ 
++            // The server creates a component only inside its kind and form (scenario_kind.h), so a
++            // stored component the current mode does not allow is reported instead of vanishing.
++            componentAllowedInMode(type, mode = this.currentMode) {
++                const availability = EditorCore.schemas.componentAvailability?.[type];
++                if (!availability) return true;
++                if (availability.kinds && !availability.kinds.includes(mode)) return false;
++                const form = this.scenarioModes[mode]?.form || 'single';
++                return !availability.form || availability.form === form;
++            }
++
++            countComponentsOutsideMode() {
++                let count = 0;
++                this.scenarioData.steps.forEach(step => {
++                    (Array.isArray(step?.components) ? step.components : []).forEach(component => {
++                        if (!this.componentAllowedInMode(component?.type)) count++;
++                    });
++                });
++                return count;
++            }
++
+             // The file names its own mode. Only a file written before the mode was stored
+             // needs a guess. Only legacy mode-specific names are hints: generic components
+             // keep their historical dungeon_, world_ or universal_ JSON names too.
+@@ -1497,7 +1517,7 @@
+                     return data.scenario_mode;
+                 }
+ 
+-                const families = [['dungeon', /^(dungeon_complete|dungeon_door_control)$/], ['world', /^world_group_lives$/]];
++                const families = [['dungeon', /^(dungeon_complete|dungeon_door_control|dungeon_activate_point)$/], ['world', /^world_group_lives$/]];
+                 const types = data.steps
+                     .flatMap(step => (Array.isArray(step?.components) ? step.components : []))
+                     .map(component => String(component?.type || ''));
+@@ -3295,6 +3315,12 @@
+                     this.applyBlueprintBlock(raw, payload, eventStepIdMaps, baseIdMap);
+                 }
+                 this.applyMode(this.detectModeFromScenarioData(payload));
++
++                const outsideMode = this.countComponentsOutsideMode();
++                if (outsideMode > 0) {
++                    const label = this.scenarioModes[this.currentMode]?.label || this.currentMode;
++                    this.showToast(`${outsideMode} component(s) do not belong to the "${label}" scenario type: the server will not create them. Move the scenario to its own type or replace them.`, 'warning');
++                }
+                 this.uiState.collapsedSteps.clear(); // Clear old state on new scenario load
+                 this.renderAll();
+                 this.dirty.setClean();
