@@ -12,7 +12,7 @@ class IServer;
 
 /**
  * @file component.h
- * @brief The two building blocks of a scenario step: the component interface and its typed base.
+ * @brief The two building blocks of a scenario step: the component interface and its base.
  *
  * @par From JSON to code
  * A blueprint step is a list of components, each one named by its JSON `type`:
@@ -38,6 +38,12 @@ class IServer;
  *
  * A component reports progress with Finish(). On the same tick it may point the runner to a
  * different step through m_NextStepId (see branch_random and the condition gates).
+ *
+ * @par Scenario kind
+ * A component is never bound to a scenario class. Whatever it needs from the run — the
+ * participants, the doors, the lives, the flags, the respawn point, "the scenario is
+ * completed" — it asks ScenarioBase, so the same class serves a single-player scene, a
+ * dungeon and a world.
  */
 class IStepComponent
 {
@@ -50,15 +56,6 @@ public:
 	 * Called once by the registry, right after construction and before any other hook.
 	 */
 	virtual void AttachTo(ScenarioBase* pScenario) { (void)pScenario; }
-
-	/**
-	 * @brief Whether the attached scenario is of a kind this component can drive.
-	 *
-	 * A blueprint may be opened by a scenario it was not written for (a player objective
-	 * inside a dungeon, for instance). The registry drops the component with a log line
-	 * instead of handing it a null scenario.
-	 */
-	virtual bool SupportsScenario() const { return true; }
 
 	virtual void OnStart() { }
 	virtual void OnActive() { }
@@ -73,39 +70,38 @@ public:
 
 /**
  * @class StepComponent
- * @brief Base of every component that talks to its scenario.
+ * @brief Base of every step component: scenario access, shared JSON fields, lifecycle plumbing.
  *
- * @tparam TScenario Scenario kind the component works with: `CUniversalScenario`,
- *         `CDungeonScenario`, `CWorldScenario`, `GroupScenarioBase`, ... Components that
- *         work with any scenario kind derive from PlayerAwareComponent instead.
+ * A component never asks which scenario kind it runs in. Everything kind specific is answered
+ * by ScenarioBase (participants, doors, lives, flags, completion), so the same class runs in a
+ * single-player scene, a dungeon and a world. There is therefore no template parameter and no
+ * type check anywhere: a blueprint that uses a component gets that component.
  *
- * The base does the plumbing, so a component only declares its fields, its JSON name and the
- * hooks it needs:
+ * A component declares its fields, its JSON name and the hooks it needs:
  * @code
- * class MyGroupComponent final : public StepComponent<GroupScenarioBase>
+ * class ScenarioGroupLivesComponent final : public PlayerAwareComponent
  * {
  *     int m_Value {};
  *
  * public:
- *     explicit MyGroupComponent(const nlohmann::json& j)
+ *     explicit ScenarioGroupLivesComponent(const nlohmann::json& j)
  *     {
  *         InitCommonFields(j);          // `execution_time` and `next_step_id`, both optional
  *         m_Value = j.value("value", 0);
  *     }
- *     static constexpr std::string_view Name = "my_group_component";
+ *     static constexpr std::string_view Name = "set_group_lives";
  *
  * private:
- *     void OnStartImpl() override { Scenario()->SetGroupLives(m_Value); Finish(); }
+ *     void OnStartImpl() override { Scenario()->SetLives(m_Value); Finish(); }
  * };
  * @endcode
  *
  * Conventions used by every component:
- *  - `Scenario()` returns `TScenario*` and is never null for a component the registry accepted;
+ *  - `Scenario()` returns the scenario the component was created for and is never null;
  *  - `GS()` / `Server()` shorten the two most used server calls;
  *  - `Finish()` marks the component done, `IsFinished()` is what the step runner polls;
  *  - `InitCommonFields()` must be called by the constructor, it reads the shared fields.
  */
-template<typename TScenario>
 class StepComponent : public IStepComponent
 {
 	//! Delay from the optional `execution_time` field: OnActive is not called while it lasts.
@@ -113,14 +109,15 @@ class StepComponent : public IStepComponent
 	std::optional<StepId> m_ConfiguredNextStepId {};
 
 protected:
-	TScenario* m_pScenario {};
+	ScenarioBase* m_pScenario {};
 	bool m_bIsFinished {};
 	std::optional<StepId> m_NextStepId {};
 	int m_ExecutionTimeTick {};
 
-	TScenario* Scenario() const { return m_pScenario; }
-	CGS* GS() const { return m_pScenario ? m_pScenario->GS() : nullptr; }
-	IServer* Server() const { return m_pScenario ? m_pScenario->Server() : nullptr; }
+	// Out of line: this header only forward declares ScenarioBase (component.cpp defines them).
+	ScenarioBase* Scenario() const;
+	CGS* GS() const;
+	IServer* Server() const;
 
 	virtual void OnStartImpl() { }
 	virtual void OnActiveImpl() { }
@@ -150,15 +147,7 @@ public:
 	StepComponent() = default;
 	explicit StepComponent(const nlohmann::json& /*j*/) { }
 
-	void AttachTo(ScenarioBase* pScenario) override
-	{
-		m_pScenario = dynamic_cast<TScenario*>(pScenario);
-	}
-
-	bool SupportsScenario() const override
-	{
-		return m_pScenario != nullptr;
-	}
+	void AttachTo(ScenarioBase* pScenario) override { m_pScenario = pScenario; }
 
 	void OnStart() final
 	{

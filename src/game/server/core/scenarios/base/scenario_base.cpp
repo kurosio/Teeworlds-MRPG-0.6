@@ -48,6 +48,23 @@ bool ScenarioBase::RemoveDoor(std::string_view Key)
 	return m_vDoors.Remove(Key);
 }
 
+bool ScenarioBase::ConsumeLife()
+{
+	if(m_Lives <= 0)
+		return false;
+
+	--m_Lives;
+	return true;
+}
+
+void ScenarioBase::CompleteScenario()
+{
+	if(!m_Running)
+		return;
+
+	m_CompleteRequested = true;
+}
+
 ScenarioStep* ScenarioBase::GetCurrentStep()
 {
 	const auto it = m_mSteps.find(m_CurrentStepId);
@@ -187,6 +204,16 @@ void ScenarioBase::Tick()
 	}
 
 	pStep->Tick();
+
+	// a completion component ended the scenario: the kind reacts, then the step is closed
+	if(m_CompleteRequested)
+	{
+		m_CompleteRequested = false;
+		OnScenarioComplete();
+		Stop();
+		return;
+	}
+
 	if(pStep->IsCompleted())
 		AdvanceStep();
 }

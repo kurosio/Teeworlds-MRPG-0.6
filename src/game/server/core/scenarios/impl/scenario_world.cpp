@@ -32,9 +32,9 @@ void CWorldScenario::OnCharacterDeath(CPlayer* pVictim, CPlayer* pKiller, int We
 	if(!pVictim || pVictim->IsBot() || !HasPlayer(pVictim))
 		return;
 
-	if(ConsumeGroupLife())
+	if(ConsumeLife())
 	{
-		GS()->ChatWorld(GetWorldID(), "World scenario", "Group lives left: {}.", GetGroupLives());
+		GS()->ChatWorld(GetWorldID(), "World scenario", "Group lives left: {}.", GetLives());
 		return;
 	}
 

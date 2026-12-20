@@ -27,8 +27,8 @@ class UniversalShootmarkersComponent    final : public Component<CUniversalScena
 ```
 scenarios/
   base/
-    component.h                   IStepComponent + StepComponent<TScenario> (API компонента)
-    component_registry.h          реестр JSON-типов: создание, отказ, защита от дублей
+    component.h/.cpp              IStepComponent + StepComponent (API компонента, без вида сценария)
+    component_registry.h          реестр JSON-типов: создание, защита от дублей
     scenario_step.h/.cpp          ScenarioStep: компоненты одного шага, его завершение и таймер
     scenario_base.h/.cpp          раннер: шаги, переходы, вопросы о составе, Bind/Start/Tick/Stop
     scenario_base_player.h/.cpp   один игрок: GetPlayers/ForEachClientID/GetClientsMask/OwnerID
@@ -73,6 +73,7 @@ virtual int GetObjectiveOwnerID() const { return -1; }     // владелец o
 
 - показ `msg_info` больше не разветвляется через `dynamic_cast` на каждый тик;
 - `PlayerAwareComponent` стал тонким: `Scenario()->GetPlayers()`, никакого разбора типа;
+  (`StepComponent` при этом перестал быть шаблоном — см. §10);
 - `GetClientsMask()` больше не копирует `std::set<int>` на каждый вызов
   (`GetParticipants()` теперь возвращает `const std::set<int>&`);
 - `CmaskOne(m_ClientID)` защищён от `ClientID == -1` (раньше это был сдвиг на -1 — UB).
@@ -122,10 +123,9 @@ static constexpr std::string_view Name = "universal_pick_item_task"; // Scenario
 
 ### 3.4. Стабильность
 
-- **Несовместимый компонент больше не роняет сервер.** `StepComponent::SupportsScenario()`
-  + проверка в `ComponentRegistry::Create()`: компонент, которому не подошёл тип
-  сценария (например, `universal_door_control` в JSON подземелья), логируется и
-  пропускается. Раньше — `nullptr` и краш на первом `GS()`.
+- **Несовместимый компонент больше не роняет сервер.** Неизвестный `type` логируется и
+  пропускается (`ComponentRegistry::Create()`), а «неподходящего вида сценария» с §10 не
+  существует: любой компонент работает в любом виде.
 - **Пустой список мишеней не подвешивает шаг**: `IsCompleted()` на пустом наборе → шаг
   завершается (как и до рефакторинга).
 - **Группа стартует раньше участников** (подземелье регистрирует сценарий с `-1`):
@@ -211,9 +211,9 @@ JSON шага остаётся прежним:
   один делает, а другой ждёт; `defeat_mobs` лежит с мишенями, потому что заводит сущности;
 - **`Scenario*Component`** — общий компонент, работает в любом виде сценария
   (в его основе `PlayerAwareComponent`, который спрашивает участников у сценария);
-- **`Universal*` / `Dungeon*` / `World*`** — компонент, которому нужен конкретный класс
-  сценария; он честно типизирован через `StepComponent<TScenario>` и получает отказ
-  реестра (с логом) в неподходящем сценарии;
+- **`Universal*` / `Dungeon*` / `World*`** — исторические имена JSON-типов, а не вид
+  сценария: класс за таким именем работает в любом сценарии (§10), префикс остался только
+  ради совместимости blueprint-ов;
 - **базы** (`base.h`) не регистрируются и не являются компонентами — это только общий код
   для наследников.
 
@@ -233,18 +233,18 @@ JSON шага остаётся прежним:
 | `branch_random` | `conditions.h` | `ScenarioBranchRandomComponent` | `PlayerAwareComponent` |
 | `use_chat_code` | `conditions.h` | `ScenarioUseChatComponent` | `PlayerAwareComponent` |
 | `defeat_mobs` | `objectives.h` | `ScenarioDefeatMobsComponent` | `PlayerAwareComponent` |
-| `set_group_flags` | `actions.h` | `ScenarioGroupFlagsComponent` | `StepComponent<GroupScenarioBase>` |
-| `set_group_lives` | `actions.h` | `ScenarioGroupLivesComponent` | `StepComponent<GroupScenarioBase>` |
-| `set_group_spawn` | `actions.h` | `ScenarioGroupSpawnComponent` | `StepComponent<GroupScenarioBase>` |
+| `set_group_flags` | `actions.h` | `ScenarioGroupFlagsComponent` | `PlayerAwareComponent` |
+| `set_group_lives` | `actions.h` | `ScenarioGroupLivesComponent` | `PlayerAwareComponent` |
+| `set_group_spawn` | `actions.h` | `ScenarioGroupSpawnComponent` | `PlayerAwareComponent` |
 | `universal_shootmarkers` | `objectives.h` | `ScenarioShootmarkersComponent` | `PlayerAwareComponent` |
 | `universal_pick_item_task` | `objectives.h` | `ScenarioPickItemTaskComponent` | `PlayerAwareComponent` |
 | `universal_door_control` | `actions.h` | `ScenarioDoorComponent` | `PlayerAwareComponent` |
-| `universal_condition_item` | `conditions.h` | `UniversalConditionItemComponent` | `StepComponent<PlayerScenarioBase>` |
+| `universal_condition_item` | `conditions.h` | `UniversalConditionItemComponent` | `PlayerAwareComponent` |
 | `dungeon_door_control` | `actions.h` | `DungeonDoorControlComponent` (наследник `ScenarioDoorComponent`) | `PlayerAwareComponent` |
 | `dungeon_activate_point` | `objectives.h` | `DungeonActivatePointComponent` | `PlayerAwareComponent` |
-| `dungeon_complete` | `actions.h` | `DungeonCompleteComponent` | `StepComponent<CDungeonScenario>` |
+| `dungeon_complete` | `actions.h` | `DungeonCompleteComponent` | `PlayerAwareComponent` |
 | `world_group_lives` | `actions.h` | `WorldGroupLivesComponent` | `ScenarioGroupLivesComponent` |
-| `world_complete` | `actions.h` | `WorldCompleteComponent` | `StepComponent<CWorldScenario>` |
+| `world_complete` | `actions.h` | `WorldCompleteComponent` | `PlayerAwareComponent` |
 
 Имена JSON не изменились ни у одного компонента: набор из 26 значений `static constexpr std::string_view Name`
 совпадает с прежним (сверено диффом списков имён с исходной версией).
@@ -255,10 +255,10 @@ JSON шага остаётся прежним:
   `ScenarioBase::IsParticipant(ClientID)` (проверка «свой ли игрок» без построения списка)
   и `ScenarioBase::IsGroupScenario()` (нужен для баланса силы мобов). Оба переопределены
   в `PlayerScenarioBase`/`GroupScenarioBase`.
-- **Групповые компоненты честно типизированы**: `set_group_flags/lives/spawn` были на
+- **Групповые компоненты перестали молчать**: `set_group_flags/lives/spawn` были на
   `Component<ScenarioBase, ...>` с `dynamic_cast<GroupScenarioBase*>` внутри `OnStartImpl` и
-  молча ничего не делали в одиночном сценарии. Теперь они на
-  `StepComponent<GroupScenarioBase>`: в одиночном сценарии реестр логирует отказ.
+  молча ничего не делали в одиночном сценарии. С §10 состояние (жизни, флаги, точка
+  спавна) живёт в `ScenarioBase`, поэтому те же компоненты работают в любом виде сценария.
 - **`world_group_lives` больше не копия `set_group_lives`**: класс наследует
   `ScenarioGroupLivesComponent` и меняет только имя (`Name`). Дублирование логики убрано,
   JSON-контракт прежний.
@@ -312,7 +312,7 @@ grep -rn "dynamic_cast<GroupScenarioBase\*>" src/game/server/core/scenarios/impl
 своим файлом и своей ответственностью:
 
 ```
-component.h            что такое компонент            IStepComponent, StepComponent<TScenario>
+component.h/.cpp       что такое компонент            IStepComponent, StepComponent
 scenario_step.h/.cpp   что такое шаг                  ScenarioStep (компоненты + завершение + таймер)
 scenario_base.h/.cpp   что такое сценарий             ScenarioBase (шаги, переходы, состав, Bind/Start/Tick/Stop)
 ```
@@ -322,29 +322,28 @@ scenario_base.h/.cpp   что такое сценарий             ScenarioBa
 Иерархия ровно такая, как звучит:
 
 ```
-IStepComponent                              // интерфейс: AttachTo / SupportsScenario / OnStart / OnActive / OnEnd / IsFinished
-└─ StepComponent<TScenario>                 // хранит типизированный указатель на сценарий
-   ├─ PlayerAwareComponent                  // любой вид сценария: хелперы по участникам
-   │  └─ ConditionBranchComponent           // «ворота»: условие + pass_step_id/timeout/fail_step_id
-   └─ (конкретные компоненты своего вида сценария)
+IStepComponent                              // интерфейс: AttachTo / OnStart / OnActive / OnEnd / IsFinished
+└─ StepComponent                            // указатель на ScenarioBase + общие поля + Finish()
+   └─ PlayerAwareComponent                  // хелперы по участникам (база всех компонентов)
+      └─ ConditionBranchComponent           // «ворота»: условие + pass_step_id/timeout/fail_step_id
 ```
 
 Что изменилось по сравнению с прошлой версией и почему это читаемее:
 
 | было | стало | почему |
 | --- | --- | --- |
-| `Component<TBase, TSelf>` (CRTP, `TSelf` нигде не использовался) | `StepComponent<TScenario>` | не нужно повторять имя своего класса в базе |
+| `Component<TBase, TSelf>` (CRTP, `TSelf` нигде не использовался) | `StepComponent` | не нужно повторять имя своего класса в базе |
 | `PlayerAwareComponent<TSelf>` | `PlayerAwareComponent` | миксин без «пустого» параметра |
 | `ConditionBranchComponent<TSelf>` | `ConditionBranchComponent` | то же |
 | `DECLARE_COMPONENT_NAME("message")` | `static constexpr std::string_view Name = "message";` | JSON-имя видно в классе, без поиска макроса |
 | `Init(ScenarioBase*)` | `AttachTo(ScenarioBase*)` | называется то, что делает |
-| `IsScenarioAccepted()` | `SupportsScenario()` | читается как вопрос, а не как флаг |
+| `IsScenarioAccepted()` | — (удалено в §10) | проверять вид сценария больше не нужно |
 | `InitBaseJsonField(j)` | `InitCommonFields(j)` | понятно, какие поля общие |
 
 Скелет нового компонента:
 
 ```cpp
-class MyComponent final : public PlayerAwareComponent   // или StepComponent<CDungeonScenario>
+class MyComponent final : public PlayerAwareComponent   // база всех компонентов
 {
 	int m_Count {};
 
@@ -421,8 +420,8 @@ TryAdvanceSequentialComponent/CanConcludeCurrentStep/SetupStep` — вместо
 
 ### 7.5. Что проверять при ревью компонента
 
-1. Класс наследует `PlayerAwareComponent` (общий) **или** `StepComponent<...>` конкретного
-   сценария — третьего не бывает.
+1. Класс наследует `PlayerAwareComponent` — единственную базу компонентов; вид сценария в
+   типе компонента не участвует (§10).
 2. `Name` совпадает с JSON-типом в `server_data/*.json` и в редакторе.
 3. Конструктор читает только свои поля и зовёт `InitCommonFields(j)`.
 4. В `OnStartImpl/OnActiveImpl/OnEndImpl` есть ровно то, что происходит в этот момент;
@@ -597,9 +596,9 @@ grep -rn "ClearDoorFromToCollisionAt" src/
 
 1. **Написать класс** в заголовке своего вида — `actions.h` (делает и завершается),
    `conditions.h` (ждёт и решает, когда шаг продолжится) или `objectives.h` (заводит объект
-   в мире и ведёт его прогресс). Основа — `PlayerAwareComponent` из `base.h`;
-   если компоненту нужен конкретный вид сценария, это честно видно по базе
-   (`StepComponent<GroupScenarioBase>` и т.п.), а реестр сам откажет чужому сценарию с логом.
+   в мире и ведёт его прогресс). Основа — `PlayerAwareComponent` из `base.h`; вид сценария в
+   типе компонента не участвует, так что один и тот же компонент работает в учебнике, в
+   подземелье и в мире (§10).
 2. **Дать имя** — `static constexpr std::string_view Name = "<json type>"`. Это ровно то,
    что редактор пишет в blueprint; больше нигде строка не повторяется.
 3. **Добавить строку** в `components/default.cpp` —
@@ -663,4 +662,97 @@ private:
 grep -rh "static constexpr std::string_view Name = " src/game/server/core/scenarios/impl/components/*.h | sort
 # класс зарегистрирован ровно один раз
 grep -rn "ComponentRegistrar<ScenarioGreetComponent>" src/game/server/core/scenarios/impl/components/default.cpp
+```
+
+## 10. Все компоненты работают в любом виде сценария (раунд 6)
+
+### 10.1. Было
+
+Вид сценария был частью типа компонента:
+
+```cpp
+class ScenarioGroupLivesComponent  final : public StepComponent<GroupScenarioBase>  // только группа
+class DungeonCompleteComponent     final : public StepComponent<CDungeonScenario>   // только подземелье
+class WorldCompleteComponent       final : public StepComponent<CWorldScenario>     // только мир
+class UniversalConditionItemComponent final : public StepComponent<PlayerScenarioBase> // только один игрок
+```
+
+`StepComponent<TScenario>` делал `dynamic_cast` в `AttachTo`, а `ComponentRegistry::Create()`
+спрашивал `SupportsScenario()` и **выбрасывал** компонент с записью в лог, если сценарий не
+того вида. Из-за этого:
+
+- нельзя было поставить в подземелье «собрать предметы» под именем
+  `universal_condition_item`, хотя по смыслу это просто «у каждого участника есть предмет»;
+- «завершить сценарий» существовало двумя несвязанными компонентами — `dungeon_complete`
+  (дёргает `FinishDungeon()` у контроллера) и `world_complete` (звук + награды);
+- жизни, флаги взаимодействия и точка спавна лежали в `GroupScenarioBase`, то есть у
+  одиночного сценария их просто не было;
+- в каждом `.cpp` компонента нужно было тянуть заголовок конкретного сценария.
+
+### 10.2. Стало: вид сценария — не забота компонента
+
+Отображение «компонент → сценарий» убрано полностью:
+
+| | было | стало |
+| --- | --- | --- |
+| база | `StepComponent<TScenario>` | `StepComponent` (без шаблона) |
+| привязка | `dynamic_cast<TScenario*>` | `m_pScenario = pScenario` |
+| проверка вида | `SupportsScenario()` + отказ в реестре | нет: вид сценария компонент не интересует |
+| `Scenario()` | `TScenario*` | `ScenarioBase*` |
+
+Всё, что нужно компоненту, спрашивается у `ScenarioBase` — одинаково для всех видов:
+
+| Возможность | API | Кто это делает |
+| --- | --- | --- |
+| участники | `GetPlayers` / `ForEachClientID` / `IsParticipant` / `GetClientsMask` | переопределено в `Player`/`Group`/`World` |
+| двери | `CreateDoor` / `RemoveDoor` / `HasDoor` | общая модель (§8) |
+| жизни | `GetLives` / `SetLives` / `AddLives` / `ConsumeLife` | расходует режим (подземелье, мир) |
+| флаги взаимодействия | `SetScenarioFlags` / `HasScenarioFlag` | читает `CCharacter` для любого сценария |
+| точка спавна | `SetSpawnPos` / `GetSpawnPos` / `ResetSpawnPos` | читает `CPlayer::TryRespawn` |
+| награды за завершение | `SetCompletionRewards` / `GetCompletionRewards` | заполняет тот, кто запустил сценарий |
+| завершение | `CompleteScenario()` → `OnScenarioComplete()` | вид решает, что значит «завершено» |
+
+`GroupScenarioBase` после этого хранит только набор участников, `PlayerScenarioBase` — один
+cid; ни один компонент не знает ни одного из этих классов.
+
+### 10.3. Что это дало каждому компоненту
+
+- `set_group_lives` / `world_group_lives` — одно и то же поведение в любом сценарии (в
+  одиночном просто нет того, кто тратит жизни);
+- `set_group_flags` — работает и в учебнике: `HasScenarioFlagForPlayer()` спрашивает
+  сценарий игрока, затем группу, затем мир (раньше — только два последних);
+- `set_group_spawn` — точка возрождения теперь учитывается и у одиночного сценария
+  (`CPlayer::TryRespawn` спрашивает `ScenarioPlayerManager`);
+- `universal_condition_item` — «у каждого участника есть N предметов»; для одного игрока это
+  ровно прежнее поведение, для группы — общая цель; пустой состав не закрывает шаг;
+- `dungeon_complete` и `world_complete` — оба зовут `Scenario()->CompleteScenario()`: сценарий
+  сам решает, что делать (`CDungeonScenario::OnScenarioComplete()` завершает забег и
+  награждает группу), а звук и награды `world_complete` выдаёт одинаково везде. Завершение
+  срабатывает в тот же тик: шаг закрывается (`OnEnd` у всех его компонентов), затем сценарий
+  останавливается — то есть `complete` не ждёт остальных компонентов шага;
+- `dungeon_activate_point` — тот же код, что и раньше, теперь честно работает в любом виде.
+
+### 10.4. Упрощения по ходу
+
+- `IStepComponent` похудел на один виртуальный метод (`SupportsScenario`), `Create()` — на
+  одну ветку и один лог;
+- `StepComponent` перестал быть шаблоном: три метода (`Scenario`/`GS`/`Server`) вынесены в
+  `component.cpp`, потому что им нужен полный тип `ScenarioBase`;
+- состояние сценария (`m_Lives`, `m_ScenarioFlags`, `m_SpawnPos`, `m_vRewards`) переехало в
+  `ScenarioBase` из `GroupScenarioBase` — один набор полей вместо «есть у группы, нет у
+  одиночного игрока»;
+- `CWorldScenario` лишился `RewardEntry`/`SetContextRewards`/`GetContextRewards` — награды
+  стали общим свойством сценария (`ScenarioBase::RewardEntry`);
+- добавлен `CScenarioPlayerManager::GetActiveScenarioByPlayer()` — одна точка, где общий код
+  игры узнаёт сценарий одного игрока (раньше такой возможности не было вовсе).
+
+### 10.5. Что проверить
+
+```bash
+# ни один компонент не типизирован по виду сценария
+grep -rn "StepComponent<\|SupportsScenario" src/game/server/core/scenarios
+# регистрация: все 26 имён на месте
+grep -rh "static constexpr std::string_view Name = " src/game/server/core/scenarios/impl/components/*.h | sort
+# состояние сценария живёт в базе
+grep -n "GetLives\|GetSpawnPos\|GetCompletionRewards\|CompleteScenario" src/game/server/core/scenarios/base/scenario_base.h
 ```

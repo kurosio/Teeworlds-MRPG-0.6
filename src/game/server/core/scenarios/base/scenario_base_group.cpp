@@ -71,12 +71,3 @@ bool GroupScenarioBase::RemoveParticipant(int ClientID)
 
 	return false;
 }
-
-bool GroupScenarioBase::ConsumeGroupLife()
-{
-	if(m_GroupLives <= 0)
-		return false;
-
-	--m_GroupLives;
-	return true;
-}

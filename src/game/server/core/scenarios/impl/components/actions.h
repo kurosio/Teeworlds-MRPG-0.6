@@ -2,15 +2,11 @@
 #define GAME_SERVER_CORE_SCENARIOS_IMPL_COMPONENTS_ACTIONS_H
 
 #include <scenarios/base/scenario_base.h>
-#include <scenarios/base/scenario_base_group.h>
-#include <scenarios/impl/scenario_dungeon.h>
-#include <scenarios/impl/scenario_world.h>
 
 #include <generated/server_data.h>
 
 #include <game/server/gamecontext.h>
 #include <game/server/player.h>
-#include <game/server/worldmodes/dungeon/dungeon.h>
 
 #include "base.h"
 
@@ -423,27 +419,28 @@ public:
 
 /**
  * @class ScenarioGroupFlagsComponent
- * @brief Enables or disables group interaction rules (damage, collision, hooking, pvp).
+ * @brief Enables or disables interaction rules between the participants (damage, collision,
+ * hooking, pvp) for the rest of the scenario — for one player they simply never trigger.
  *
  * JSON fields: disable_group_damage, disable_group_collision, disable_group_hooking,
  * disable_group_pvp.
  */
-class ScenarioGroupFlagsComponent final : public StepComponent<GroupScenarioBase>
+class ScenarioGroupFlagsComponent final : public PlayerAwareComponent
 {
-	int m_FlagsToApply { GroupScenarioBase::SCENARIOFLAG_NONE };
+	int m_FlagsToApply { ScenarioBase::SCENARIOFLAG_NONE };
 
 public:
 	explicit ScenarioGroupFlagsComponent(const nlohmann::json& j)
 	{
 		InitCommonFields(j);
 		if(j.value("disable_group_damage", false))
-			m_FlagsToApply |= GroupScenarioBase::SCENARIOFLAG_DISABLE_GROUP_DAMAGE;
+			m_FlagsToApply |= ScenarioBase::SCENARIOFLAG_DISABLE_GROUP_DAMAGE;
 		if(j.value("disable_group_collision", false))
-			m_FlagsToApply |= GroupScenarioBase::SCENARIOFLAG_DISABLE_GROUP_COLLISION;
+			m_FlagsToApply |= ScenarioBase::SCENARIOFLAG_DISABLE_GROUP_COLLISION;
 		if(j.value("disable_group_hooking", false))
-			m_FlagsToApply |= GroupScenarioBase::SCENARIOFLAG_DISABLE_GROUP_HOOKING;
+			m_FlagsToApply |= ScenarioBase::SCENARIOFLAG_DISABLE_GROUP_HOOKING;
 		if(j.value("disable_group_pvp", false))
-			m_FlagsToApply |= GroupScenarioBase::SCENARIOFLAG_DISABLE_GROUP_PVP;
+			m_FlagsToApply |= ScenarioBase::SCENARIOFLAG_DISABLE_GROUP_PVP;
 	}
 
 	//! JSON `type` of this component in a scenario blueprint.
@@ -459,12 +456,12 @@ private:
 
 /**
  * @class ScenarioGroupLivesComponent
- * @brief Sets, adds or subtracts the group lives.
+ * @brief Sets, adds or subtracts the lives of the participants.
  *
- * JSON fields: action (set/add/sub), value (int). Not final on purpose: the world scenario
- * exposes the same behaviour under its legacy name (see WorldGroupLivesComponent below).
+ * JSON fields: action (set/add/sub), value (int). Not final on purpose: the legacy world name
+ * exposes the same behaviour (see WorldGroupLivesComponent below).
  */
-class ScenarioGroupLivesComponent : public StepComponent<GroupScenarioBase>
+class ScenarioGroupLivesComponent : public PlayerAwareComponent
 {
 	enum class EAction { Set, Add, Subtract };
 
@@ -491,9 +488,9 @@ private:
 	{
 		switch(m_Action)
 		{
-			case EAction::Set: Scenario()->SetGroupLives(m_Value); break;
-			case EAction::Add: Scenario()->AddGroupLives(m_Value); break;
-			case EAction::Subtract: Scenario()->AddGroupLives(-m_Value); break;
+			case EAction::Set: Scenario()->SetLives(m_Value); break;
+			case EAction::Add: Scenario()->AddLives(m_Value); break;
+			case EAction::Subtract: Scenario()->AddLives(-m_Value); break;
 		}
 		Finish();
 	}
@@ -501,11 +498,11 @@ private:
 
 /**
  * @class ScenarioGroupSpawnComponent
- * @brief Sets the group respawn point or resets it.
+ * @brief Sets the respawn point of the participants or resets it.
  *
  * JSON fields: position (vec2), enable_spawn (bool).
  */
-class ScenarioGroupSpawnComponent final : public StepComponent<GroupScenarioBase>
+class ScenarioGroupSpawnComponent final : public PlayerAwareComponent
 {
 	bool m_EnableSpawn {};
 	vec2 m_GroupSpawnPos {};
@@ -525,9 +522,9 @@ private:
 	void OnStartImpl() override
 	{
 		if(m_EnableSpawn)
-			Scenario()->SetGroupSpawnPos(m_GroupSpawnPos);
+			Scenario()->SetSpawnPos(m_GroupSpawnPos);
 		else
-			Scenario()->ResetGroupSpawnPos();
+			Scenario()->ResetSpawnPos();
 
 		Finish();
 	}
@@ -535,7 +532,7 @@ private:
 
 /**
  * @class WorldGroupLivesComponent
- * @brief Sets, adds or subtracts the group lives of a world scenario.
+ * @brief Sets, adds or subtracts the lives under the legacy world name.
  *
  * Same behaviour as set_group_lives, registered under the legacy name that the world
  * blueprints in server_data already use. The JSON contract is unchanged.
@@ -552,9 +549,12 @@ public:
 
 /**
  * @class DungeonCompleteComponent
- * @brief Finishes the dungeon run (the mode awards the group).
+ * @brief Completes the scenario under the legacy dungeon name.
+ *
+ * The scenario decides what "completed" means: the dungeon kind finishes the run and awards
+ * the group, any other kind just ends. Same code, every scenario kind.
  */
-class DungeonCompleteComponent final : public StepComponent<CDungeonScenario>
+class DungeonCompleteComponent final : public PlayerAwareComponent
 {
 public:
 	explicit DungeonCompleteComponent(const nlohmann::json& j)
@@ -568,26 +568,28 @@ public:
 private:
 	void OnStartImpl() override
 	{
-		if(auto* pController = dynamic_cast<CGameControllerDungeon*>(GS()->m_pController))
-			pController->FinishDungeon();
-
+		Scenario()->CompleteScenario();
 		Finish();
 	}
 };
 
 /**
  * @class WorldCompleteComponent
- * @brief Ends the world scenario and hands out the rewards configured by the world context.
+ * @brief Ends the scenario, plays the completion sound and hands out the rewards.
+ *
+ * Rewards come from the context that started the scenario (see ScenarioBase::RewardEntry),
+ * so a scenario without rewards completes without them. Works in every scenario kind: the
+ * scenario itself decides what completing means.
  *
  * JSON fields: successful (bool, default true).
  */
-class WorldCompleteComponent final : public StepComponent<CWorldScenario>
+class WorldCompleteComponent final : public PlayerAwareComponent
 {
 	bool m_Successful {};
 
 	void GiveRewards(CPlayer* pPlayer) const
 	{
-		for(const auto& Reward : Scenario()->GetContextRewards())
+		for(const auto& Reward : Scenario()->GetCompletionRewards())
 		{
 			auto* pItem = pPlayer->GetItem(Reward.m_ItemID);
 			if(!pItem || random_float(100.0f) > Reward.m_Chance)
@@ -612,18 +614,15 @@ private:
 	void OnStartImpl() override
 	{
 		const int SoundId = m_Successful ? SOUND_GAME_DONE : SOUND_GAME_WANTED;
-		Scenario()->ForEachClientID([this, SoundId](int ClientID)
+		ForEachScenarioPlayer([this, SoundId](CPlayer* pPlayer)
 		{
-			auto* pPlayer = GS()->GetPlayer(ClientID);
-			if(!pPlayer)
-				return;
+			GS()->CreatePlayerSound(pPlayer->GetCID(), SoundId);
 
-			GS()->CreatePlayerSound(ClientID, SoundId);
 			if(m_Successful)
 				GiveRewards(pPlayer);
 		});
 
-		m_NextStepId = END_SCENARIO_STEP_ID;
+		Scenario()->CompleteScenario();
 		Finish();
 	}
 };

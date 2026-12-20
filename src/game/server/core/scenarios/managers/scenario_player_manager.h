@@ -77,6 +77,15 @@ public:
 
 	bool IsActive(int ClientID, int ScenarioID) const noexcept;
 	bool HasActiveScenarios(int ClientID) const noexcept;
+
+	/**
+	 * @brief Scenario the client is running right now (a tutorial, a quest scene).
+	 *
+	 * Used by the shared game code that has to know the scenario of one player: the respawn
+	 * point and the interaction flags of a tutorial work exactly like the ones of a dungeon,
+	 * only the participant set differs.
+	 */
+	ScenarioBase* GetActiveScenarioByPlayer(int ClientID) const;
 	void RemoveClient(int ClientID) { StopAll(ClientID); }
 
 private:

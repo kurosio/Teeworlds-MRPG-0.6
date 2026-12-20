@@ -6,8 +6,11 @@
 #include <scenarios/base/scenario_doors.h>
 #include <scenarios/base/scenario_step.h>
 
+#include <algorithm>
 #include <functional>
 #include <map>
+#include <optional>
+#include <utility>
 #include <vector>
 
 class CGS;
@@ -40,6 +43,25 @@ class CPlayer;
  */
 class ScenarioBase
 {
+public:
+	//! Interaction rules the participants have to follow while the scenario runs.
+	enum ScenarioFlags
+	{
+		SCENARIOFLAG_NONE = 0,
+		SCENARIOFLAG_DISABLE_GROUP_DAMAGE = 1 << 0,
+		SCENARIOFLAG_DISABLE_GROUP_COLLISION = 1 << 1,
+		SCENARIOFLAG_DISABLE_GROUP_HOOKING = 1 << 2,
+		SCENARIOFLAG_DISABLE_GROUP_PVP = 1 << 3,
+	};
+
+	//! One item granted by the completion components (the manager fills this from the context).
+	struct RewardEntry
+	{
+		int m_ItemID {};
+		int m_Value {};
+		float m_Chance {};
+	};
+
 private:
 	CGS* m_pGS {};
 	//! Id of this scenario inside its manager, set by Bind() (0 when not registered).
@@ -52,6 +74,14 @@ private:
 	//! Doors of the scenario, keyed by the blueprint key; they outlive the step that created them.
 	ScenarioDoors m_vDoors;
 
+	// --- state every scenario kind shares (a step component may read/write all of it) ---
+	int m_Lives {};
+	int m_ScenarioFlags {};
+	std::optional<vec2> m_SpawnPos {};
+	std::vector<RewardEntry> m_vRewards {};
+	//! Set by CompleteScenario(), consumed by Tick(): the scenario ends as completed.
+	bool m_CompleteRequested {};
+
 protected:
 	// --- hooks for the scenario kinds --------------------------------------------------
 
@@ -59,6 +89,8 @@ protected:
 	virtual void OnSetupScenario() { }
 	virtual void OnScenarioStart() { }
 	virtual void OnScenarioEnd() { }
+	//! Runs when a component completes the scenario (dungeon: the mode awards the group).
+	virtual void OnScenarioComplete() { }
 	//! The scenario cannot continue while a participant is between lives (default: never).
 	virtual bool OnPauseConditions() { return false; }
 	//! The scenario has nobody left to run for (default: never).
@@ -121,6 +153,36 @@ public:
 	//! Removes the door created under the key; does nothing when there is none.
 	bool RemoveDoor(std::string_view Key);
 	bool HasDoor(std::string_view Key) const { return m_vDoors.Has(Key); }
+
+	// --- scenario state: the same for a single player, a group and a world ---------------
+
+	//! Lives left to the participants; the owning mode spends one per death.
+	int GetLives() const { return m_Lives; }
+	void SetLives(int Lives) { m_Lives = std::max(0, Lives); }
+	void AddLives(int Lives) { SetLives(m_Lives + Lives); }
+	//! Spends one life. False when there was none left, so the caller decides what happens.
+	bool ConsumeLife();
+
+	int GetScenarioFlags() const { return m_ScenarioFlags; }
+	void SetScenarioFlags(int Flags) { m_ScenarioFlags = Flags; }
+	bool HasScenarioFlag(ScenarioFlags Flag) const { return (m_ScenarioFlags & Flag) != 0; }
+
+	//! Respawn point of the participants; overrides the world spawn while it is set.
+	void SetSpawnPos(vec2 Position) { m_SpawnPos = Position; }
+	std::optional<vec2> GetSpawnPos() const { return m_SpawnPos; }
+	void ResetSpawnPos() { m_SpawnPos.reset(); }
+
+	void SetCompletionRewards(std::vector<RewardEntry> vRewards) { m_vRewards = std::move(vRewards); }
+	const std::vector<RewardEntry>& GetCompletionRewards() const { return m_vRewards; }
+
+	/**
+	 * @brief Ends the scenario as completed, on this tick.
+	 *
+	 * The kind hook OnScenarioComplete() runs first (the dungeon mode awards the group), then
+	 * the current step ends and the scenario stops, so a completion component does not have to
+	 * know how its scenario is torn down.
+	 */
+	void CompleteScenario();
 
 	// --- shared server access ----------------------------------------------------------
 

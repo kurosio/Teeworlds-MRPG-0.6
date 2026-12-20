@@ -726,11 +726,11 @@ bool CPlayerItem::StartEmbeddedScenario(ScenarioBlock Block)
 	// apply rewards
 	if(const auto pScenario = std::dynamic_pointer_cast<CWorldScenario>(GS()->ScenarioWorldManager()->GetActiveScenario()))
 	{
-		std::vector<CWorldScenario::RewardEntry> vRewards;
+		std::vector<ScenarioBase::RewardEntry> vRewards;
 		vRewards.reserve(UseData->vRewards.size());
 		for(const auto& Reward : UseData->vRewards)
 			vRewards.push_back({ Reward.ItemID, Reward.Value, Reward.Chance });
-		pScenario->SetContextRewards(vRewards);
+		pScenario->SetCompletionRewards(vRewards);
 	}
 
 	return true;

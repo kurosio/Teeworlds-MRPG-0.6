@@ -21,11 +21,13 @@
 
 /**
  * @class PlayerAwareComponent
- * @brief Base of the components that work with the participants of any scenario kind.
+ * @brief Base of every scenario component: scenario access plus the participants of the run.
  *
- * Derive from this class when the component makes sense for a tutorial, a dungeon and a
- * world alike (messages, objectives, conditions). The scenario answers who participates, so
- * the component never asks which kind it is running in.
+ * Every component derives from this class, in every scenario kind — the type of the scenario
+ * is never part of a component's type, the scenario answers everything kind specific itself
+ * (participants, doors, lives, flags, completion). The helpers below are the only way a
+ * component should reach the players: the scenario decides who participates, so the same
+ * component serves a tutorial, a dungeon and a world.
  *
  * @code
  * class ScenarioWaitComponent final : public PlayerAwareComponent
@@ -39,7 +41,7 @@
  * neither builds a player vector nor pays the std::function indirection. Use GetPlayers()
  * only when the list itself is needed (counting, std::all_of / std::any_of).
  */
-class PlayerAwareComponent : public StepComponent<ScenarioBase>
+class PlayerAwareComponent : public StepComponent
 {
 protected:
 	//! Participants as a list. Allocates; prefer ForEachScenarioPlayer() in per-tick code.

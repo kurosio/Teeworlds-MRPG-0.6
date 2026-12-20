@@ -12,6 +12,7 @@
 #include "projectile.h"
 
 #include <game/server/core/scenarios/managers/scenario_group_manager.h>
+#include <game/server/core/scenarios/managers/scenario_player_manager.h>
 #include <game/server/core/scenarios/managers/scenario_world_manager.h>
 
 #include <game/server/core/components/bots/bot_data.h>
@@ -31,8 +32,13 @@
 
 MACRO_ALLOC_POOL_ID_IMPL(CCharacter, MAX_CLIENTS* ENGINE_MAX_WORLDS + MAX_CLIENTS)
 
-static bool HasScenarioFlagForPlayer(const CGS* pGS, int ClientID, GroupScenarioBase::ScenarioFlags Flag)
+static bool HasScenarioFlagForPlayer(const CGS* pGS, int ClientID, ScenarioBase::ScenarioFlags Flag)
 {
+	// every scenario kind keeps its own flags; the player answers first because a tutorial
+	// runs next to a group and a world scenario of the same client
+	if(const auto pPlayerScenario = pGS->ScenarioPlayerManager()->GetActiveScenarioByPlayer(ClientID); pPlayerScenario && pPlayerScenario->HasScenarioFlag(Flag))
+		return true;
+
 	if(const auto pGroupScenario = pGS->ScenarioGroupManager()->GetActiveScenarioByPlayer(ClientID); pGroupScenario && pGroupScenario->HasScenarioFlag(Flag))
 		return true;
 
@@ -1731,11 +1737,11 @@ void CCharacter::HandleSafeFlags()
 	m_Core.m_DamageDisabled = false;
 
 	// apply scenario flags (group/world)
-	if(HasScenarioFlagForPlayer(GS(), m_ClientID, GroupScenarioBase::SCENARIOFLAG_DISABLE_GROUP_COLLISION))
+	if(HasScenarioFlagForPlayer(GS(), m_ClientID, ScenarioBase::SCENARIOFLAG_DISABLE_GROUP_COLLISION))
 		m_Core.m_CollisionDisabled = true;
-	if(HasScenarioFlagForPlayer(GS(), m_ClientID, GroupScenarioBase::SCENARIOFLAG_DISABLE_GROUP_HOOKING))
+	if(HasScenarioFlagForPlayer(GS(), m_ClientID, ScenarioBase::SCENARIOFLAG_DISABLE_GROUP_HOOKING))
 		m_Core.m_HookHitDisabled = true;
-	if(HasScenarioFlagForPlayer(GS(), m_ClientID, GroupScenarioBase::SCENARIOFLAG_DISABLE_GROUP_DAMAGE))
+	if(HasScenarioFlagForPlayer(GS(), m_ClientID, ScenarioBase::SCENARIOFLAG_DISABLE_GROUP_DAMAGE))
 		m_Core.m_DamageDisabled = true;
 
 	// set full safe for collision flag safe
@@ -1904,7 +1910,7 @@ bool CCharacter::IsAllowedPVP(int FromCID) const
 				if(pToScenario)
 				{
 					auto pFromScenario = GS()->ScenarioGroupManager()->GetActiveScenarioByPlayer(FromCID);
-					if(pToScenario == pFromScenario && pToScenario->HasScenarioFlag(GroupScenarioBase::SCENARIOFLAG_DISABLE_GROUP_PVP))
+					if(pToScenario == pFromScenario && pToScenario->HasScenarioFlag(ScenarioBase::SCENARIOFLAG_DISABLE_GROUP_PVP))
 						return false;
 				}
 
@@ -1912,7 +1918,7 @@ bool CCharacter::IsAllowedPVP(int FromCID) const
 				if(pToWorldScenario)
 				{
 					auto pFromWorldScenario = GS()->ScenarioWorldManager()->GetActiveScenarioByPlayer(FromCID);
-					if(pToWorldScenario == pFromWorldScenario && pToWorldScenario->HasScenarioFlag(GroupScenarioBase::SCENARIOFLAG_DISABLE_GROUP_PVP))
+					if(pToWorldScenario == pFromWorldScenario && pToWorldScenario->HasScenarioFlag(ScenarioBase::SCENARIOFLAG_DISABLE_GROUP_PVP))
 						return false;
 				}
 

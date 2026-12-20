@@ -17,6 +17,9 @@
  *  - objectives.h  owns a goal in the world: universal_shootmarkers, universal_pick_item_task,
  *                  defeat_mobs, dungeon_activate_point
  *
+ * Every component works in every scenario kind: a `type` is never bound to a scenario class,
+ * so the same blueprint entry serves a tutorial, a dungeon and a world (see base.h).
+ *
  * Adding a component is three steps: write the class in the header of its kind, give it a
  * `static constexpr std::string_view Name` (the JSON `type` the editor writes), and add one
  * line to default.cpp. No list of components is kept anywhere else.

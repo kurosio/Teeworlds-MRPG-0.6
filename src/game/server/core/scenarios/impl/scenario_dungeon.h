@@ -18,6 +18,8 @@ public:
 
 protected:
 	void OnSetupScenario() override;
+	//! "Completed" means finished for the dungeon mode: it stops the run and awards the group.
+	void OnScenarioComplete() override;
 };
 
 #endif

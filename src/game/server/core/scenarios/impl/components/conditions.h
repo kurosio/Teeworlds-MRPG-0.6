@@ -648,22 +648,20 @@ private:
 
 /**
  * @class UniversalConditionItemComponent
- * @brief Waits until the scenario player owns a required amount of an item.
+ * @brief Waits until every participant owns a required amount of an item.
+ *
+ * For a single player that is exactly "the player has the item"; in a dungeon or a world the
+ * same component waits for the whole group, so the blueprint does not care which kind it runs
+ * in. With `remove` the items are taken from the participants that have them.
  *
  * JSON fields: item_id (int), required (int), remove (bool), show_progress (bool).
  */
-class UniversalConditionItemComponent final : public StepComponent<PlayerScenarioBase>
+class UniversalConditionItemComponent final : public PlayerAwareComponent
 {
 	int m_ItemID { -1 };
 	int m_Required {};
 	bool m_Remove {};
 	bool m_ShowProgress {};
-
-	void AnnounceProgress(const CItem* pItem) const
-	{
-		GS()->Broadcast(Scenario()->GetClientID(), BroadcastPriority::GameBasicStats, Server()->TickSpeed(),
-			"Objective: to get {} ({} of {}).", pItem->Info()->GetName(), pItem->GetValue(), m_Required);
-	}
 
 public:
 	explicit UniversalConditionItemComponent(const nlohmann::json& j)
@@ -682,22 +680,44 @@ public:
 private:
 	void OnActiveImpl() override
 	{
-		auto* pPlayer = Scenario()->GetPlayer();
-		if(!pPlayer || m_ItemID < 0)
+		if(m_ItemID < 0)
 			return;
 
-		auto* pItem = pPlayer->GetItem(m_ItemID);
-		if(!pItem)
-			return;
+		const bool ShowProgress = m_ShowProgress && Scenario()->IsSecondBoundary();
+		bool AnyParticipant = false;
+		bool EveryParticipantReady = true;
 
-		if(m_ShowProgress && Scenario()->IsSecondBoundary())
-			AnnounceProgress(pItem);
+		ForEachScenarioPlayer([this, ShowProgress, &AnyParticipant, &EveryParticipantReady](CPlayer* pPlayer)
+		{
+			AnyParticipant = true;
 
-		if(pItem->GetValue() < m_Required)
+			const auto* pItem = pPlayer->GetItem(m_ItemID);
+			if(!pItem)
+			{
+				EveryParticipantReady = false;
+				return;
+			}
+
+			if(ShowProgress)
+			{
+				GS()->Broadcast(pPlayer->GetCID(), BroadcastPriority::GameBasicStats, Server()->TickSpeed(),
+					"Objective: to get {} ({} of {}).", pItem->Info()->GetName(), pItem->GetValue(), m_Required);
+			}
+
+			if(pItem->GetValue() < m_Required)
+				EveryParticipantReady = false;
+		});
+
+		// nobody to check yet: the step must not complete on an empty participant set
+		if(!AnyParticipant || !EveryParticipantReady)
 			return;
 
 		if(m_Remove)
-			pItem->Remove(m_Required);
+			ForEachScenarioPlayer([this](CPlayer* pPlayer)
+			{
+				if(auto* pItem = pPlayer->GetItem(m_ItemID))
+					pItem->Remove(m_Required);
+			});
 
 		Finish();
 	}

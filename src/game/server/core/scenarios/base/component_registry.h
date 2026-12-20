@@ -74,9 +74,8 @@ public:
 	/**
 	 * @brief Creates the component for one entry of a step's `components` array.
 	 *
-	 * @return nullptr for an unknown type and for a component that does not accept the
-	 *         scenario kind: both are logged, the step simply runs without that component.
-	 *         A blueprint must never be able to take the server down.
+	 * @return nullptr for an unknown type (logged): the step simply runs without that
+	 *         component. A blueprint must never be able to take the server down.
 	 */
 	std::unique_ptr<IStepComponent> Create(std::string_view Name, const nlohmann::json& ComponentJson, ScenarioBase* pScenario) const
 	{
@@ -88,15 +87,8 @@ public:
 		}
 
 		std::unique_ptr<IStepComponent> pComponent = It->second(ComponentJson);
-		if(!pComponent)
-			return nullptr;
-
-		pComponent->AttachTo(pScenario);
-		if(!pComponent->SupportsScenario())
-		{
-			dbg_msg("scenario", "component '%s' does not support this scenario kind and is ignored", std::string(Name).c_str());
-			return nullptr;
-		}
+		if(pComponent)
+			pComponent->AttachTo(pScenario);
 
 		return pComponent;
 	}
