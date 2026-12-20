@@ -3,40 +3,28 @@
 
 /**
  * @file default.h
- * @brief Umbrella header for the scenario-kind independent step components.
+ * @brief Umbrella header of the step components: include it and every JSON `type` works.
  *
- * The components used to live in this single file; they are now grouped by concern, one
- * header each, so a reader can find the behaviour of a JSON component without scrolling
- * through unrelated ones. Include this header to register/serve all of them at once
- * (scenario_dungeon.cpp, scenario_world.cpp, scenario_universal.cpp do exactly that).
+ * Four headers, organised by *kind* of component — not one file per component:
  *
- * Layout:
- *  - player_aware.h     PlayerAwareComponent mixin (participants of any scenario kind)
- *  - condition_branch.h ConditionBranchComponent mixin (pass_step_id / timeout / fail_step_id)
- *  - presentation.h     message, follow_camera, wait, emote
- *  - player_actions.h   teleport, moving_disable, restore_resources
- *  - conditions.h       dynamic_condition, condition_movement
- *  - quests.h           quest_action, quest_condition
- *  - logic.h            branch_random, use_chat_code
- *  - combat.h           defeat_mobs
- *  - doors.h            universal_door_control (+ the legacy dungeon_door_control name)
- *  - group.h            set_group_flags, set_group_lives, set_group_spawn
- *  - objectives.h       universal_shootmarkers, universal_pick_item_task
- *  - universal.h        universal_condition_item
- *  - dungeon.h          dungeon_activate_point, dungeon_complete
- *  - world.h            world_group_lives, world_complete
+ *  - base.h        the bases a component derives from (no JSON types)
+ *  - actions.h     acts and is done: message, emote, follow_camera, teleport, moving_disable,
+ *                  restore_resources, quest_action, universal_door_control,
+ *                  dungeon_door_control, set_group_flags, set_group_lives, set_group_spawn,
+ *                  world_group_lives, dungeon_complete, world_complete
+ *  - conditions.h  waits and decides: wait, dynamic_condition, condition_movement,
+ *                  quest_condition, branch_random, use_chat_code, universal_condition_item
+ *  - objectives.h  owns a goal in the world: universal_shootmarkers, universal_pick_item_task,
+ *                  defeat_mobs, dungeon_activate_point
+ *
+ * Adding a component is three steps: write the class in the header of its kind, give it a
+ * `static constexpr std::string_view Name` (the JSON `type` the editor writes), and add one
+ * line to default.cpp. No list of components is kept anywhere else.
  */
 
-#include "combat.h"
-#include "condition_branch.h"
+#include "actions.h"
+#include "base.h"
 #include "conditions.h"
-#include "doors.h"
-#include "group.h"
-#include "logic.h"
 #include "objectives.h"
-#include "player_actions.h"
-#include "player_aware.h"
-#include "presentation.h"
-#include "quests.h"
 
 #endif

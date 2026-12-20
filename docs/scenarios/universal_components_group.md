@@ -41,21 +41,11 @@ scenarios/
     item_pickup_objective.h/.cpp  (новое) CItemPickupObjective: дропы одного шага
   impl/
     components/
-      player_aware.h              тонкий миксин над сценарием (участники любого вида)
-      condition_branch.h          (вынесено из default.h) миксин pass_step_id/timeout/fail_step_id
-      presentation.h              message, follow_camera, wait, emote
-      player_actions.h            teleport, moving_disable, restore_resources
-      conditions.h                dynamic_condition, condition_movement
-      quests.h                    quest_action, quest_condition
-      logic.h                     branch_random, use_chat_code
-      combat.h                    defeat_mobs
-      group.h                     set_group_flags, set_group_lives, set_group_spawn
-      objectives.h/.cpp           universal_shootmarkers + universal_pick_item_task
-      doors.h/.cpp                universal_door_control (+ dungeon_door_control тем же классом)
-      universal.h/.cpp            universal_condition_item
-      dungeon.h/.cpp              dungeon_activate_point, dungeon_complete
-      world.h/.cpp                world_group_lives, world_complete
-      default.h/.cpp              умбрелла-заголовок + регистрация общих компонентов
+      base.h                      базы компонентов: PlayerAwareComponent, ConditionBranchComponent
+      actions.h                   «сделал и готово»: сообщения, действия игрока, двери, группы
+      conditions.h                «ждёт»: таймеры, условия, гейты (чат, предметы, случайная ветка)
+      objectives.h                цель в мире: мишени, дропы, волны мобов, точка активации
+      default.h/.cpp              умбрелла-заголовок + единственный список регистрации
     scenario_universal.h/.cpp     blueprint одиночного сценария, своих сущностей нет
     scenario_dungeon.h/.cpp       blueprint подземелья, своих сущностей нет
     scenario_world.h/.cpp         только механика мира: жизни группы, награды, шаги
@@ -201,47 +191,60 @@ JSON шага остаётся прежним:
 ## 6. Полная раскладка компонентов (рефакторинг всех компонентов)
 
 `default.h` был файлом на 1276 строк, в котором лежали 17 компонентов, миксин ветвления и
-групповые настройки. Теперь каждый компонент лежит в заголовке своей темы, а `default.h`
-остался умбреллой: он подключает тему-заголовки и больше ничего не объявляет.
+групповые настройки. Раскладка «по одному файлу на тему» (14 заголовков и 6 `.cpp` на 26
+компонентов) оказалась мелкой: чтобы найти компонент, приходилось помнить его тему, а новый
+компонент каждый раз заводил ещё один файл и ещё одну строку регистрации.
 
-Правило раскладки:
+Теперь компоненты разложены **по виду** компонента, а не по одному на файл — четыре
+заголовка и один список регистрации:
 
+| Файл | Вид компонента | Признак |
+| --- | --- | --- |
+| `base.h` | базы | не JSON-тип: `PlayerAwareComponent`, `ConditionBranchComponent` |
+| `actions.h` | действие | делает своё дело в первом хуке и зовёт `Finish()` |
+| `conditions.h` | ожидание | держит шаг, пока условие не выполнено; решает, когда/куда шаг пойдёт |
+| `objectives.h` | цель | создаёт объект в мире (мишени, дропы, мобы, точка), ведёт прогресс, убирает за собой |
+
+Правила, по которым это работает:
+
+- **вид важнее темы**: `quest_action` и `quest_condition` лежат в разных файлах, потому что
+  один делает, а другой ждёт; `defeat_mobs` лежит с мишенями, потому что заводит сущности;
 - **`Scenario*Component`** — общий компонент, работает в любом виде сценария
   (в его основе `PlayerAwareComponent`, который спрашивает участников у сценария);
 - **`Universal*` / `Dungeon*` / `World*`** — компонент, которому нужен конкретный класс
   сценария; он честно типизирован через `StepComponent<TScenario>` и получает отказ
   реестра (с логом) в неподходящем сценарии;
-- **миксины** (`player_aware.h`, `condition_branch.h`) не регистрируются и не являются
-  компонентами — это только общий код для наследников.
+- **базы** (`base.h`) не регистрируются и не являются компонентами — это только общий код
+  для наследников.
 
 | JSON `type` | Заголовок | Класс | База |
 | --- | --- | --- | --- |
-| `message` | `presentation.h` | `ScenarioMessageComponent` | `PlayerAwareComponent` |
-| `follow_camera` | `presentation.h` | `ScenarioFollowCameraComponent` | `PlayerAwareComponent` |
-| `wait` | `presentation.h` | `ScenarioWaitComponent` | `PlayerAwareComponent` |
-| `emote` | `presentation.h` | `ScenarioEmoteComponent` | `PlayerAwareComponent` |
-| `teleport` | `player_actions.h` | `ScenarioTeleportComponent` | `PlayerAwareComponent` |
-| `moving_disable` | `player_actions.h` | `ScenarioMovingDisableComponent` | `PlayerAwareComponent` |
-| `restore_resources` | `player_actions.h` | `ScenarioRestoreResourcesComponent` | `PlayerAwareComponent` |
+| `message` | `actions.h` | `ScenarioMessageComponent` | `PlayerAwareComponent` |
+| `follow_camera` | `actions.h` | `ScenarioFollowCameraComponent` | `PlayerAwareComponent` |
+| `wait` | `conditions.h` | `ScenarioWaitComponent` | `PlayerAwareComponent` |
+| `emote` | `actions.h` | `ScenarioEmoteComponent` | `PlayerAwareComponent` |
+| `teleport` | `actions.h` | `ScenarioTeleportComponent` | `PlayerAwareComponent` |
+| `moving_disable` | `actions.h` | `ScenarioMovingDisableComponent` | `PlayerAwareComponent` |
+| `restore_resources` | `actions.h` | `ScenarioRestoreResourcesComponent` | `PlayerAwareComponent` |
 | `dynamic_condition` | `conditions.h` | `ScenarioDynamicConditionComponent` | `ConditionBranchComponent` |
 | `condition_movement` | `conditions.h` | `ScenarioMovementConditionComponent` | `ConditionBranchComponent` |
-| `quest_action` | `quests.h` | `ScenarioQuestActionComponent` | `PlayerAwareComponent` |
-| `quest_condition` | `quests.h` | `ScenarioQuestConditionComponent` | `ConditionBranchComponent` |
-| `branch_random` | `logic.h` | `ScenarioBranchRandomComponent` | `PlayerAwareComponent` |
-| `use_chat_code` | `logic.h` | `ScenarioUseChatComponent` | `PlayerAwareComponent` |
-| `defeat_mobs` | `combat.h` | `ScenarioDefeatMobsComponent` | `PlayerAwareComponent` |
-| `set_group_flags` | `group.h` | `ScenarioGroupFlagsComponent` | `StepComponent<GroupScenarioBase>` |
-| `set_group_lives` | `group.h` | `ScenarioGroupLivesComponent` | `StepComponent<GroupScenarioBase>` |
-| `set_group_spawn` | `group.h` | `ScenarioGroupSpawnComponent` | `StepComponent<GroupScenarioBase>` |
+| `quest_action` | `actions.h` | `ScenarioQuestActionComponent` | `PlayerAwareComponent` |
+| `quest_condition` | `conditions.h` | `ScenarioQuestConditionComponent` | `ConditionBranchComponent` |
+| `branch_random` | `conditions.h` | `ScenarioBranchRandomComponent` | `PlayerAwareComponent` |
+| `use_chat_code` | `conditions.h` | `ScenarioUseChatComponent` | `PlayerAwareComponent` |
+| `defeat_mobs` | `objectives.h` | `ScenarioDefeatMobsComponent` | `PlayerAwareComponent` |
+| `set_group_flags` | `actions.h` | `ScenarioGroupFlagsComponent` | `StepComponent<GroupScenarioBase>` |
+| `set_group_lives` | `actions.h` | `ScenarioGroupLivesComponent` | `StepComponent<GroupScenarioBase>` |
+| `set_group_spawn` | `actions.h` | `ScenarioGroupSpawnComponent` | `StepComponent<GroupScenarioBase>` |
 | `universal_shootmarkers` | `objectives.h` | `ScenarioShootmarkersComponent` | `PlayerAwareComponent` |
 | `universal_pick_item_task` | `objectives.h` | `ScenarioPickItemTaskComponent` | `PlayerAwareComponent` |
-| `universal_door_control` | `doors.h` | `ScenarioDoorComponent` | `PlayerAwareComponent` |
-| `universal_condition_item` | `universal.h` | `UniversalConditionItemComponent` | `StepComponent<PlayerScenarioBase>` |
-| `dungeon_door_control` | `doors.h` | `DungeonDoorControlComponent` (наследник `ScenarioDoorComponent`) | `PlayerAwareComponent` |
-| `dungeon_activate_point` | `dungeon.h` | `DungeonActivatePointComponent` | `PlayerAwareComponent` |
-| `dungeon_complete` | `dungeon.h` | `DungeonCompleteComponent` | `StepComponent<CDungeonScenario>` |
-| `world_group_lives` | `world.h` | `WorldGroupLivesComponent` | `ScenarioGroupLivesComponent` |
-| `world_complete` | `world.h` | `WorldCompleteComponent` | `StepComponent<CWorldScenario>` |
+| `universal_door_control` | `actions.h` | `ScenarioDoorComponent` | `PlayerAwareComponent` |
+| `universal_condition_item` | `conditions.h` | `UniversalConditionItemComponent` | `StepComponent<PlayerScenarioBase>` |
+| `dungeon_door_control` | `actions.h` | `DungeonDoorControlComponent` (наследник `ScenarioDoorComponent`) | `PlayerAwareComponent` |
+| `dungeon_activate_point` | `objectives.h` | `DungeonActivatePointComponent` | `PlayerAwareComponent` |
+| `dungeon_complete` | `actions.h` | `DungeonCompleteComponent` | `StepComponent<CDungeonScenario>` |
+| `world_group_lives` | `actions.h` | `WorldGroupLivesComponent` | `ScenarioGroupLivesComponent` |
+| `world_complete` | `actions.h` | `WorldCompleteComponent` | `StepComponent<CWorldScenario>` |
 
 Имена JSON не изменились ни у одного компонента: набор из 26 значений `static constexpr std::string_view Name`
 совпадает с прежним (сверено диффом списков имён с исходной версией).
@@ -586,4 +589,78 @@ grep -rn "ComponentRegistrar<.*Door" src/game/server/core/scenarios
 
 # тайлы снимаются вместе с сущностью
 grep -rn "ClearDoorFromToCollisionAt" src/
+```
+
+## 9. Как добавить новый компонент
+
+Три шага, и ни одного нового файла:
+
+1. **Написать класс** в заголовке своего вида — `actions.h` (делает и завершается),
+   `conditions.h` (ждёт и решает, когда шаг продолжится) или `objectives.h` (заводит объект
+   в мире и ведёт его прогресс). Основа — `PlayerAwareComponent` из `base.h`;
+   если компоненту нужен конкретный вид сценария, это честно видно по базе
+   (`StepComponent<GroupScenarioBase>` и т.п.), а реестр сам откажет чужому сценарию с логом.
+2. **Дать имя** — `static constexpr std::string_view Name = "<json type>"`. Это ровно то,
+   что редактор пишет в blueprint; больше нигде строка не повторяется.
+3. **Добавить строку** в `components/default.cpp` —
+   `template struct ComponentRegistrar<MyComponent>;` в секцию своего заголовка.
+
+Скелет (первый хук решает всё):
+
+```cpp
+/**
+ * @class ScenarioGreetComponent
+ * @brief Says hello to every participant and ends immediately.
+ *
+ * JSON: text (string).
+ */
+class ScenarioGreetComponent final : public PlayerAwareComponent
+{
+	std::string m_Text {};
+
+public:
+	explicit ScenarioGreetComponent(const nlohmann::json& j)
+	{
+		InitCommonFields(j);              // next_step_id / timeout из blueprint
+		m_Text = j.value("text", "");
+	}
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "greet";
+
+private:
+	void OnStartImpl() override
+	{
+		ForEachScenarioPlayer([this](CPlayer* pPlayer) { GS()->Chat(pPlayer->GetCID(), m_Text.c_str()); });
+		Finish();
+	}
+};
+```
+
+Что выбрать по hooks:
+
+| Хук | Когда использовать |
+| --- | --- |
+| `OnStartImpl` | эффект нужен один раз, в начале шага (сообщение, телепорт, дверь, флаг) |
+| `OnActiveImpl` | нужно ждать/следить каждый тик (условия, цели, камера, «пока предмет не собран») |
+| `OnEndImpl` | нужно убрать за собой (снять камеру, отписать листенер, снести сущности) |
+
+Правила, которые не стоит нарушать:
+
+- `Finish()` вызывается **один раз** и только там, где шаг действительно готов идти дальше;
+- участников берём через `ForEachScenarioPlayer` / `ForEachClientID`, а не через
+  `dynamic_cast` и не через ручной перебор клиентов;
+- сущности, которые компонент создал, он же и убирает (`OnEndImpl` / деструктор):
+  шаг может быть прерван в любой момент;
+- периодические сообщения — по `Scenario()->IsSecondBoundary()`, чтобы не спамить каждый тик;
+- JSON-поля читаются только свои, через `j.value(..., default)`; отсутствие поля не должно
+  ронять сервер.
+
+Проверка после добавления:
+
+```bash
+# имя попало в реестр (26 было, стало 27)
+grep -rh "static constexpr std::string_view Name = " src/game/server/core/scenarios/impl/components/*.h | sort
+# класс зарегистрирован ровно один раз
+grep -rn "ComponentRegistrar<ScenarioGreetComponent>" src/game/server/core/scenarios/impl/components/default.cpp
 ```

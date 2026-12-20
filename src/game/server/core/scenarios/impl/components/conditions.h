@@ -2,19 +2,66 @@
 #define GAME_SERVER_CORE_SCENARIOS_IMPL_COMPONENTS_CONDITIONS_H
 
 #include <scenarios/base/scenario_base.h>
+#include <scenarios/base/scenario_base_player.h>
 
+#include <game/server/core/tools/event_listener.h>
+#include <game/server/gamecontext.h>
 #include <game/server/player.h>
 
-#include "condition_branch.h"
-#include "player_aware.h"
+#include "base.h"
 
 /**
  * @file conditions.h
- * @brief "Gate" components that hold a step until its condition is met.
+ * @brief Components that wait: they watch the players and decide whether the step continues.
  *
- * Both conditions take the participant list on evaluation, so a tick fetches the
- * participants once and reuses the list for the check, the timeout and the progress text.
+ * The step stays active while they are not satisfied; `Finish()` or `m_NextStepId` is the only
+ * thing that moves the scenario forward. Timers, conditions with branches and gates (chat,
+ * items) are all "wait for something" components, so they share this file.
+ *
+ * A component that owns a goal in the world (markers, item drops, mob waves) belongs to
+ * objectives.h; one that acts and ends immediately belongs to actions.h; the bases are in
+ * base.h.
  */
+
+// -------------------------------------------------------
+// Timers
+// -------------------------------------------------------
+
+/**
+ * @class ScenarioWaitComponent
+ * @brief A simple component that pauses a scenario's progression for a specified duration.
+ */
+class ScenarioWaitComponent final : public PlayerAwareComponent
+{
+	int m_Duration {};
+	int64_t m_TargetTick {};
+
+public:
+	explicit ScenarioWaitComponent(const nlohmann::json& j)
+	{
+		InitCommonFields(j);
+		m_Duration = j.value("duration", 0);
+	}
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "wait";
+
+private:
+	void OnStartImpl() override
+	{
+		m_TargetTick = int64_t(Server()->Tick()) + int64_t(Server()->TickSpeed()) * m_Duration;
+	}
+
+	void OnActiveImpl() override
+	{
+		if(m_Duration <= 0 || Server()->Tick() >= m_TargetTick)
+			Finish();
+	}
+};
+
+// -------------------------------------------------------
+// Conditions
+// -------------------------------------------------------
 
 /**
  * @class ScenarioDynamicConditionComponent
@@ -410,6 +457,249 @@ private:
 			AnnounceProgress(vpPlayers);
 
 		TickBranch(vpPlayers);
+	}
+};
+
+/**
+ * @class ScenarioQuestConditionComponent
+ * @brief Waits until a quest reaches a given state for scenario participants.
+ *
+ * JSON fields:
+ * @param quest_id (int), condition (string: accepted/finished/step_finished), step (int), entire_group (bool).
+ *
+ * Dynamic branching (optional): pass_step_id, timeout, fail_step_id.
+ */
+class ScenarioQuestConditionComponent final : public ConditionBranchComponent
+{
+	enum class ECondition { Accepted, Finished, StepFinished };
+
+	int m_QuestID {};
+	int m_Step {};
+	ECondition m_Condition { ECondition::Accepted };
+	bool m_EntireGroup {};
+
+	static ECondition ParseCondition(const std::string& Condition)
+	{
+		if(Condition == "finished")
+			return ECondition::Finished;
+		if(Condition == "step_finished")
+			return ECondition::StepFinished;
+		return ECondition::Accepted;
+	}
+
+	bool CheckQuest(CPlayer* pPlayer) const
+	{
+		const auto* pQuest = pPlayer ? pPlayer->GetQuest(m_QuestID) : nullptr;
+		if(!pQuest)
+			return false;
+
+		switch(m_Condition)
+		{
+			case ECondition::Accepted: return pQuest->IsAccepted();
+			case ECondition::Finished: return pQuest->IsCompleted();
+			case ECondition::StepFinished: return pQuest->GetStepPos() > m_Step;
+		}
+
+		return false;
+	}
+
+public:
+	explicit ScenarioQuestConditionComponent(const nlohmann::json& j)
+	{
+		InitCommonFields(j);
+		InitBranchFields(j);
+		m_QuestID = j.value("quest_id", -1);
+		m_Step = j.value("step", -1);
+		m_EntireGroup = j.value("entire_group", false);
+		m_Condition = ParseCondition(j.value("condition", "accepted"));
+	}
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "quest_condition";
+
+protected:
+	bool EvaluateCondition(const std::vector<CPlayer*>& vpPlayers) const override
+	{
+		if(m_QuestID <= 0 || vpPlayers.empty())
+			return false;
+
+		auto IsConditionComplete = [this](CPlayer* pPlayer)
+		{
+			return CheckQuest(pPlayer);
+		};
+
+		return m_EntireGroup
+			? std::all_of(vpPlayers.begin(), vpPlayers.end(), IsConditionComplete)
+			: std::any_of(vpPlayers.begin(), vpPlayers.end(), IsConditionComplete);
+	}
+
+private:
+	void OnStartImpl() override
+	{
+		StartBranchTimer();
+	}
+
+	void OnActiveImpl() override
+	{
+		TickBranch(GetPlayers());
+	}
+};
+
+// -------------------------------------------------------
+// Gates
+// -------------------------------------------------------
+
+/**
+ * @class ScenarioBranchRandomComponent
+ * @brief Random branch node (blueprint-style branch with chance).
+ *
+ * JSON fields:
+ * @param chance_percent (int): chance [0..100] to take true_step_id.
+ * @param true_step_id (string): step id when random check passes.
+ * @param false_step_id (string): step id when random check fails.
+ */
+class ScenarioBranchRandomComponent final : public PlayerAwareComponent
+{
+	int m_ChancePercent {};
+	StepId m_TrueStepId {};
+	StepId m_FalseStepId {};
+
+public:
+	explicit ScenarioBranchRandomComponent(const nlohmann::json& j)
+	{
+		InitCommonFields(j);
+		m_ChancePercent = clamp(j.value("chance_percent", 50), 0, 100);
+		m_TrueStepId = j.value("true_step_id", StepId {});
+		m_FalseStepId = j.value("false_step_id", StepId {});
+	}
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "branch_random";
+
+private:
+	void OnStartImpl() override
+	{
+		// one roll of the shared RNG instead of a modulo of rand()
+		const bool Passed = random_float(100.0f) < static_cast<float>(m_ChancePercent);
+		m_NextStepId = Passed ? m_TrueStepId : m_FalseStepId;
+		Finish();
+	}
+};
+
+/**
+ * @class ScenarioUseChatComponent
+ * @brief A component that requires players to write a specific message in chat to complete the scenario.
+ *
+ * JSON fields:
+ * @param code (string): the exact chat message to write.
+ * @param hidden (bool): do not show the objective in the broadcast (default true).
+ */
+class ScenarioUseChatComponent final : public PlayerAwareComponent, public IEventListener
+{
+	ScopedEventListener m_ListenerScope {};
+	std::string m_ChatCode {};
+	bool m_Hidden {};
+
+public:
+	explicit ScenarioUseChatComponent(const nlohmann::json& j)
+	{
+		InitCommonFields(j);
+		m_ChatCode = j.value("code", "");
+		m_Hidden = j.value("hidden", true);
+		m_ListenerScope.Init(this, IEventListener::PlayerChat);
+	}
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "use_chat_code";
+
+private:
+	void OnStartImpl() override
+	{
+		m_ListenerScope.Register();
+	}
+
+	void OnActiveImpl() override
+	{
+		if(m_Hidden || !Scenario()->IsSecondBoundary())
+			return;
+
+		ForEachScenarioPlayer([this](CPlayer* pPlayer)
+		{
+			GS()->Broadcast(pPlayer->GetCID(), BroadcastPriority::GameAlert, Server()->TickSpeed(),
+				"Objective: Write in the chat '{}'", m_ChatCode);
+		});
+	}
+
+	void OnPlayerChat(CPlayer* pFrom, const char* pMessage) override
+	{
+		if(!pFrom || std::string_view(pMessage) != m_ChatCode)
+			return;
+
+		// the author has to be a participant: no player list is built for that check
+		if(Scenario()->IsParticipant(pFrom->GetCID()))
+			Finish();
+	}
+
+	void OnEndImpl() override
+	{
+		m_ListenerScope.Unregister();
+	}
+};
+
+/**
+ * @class UniversalConditionItemComponent
+ * @brief Waits until the scenario player owns a required amount of an item.
+ *
+ * JSON fields: item_id (int), required (int), remove (bool), show_progress (bool).
+ */
+class UniversalConditionItemComponent final : public StepComponent<PlayerScenarioBase>
+{
+	int m_ItemID { -1 };
+	int m_Required {};
+	bool m_Remove {};
+	bool m_ShowProgress {};
+
+	void AnnounceProgress(const CItem* pItem) const
+	{
+		GS()->Broadcast(Scenario()->GetClientID(), BroadcastPriority::GameBasicStats, Server()->TickSpeed(),
+			"Objective: to get {} ({} of {}).", pItem->Info()->GetName(), pItem->GetValue(), m_Required);
+	}
+
+public:
+	explicit UniversalConditionItemComponent(const nlohmann::json& j)
+	{
+		InitCommonFields(j);
+		m_ItemID = j.value("item_id", -1);
+		// omitted required means "at least one": zero used to finish the step instantly
+		m_Required = std::max(1, j.value("required", 0));
+		m_Remove = j.value("remove", false);
+		m_ShowProgress = j.value("show_progress", false);
+	}
+
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "universal_condition_item";
+
+private:
+	void OnActiveImpl() override
+	{
+		auto* pPlayer = Scenario()->GetPlayer();
+		if(!pPlayer || m_ItemID < 0)
+			return;
+
+		auto* pItem = pPlayer->GetItem(m_ItemID);
+		if(!pItem)
+			return;
+
+		if(m_ShowProgress && Scenario()->IsSecondBoundary())
+			AnnounceProgress(pItem);
+
+		if(pItem->GetValue() < m_Required)
+			return;
+
+		if(m_Remove)
+			pItem->Remove(m_Required);
+
+		Finish();
 	}
 };
 

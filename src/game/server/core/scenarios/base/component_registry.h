@@ -17,7 +17,7 @@
  * A component registers itself through ComponentRegistrar at static initialisation time, so
  * adding a component needs no edit here:
  * @code
- * // components/logic.cpp
+ * // components/default.cpp
  * template struct ComponentRegistrar<ScenarioUseChatComponent>;
  * @endcode
  * After the server starts the registry is only read, which is why no locking is involved.
@@ -109,8 +109,8 @@ public:
  * @struct ComponentRegistrar
  * @brief Registers T::Name once, during static initialisation of the translation unit.
  *
- * Usage is one line per component, collected in the `<family>.cpp` next to the components
- * (`components/default.cpp`, `components/dungeon.cpp`, ...).
+ * Usage is one line per component, collected in `components/default.cpp`: one list for every
+ * JSON `type`, next to the headers the components live in.
  */
 template<IsComponent T>
 struct ComponentRegistrar
