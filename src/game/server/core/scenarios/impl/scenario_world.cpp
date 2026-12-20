@@ -5,16 +5,6 @@
 
 #include <game/server/core/scenarios/base/component_registry.h>
 
-CWorldScenario::CWorldScenario(const nlohmann::json& jsonData)
-	: WorldScenarioBase(), m_JsonData(jsonData)
-{
-}
-
-void CWorldScenario::OnSetupScenario()
-{
-	SetupFromBlueprint(m_JsonData);
-}
-
 void CWorldScenario::OnScenarioStart()
 {
 	m_EventListener.Init(this, IEventListener::CharacterDeath);
@@ -32,12 +22,8 @@ void CWorldScenario::OnCharacterDeath(CPlayer* pVictim, CPlayer* pKiller, int We
 	if(!pVictim || pVictim->IsBot() || !HasPlayer(pVictim))
 		return;
 
-	if(ConsumeGroupLife())
-	{
-		GS()->ChatWorld(GetWorldID(), "World scenario", "Group lives left: {}.", GetGroupLives());
-		return;
-	}
-
-	RemoveParticipant(pVictim->GetCID());
+	// a death spends a group life; without lives left the participant leaves the scenario
+	if(SpendParticipantLife(pVictim->GetCID()))
+		GS()->ChatWorld(GetWorldID(), "World scenario", "Group lives left: {}.", GetLives());
 }
 

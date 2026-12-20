@@ -4,28 +4,20 @@
 #include <scenarios/base/scenario_base_world.h>
 #include <game/server/core/tools/event_listener.h>
 
+/**
+ * @brief World scenario: the blueprint of a world event plus the death rule of its group.
+ *
+ * The steps, the doors and the objectives come from the base class and the components; this
+ * class only subscribes to character deaths, which is where a world scenario spends lives.
+ */
 class CWorldScenario : public WorldScenarioBase, public IEventListener
 {
-public:
-	struct RewardEntry
-	{
-		int m_ItemID {};
-		int m_Value {};
-		float m_Chance {};
-	};
-
-private:
-	nlohmann::json m_JsonData {};
 	ScopedEventListener m_EventListener {};
-	std::vector<RewardEntry> m_vRewards {};
 
 public:
-	explicit CWorldScenario(const nlohmann::json& jsonData);
-	void SetContextRewards(const std::vector<RewardEntry>& vRewards) { m_vRewards = vRewards; }
-	const std::vector<RewardEntry>& GetContextRewards() const { return m_vRewards; }
+	explicit CWorldScenario(const nlohmann::json& Blueprint) { SetBlueprint(Blueprint); }
 
 protected:
-	void OnSetupScenario() override;
 	void OnScenarioStart() override;
 	void OnScenarioEnd() override;
 	void OnCharacterDeath(CPlayer* pVictim, CPlayer* pKiller, int Weapon) override;

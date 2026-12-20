@@ -25,7 +25,11 @@ bool CItemPickupObjective::Setup(CGS* pGS, vec2 Pos, const CItem& Item, const st
 		// the drop lies on the ground, the force is only used for thrown items
 		constexpr float Angle = 0.f;
 		if(auto* pEntity = new CEntityDropItem(&m_pGS->m_World, Pos, vec2 {}, Angle, Item, pPlayer->GetCID()))
+		{
+			// the objective item of one player must not show up in the world of the others
+			pEntity->SetPersonal();
 			m_vDrops.push_back({ pPlayer->GetCID(), pEntity });
+		}
 	}
 
 	return !m_vDrops.empty();

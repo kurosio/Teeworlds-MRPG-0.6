@@ -28,6 +28,16 @@ public:
 	void TickDeferred() override;
 	void Snap(int SnappingClient) override;
 
+	/**
+	 * @brief Whether the client may see the entity.
+	 *
+	 * The mask of the entity is the scope of its scenario: a marker, an objective laser or a
+	 * drop of a single-player scenario belongs to one client and must not be drawn for the
+	 * others. The check is public, because a derived entity draws its own part of the snapshot
+	 * before it hands over to Snap().
+	 */
+	bool IsVisibleFor(int SnappingClient) const;
+
 	void RegisterEvent(EventType Type, const std::function<void(CBaseEntity*)>& Callback);
 	void RegisterEvent(EventType Type, int NumIDs, const std::function<void(CBaseEntity*, int, std::vector<int>)>& Callback);
 

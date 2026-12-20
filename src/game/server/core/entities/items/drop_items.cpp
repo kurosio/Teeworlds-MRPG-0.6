@@ -98,6 +98,11 @@ void CEntityDropItem::Tick()
 	if(pChar && !pChar->GetPlayer()->IsBot())
 	{
 		const bool CanPick = CanTake(pChar->GetClientID());
+
+		// a personal drop is invisible for the others, so they get no message about it either
+		if(m_Personal && !CanPick)
+			return;
+
 		if(distance(pChar->m_Core.m_Pos, m_Pos) > 24.0f)
 		{
 			if(CanPick)

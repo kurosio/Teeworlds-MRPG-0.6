@@ -58,6 +58,22 @@ bool CScenarioPlayerManager::HasActiveScenarios(int ClientID) const noexcept
 	return it != m_ClientScenarios.end() && !it->second.empty();
 }
 
+ScenarioBase* CScenarioPlayerManager::GetActiveScenarioByPlayer(int ClientID) const
+{
+	const auto ClientIt = m_ClientScenarios.find(ClientID);
+	if(ClientIt == m_ClientScenarios.end())
+		return nullptr;
+
+	for(const int ScenarioID : ClientIt->second)
+	{
+		const auto ScenarioIt = m_vScenarios.find({ ClientID, ScenarioID });
+		if(ScenarioIt != m_vScenarios.end() && ScenarioIt->second && ScenarioIt->second->IsRunning())
+			return ScenarioIt->second.get();
+	}
+
+	return nullptr;
+}
+
 bool CScenarioPlayerManager::RemoveScenarioInternal(int ClientID, int ScenarioID)
 {
 	const ScenarioKey key = { ClientID, ScenarioID };

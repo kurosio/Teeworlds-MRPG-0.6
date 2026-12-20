@@ -1,8 +1,10 @@
 #include "scenario_dungeon.h"
 
 #include <game/server/gamecontext.h>
+#include <game/server/worldmodes/dungeon/dungeon.h>
 
-void CDungeonScenario::OnSetupScenario()
+void CDungeonScenario::OnScenarioComplete()
 {
-	SetupFromBlueprint(m_JsonData);
+	if(auto* pController = dynamic_cast<CGameControllerDungeon*>(GS()->m_pController))
+		pController->FinishDungeon();
 }

@@ -62,21 +62,22 @@ public:
 			return;
 		}
 
-		const auto [It, Inserted] = m_Factories.try_emplace(std::string(Name), [](const nlohmann::json& j) -> std::unique_ptr<IStepComponent>
+		// the key is built once: the map owns it, the log message reuses it on a duplicate
+		const std::string Key(Name);
+		const auto [It, Inserted] = m_Factories.try_emplace(Key, [](const nlohmann::json& j) -> std::unique_ptr<IStepComponent>
 		{
 			return std::make_unique<T>(j);
 		});
 
 		if(!Inserted)
-			dbg_msg("scenario", "component type '%s' is already registered, the duplicate is ignored", std::string(Name).c_str());
+			dbg_msg("scenario", "component type '%s' is already registered, the duplicate is ignored", Key.c_str());
 	}
 
 	/**
 	 * @brief Creates the component for one entry of a step's `components` array.
 	 *
-	 * @return nullptr for an unknown type and for a component that does not accept the
-	 *         scenario kind: both are logged, the step simply runs without that component.
-	 *         A blueprint must never be able to take the server down.
+	 * @return nullptr for an unknown type (logged): the step simply runs without that
+	 *         component. A blueprint must never be able to take the server down.
 	 */
 	std::unique_ptr<IStepComponent> Create(std::string_view Name, const nlohmann::json& ComponentJson, ScenarioBase* pScenario) const
 	{
@@ -88,15 +89,8 @@ public:
 		}
 
 		std::unique_ptr<IStepComponent> pComponent = It->second(ComponentJson);
-		if(!pComponent)
-			return nullptr;
-
-		pComponent->AttachTo(pScenario);
-		if(!pComponent->SupportsScenario())
-		{
-			dbg_msg("scenario", "component '%s' does not support this scenario kind and is ignored", std::string(Name).c_str());
-			return nullptr;
-		}
+		if(pComponent)
+			pComponent->AttachTo(pScenario);
 
 		return pComponent;
 	}

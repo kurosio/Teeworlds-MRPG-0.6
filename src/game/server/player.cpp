@@ -553,11 +553,13 @@ void CPlayer::TryRespawn()
 	int SpawnType = SPAWN_HUMAN;
 	std::optional<vec2> FinalSpawnPos = std::nullopt;
 
-	// override by scenario spawn position
-	if(auto pScenario = GS()->ScenarioGroupManager()->GetActiveScenarioByPlayer(m_ClientID); pScenario && pScenario->GetGroupSpawnPos())
-		FinalSpawnPos = pScenario->GetGroupSpawnPos();
-	else if(auto pScenario = GS()->ScenarioWorldManager()->GetActiveScenarioByPlayer(m_ClientID); pScenario && pScenario->GetGroupSpawnPos())
-		FinalSpawnPos = pScenario->GetGroupSpawnPos();
+	// override by scenario spawn position (tutorial, dungeon, world: same component, same call)
+	if(auto pScenario = GS()->ScenarioPlayerManager()->GetActiveScenarioByPlayer(m_ClientID); pScenario && pScenario->GetSpawnPos())
+		FinalSpawnPos = pScenario->GetSpawnPos();
+	else if(auto pScenario = GS()->ScenarioGroupManager()->GetActiveScenarioByPlayer(m_ClientID); pScenario && pScenario->GetSpawnPos())
+		FinalSpawnPos = pScenario->GetSpawnPos();
+	else if(auto pScenario = GS()->ScenarioWorldManager()->GetActiveScenarioByPlayer(m_ClientID); pScenario && pScenario->GetSpawnPos())
+		FinalSpawnPos = pScenario->GetSpawnPos();
 
 	// spawn by prison
 	if(Account()->GetPrisonManager().IsInPrison())
@@ -816,11 +818,11 @@ void CPlayer::FormatBroadcastBasicStats(char* pBuffer, int Size, const char* pAp
 		Result += "\n" + BonusActivitiesStr;
 	}
 
-	// active group scenario lives info (dungeon/world)
-	if(auto pScenario = GS()->ScenarioGroupManager()->GetActiveScenarioByPlayer(m_ClientID); pScenario && pScenario->GetGroupLives() > 0)
-		Result += "\n" + fmt_localize(m_ClientID, "Group lives: {}", pScenario->GetGroupLives());
-	else if(auto pScenario = GS()->ScenarioWorldManager()->GetActiveScenario(); pScenario && pScenario->GetGroupLives() > 0)
-		Result += "\n" + fmt_localize(m_ClientID, "Group lives: {}", pScenario->GetGroupLives());
+	// active scenario lives info (dungeon/world)
+	if(auto pScenario = GS()->ScenarioGroupManager()->GetActiveScenarioByPlayer(m_ClientID); pScenario && pScenario->GetLives() > 0)
+		Result += "\n" + fmt_localize(m_ClientID, "Group lives: {}", pScenario->GetLives());
+	else if(auto pScenario = GS()->ScenarioWorldManager()->GetActiveScenario(); pScenario && pScenario->GetLives() > 0)
+		Result += "\n" + fmt_localize(m_ClientID, "Group lives: {}", pScenario->GetLives());
 
 	// active mini-event info
 	GS()->Core()->MiniEventsManager()->FormatBroadcastLine(Result);

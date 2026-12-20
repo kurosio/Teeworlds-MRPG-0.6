@@ -7,21 +7,18 @@
 /**
  * @brief Single-participant scenario built from a JSON blueprint (tutorial, quest scene).
  *
- * Holds the blueprint and the stop rule only. Everything a step does (messages, doors,
+ * Registers its blueprint and the stop rule only. Everything a step does (messages, doors,
  * objectives, conditions, mobs) is a component registered from components/, and the doors and
  * objective entities are owned by the scenario base, so this class has no per-kind state to
  * maintain.
  */
 class CUniversalScenario final : public PlayerScenarioBase
 {
-	nlohmann::json m_JsonData {};
-
 public:
-	explicit CUniversalScenario(const nlohmann::json& jsonData) : m_JsonData(jsonData) { }
+	explicit CUniversalScenario(const nlohmann::json& Blueprint) { SetBlueprint(Blueprint); }
 
 protected:
 	bool OnStopConditions() override;
-	void OnSetupScenario() override;
 };
 
 #endif

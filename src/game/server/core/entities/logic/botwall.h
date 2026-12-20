@@ -3,9 +3,14 @@
 #ifndef GAME_SERVER_ENTITIES_NPCWALL_H
 #define GAME_SERVER_ENTITIES_NPCWALL_H
 
-#include <game/server/entity.h>
+#include <game/server/core/entities/logic/base_door.h>
 
-class CBotWall : public CEntity
+/**
+ * @brief A wall that holds the creatures of the world, not the players.
+ *
+ * It stops the bot kinds named by its flags and lets everybody else pass.
+ */
+class CBotWall : public CBaseDoor
 {
 public:
 	enum Flags
@@ -19,14 +24,14 @@ public:
 	};
 
 	CBotWall(CGameWorld* pGameWorld, vec2 Pos, vec2 Direction, int Flag);
-	void HitCharacter(CCharacter* pChar);
-
-	void Tick() override;
-	void Snap(int SnappingClient) override;
 
 private:
-	bool m_Active;
-	int m_Flags;
+	int m_Flags {};
+
+	//! A bot of a stopped kind: the players and the guardian of a quest area pass.
+	bool Blocks(const CCharacter* pChar) const override;
+	//! Drawn only while the wall holds someone.
+	bool DrawLaser() const override { return m_StoppedAnyone; }
 };
 
 #endif

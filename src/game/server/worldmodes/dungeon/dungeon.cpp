@@ -204,13 +204,10 @@ void CGameControllerDungeon::OnCharacterDeath(CPlayer* pVictim, CPlayer* pKiller
 	// remove dungeon lives
 	if(State >= CDungeonData::STATE_ACTIVE && m_SafeSpawnTick < Server()->Tick())
 	{
-		auto pScenario = GS()->ScenarioGroupManager()->GetScenario(m_ScenarioID);
-		if(pScenario)
+		if(const auto pScenario = GS()->ScenarioGroupManager()->GetScenario(m_ScenarioID);
+			pScenario && pScenario->SpendParticipantLife(VictimCID))
 		{
-			if(pScenario->ConsumeGroupLife())
-				GS()->ChatWorld(GS()->GetWorldID(), "Dungeon scenario", "Group lives left: {}.", pScenario->GetGroupLives());
-			else
-				pScenario->RemoveParticipant(VictimCID);
+			GS()->ChatWorld(GS()->GetWorldID(), "Dungeon scenario", "Group lives left: {}.", pScenario->GetLives());
 		}
 	}
 
@@ -228,7 +225,7 @@ bool CGameControllerDungeon::OnCharacterSpawn(CCharacter* pChr)
 	{
 		auto pScenario = GS()->ScenarioGroupManager()->GetScenario(m_ScenarioID);
 		const bool DungeonFinished = (State == CDungeonData::STATE_FINISH);
-		const bool NoGroupLives = pScenario && pScenario->GetGroupLives() <= 0;
+		const bool NoGroupLives = pScenario && pScenario->GetLives() <= 0;
 		if(!pScenario || DungeonFinished || NoGroupLives)
 		{
 			GS()->Chat(ClientID, "You were thrown out of dungeon!");

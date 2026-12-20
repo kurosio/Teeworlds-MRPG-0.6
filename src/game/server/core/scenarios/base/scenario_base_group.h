@@ -3,6 +3,8 @@
 
 #include "scenario_base.h"
 
+#include <set>
+
 /**
  * @brief Scenario driven for a set of participants (dungeon, world).
  *
@@ -15,10 +17,6 @@ class GroupScenarioBase : public ScenarioBase
 protected:
 	std::set<int> m_vParticipantIDs {};
 
-	int m_GroupLives { 0 };
-	int m_GroupScenarioFlags { SCENARIOFLAG_NONE };
-	std::optional<vec2> m_GroupSpawnPos {};
-
 	bool OnPauseConditions() override;
 	bool OnStopConditions() override;
 	void OnScenarioEnd() override;
@@ -26,40 +24,25 @@ protected:
 	virtual void OnPlayerLeave(int ClientID, bool scenarioEnding) { }
 
 public:
-	enum ScenarioFlags
-	{
-		SCENARIOFLAG_NONE = 0,
-		SCENARIOFLAG_DISABLE_GROUP_DAMAGE = 1 << 0,
-		SCENARIOFLAG_DISABLE_GROUP_COLLISION = 1 << 1,
-		SCENARIOFLAG_DISABLE_GROUP_HOOKING = 1 << 2,
-		SCENARIOFLAG_DISABLE_GROUP_PVP = 1 << 3,
-	};
-
 	GroupScenarioBase() = default;
 
 	bool HasPlayer(CPlayer* pPlayer) const;
-	std::vector<CPlayer*> GetPlayers() const override;
 	void ForEachClientID(const std::function<void(int)>& Func) const override;
-	int64_t GetClientsMask() const override;
 	bool IsParticipant(int ClientID) const override { return m_vParticipantIDs.contains(ClientID); }
 	bool IsGroupScenario() const override { return true; }
 
 	virtual bool AddParticipant(int ClientID);
 	virtual bool RemoveParticipant(int ClientID);
+	/**
+	 * @brief Spends one group life for a participant; without lives left he leaves the group.
+	 *
+	 * The rule is the same for every group kind (dungeon, world), so it lives here instead of
+	 * being written again in each mode: a death costs a life while the group still has one,
+	 * otherwise the dead participant is dropped and the scenario ends once nobody is left.
+	 * @return true when a life was spent, false when the participant had to be removed.
+	 */
+	bool SpendParticipantLife(int ClientID);
 	const std::set<int>& GetParticipants() const { return m_vParticipantIDs; }
-
-	void SetGroupSpawnPos(vec2 Position) { m_GroupSpawnPos = Position; }
-	std::optional<vec2> GetGroupSpawnPos() const { return m_GroupSpawnPos; }
-	void ResetGroupSpawnPos() { m_GroupSpawnPos.reset(); }
-
-	int GetGroupLives() const { return m_GroupLives; }
-	void SetGroupLives(int Lives) { m_GroupLives = Lives > 0 ? Lives : 0; }
-	void AddGroupLives(int Lives) { m_GroupLives = (m_GroupLives + Lives) > 0 ? (m_GroupLives + Lives) : 0; }
-	bool ConsumeGroupLife();
-
-	int GetScenarioFlags() const { return m_GroupScenarioFlags; }
-	void SetScenarioFlags(int Flags) { m_GroupScenarioFlags = Flags; }
-	bool HasScenarioFlag(ScenarioFlags Flag) const { return (m_GroupScenarioFlags & Flag) != 0; }
 };
 
 #endif

@@ -94,8 +94,18 @@ void CBaseEntity::TickDeferred()
 	TriggerEvent(EventTickDeferred);
 }
 
+bool CBaseEntity::IsVisibleFor(int SnappingClient) const
+{
+	// -1 is the snapshot that is not tied to a client (see CEntity::NetworkClipped): a scope
+	// hides the entity from a player, never from the snapshot itself
+	if(SnappingClient < 0)
+		return true;
+
+	return m_Mask == CmaskAll() || CmaskIsSet(m_Mask, SnappingClient);
+}
+
 void CBaseEntity::Snap(int SnappingClient)
 {
-	if(m_Mask == CmaskAll() || CmaskIsSet(m_Mask, SnappingClient))
+	if(IsVisibleFor(SnappingClient))
 		TriggerEvent(EventSnap, SnappingClient, m_vIDs);
 }

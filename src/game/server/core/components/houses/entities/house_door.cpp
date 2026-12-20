@@ -10,22 +10,21 @@
 #include <components/houses/house_data.h>
 #include <game/server/core/components/guilds/guild_data.h>
 
-CEntityHouseDoor::CEntityHouseDoor(CGameWorld* pGameWorld, IHouse* pHouse, const std::string& Name, vec2 Pos)
-	: CEntity(pGameWorld, CGameWorld::ENTTYPE_DEFAULT_DOOR, Pos)
+namespace
 {
-	// prepare positions
-	GS()->Collision()->FillLengthWall(vec2(0, -1), &m_Pos, &m_PosTo, 32, true, false);
-	GS()->Collision()->SetDoorFromToCollisionAt(m_Pos, m_PosTo, TILE_STOPA, 0, GetID());
+	//! How close the mouse has to be to use the door.
+	constexpr float DOOR_CONTROL_RADIUS = 24.f;
+}
+
+CEntityHouseDoor::CEntityHouseDoor(CGameWorld* pGameWorld, IHouse* pHouse, const std::string& Name, vec2 Pos)
+	: CBaseDoor(pGameWorld, CGameWorld::ENTTYPE_DEFAULT_DOOR, Pos, 0, vec2(0.f, -1.f), false)
+{
 	GS()->EntityManager()->LaserOrbit(this, 4, LaserOrbitType::Default, 0.f, 16.f, LASERTYPE_DOOR);
 
-	// initialize variables
 	m_pHouse = pHouse;
 	m_Name = Name;
 	m_PosControll = Pos;
 	m_State = State::Closed;
-
-	// insert entity to gameworld
-	GameWorld()->InsertEntity(this);
 }
 
 void CEntityHouseDoor::Tick()
@@ -45,8 +44,9 @@ void CEntityHouseDoor::Tick()
 		MarkForDestroy();
 		return;
 	}
-}
 
+	CBaseDoor::Tick();
+}
 
 void CEntityHouseDoor::Open()
 {
@@ -74,6 +74,49 @@ void CEntityHouseDoor::Reverse()
 		Open();
 }
 
+bool CEntityHouseDoor::Blocks(const CCharacter* pChar) const
+{
+	if(!IsClosed())
+		return false;
+
+	auto* pPlayer = pChar->GetPlayer();
+	if(!pPlayer)
+		return false;
+
+	if(m_pHouse->GetHouseType() == IHouse::Type::Player)
+	{
+		auto* pHouse = static_cast<CHouse*>(m_pHouse);
+
+		// the owner has the key of his own door
+		if(pHouse->GetAccountID() == pPlayer->Account()->GetID())
+			return false;
+
+		// and so does his eidolon
+		if(pPlayer->IsBot())
+		{
+			auto* pPlayerBot = static_cast<CPlayerBot*>(pPlayer);
+			if(pPlayerBot->GetEidolonOwner() && pHouse->GetAccountID() == pPlayerBot->GetEidolonOwner()->Account()->GetID())
+				return false;
+		}
+
+		return true;
+	}
+
+	if(m_pHouse->GetHouseType() == IHouse::Type::Guild)
+	{
+		auto* pHouse = static_cast<CGuildHouse*>(m_pHouse);
+
+		// a purchased house is open for the guild that owns it
+		const auto* pGuild = pPlayer->Account()->GetGuild();
+		if(pGuild && pHouse->IsPurchased() && pGuild->GetID() == pHouse->GetGuild()->GetID())
+			return false;
+
+		return true;
+	}
+
+	return true;
+}
+
 bool CEntityHouseDoor::PlayerHouseTick(CHouse* pHouse)
 {
 	if(!pHouse)
@@ -86,43 +129,17 @@ bool CEntityHouseDoor::PlayerHouseTick(CHouse* pHouse)
 		return true;
 	}
 
-	// player control
 	if(auto* pPlayer = GS()->GetPlayerByUserID(pHouse->GetAccountID()))
 	{
 		if(auto* pChar = pPlayer->GetCharacter())
 		{
 			const auto ClientID = pPlayer->GetCID();
-			if(distance(m_PosControll, pChar->GetMousePos()) < 24.0f)
+			if(distance(m_PosControll, pChar->GetMousePos()) < DOOR_CONTROL_RADIUS)
 			{
 				if(Server()->Input()->IsKeyClicked(ClientID, KEY_EVENT_FIRE_HAMMER))
 					Reverse();
 
 				GS()->Broadcast(ClientID, BroadcastPriority::GameInformation, 10, "Use hammer 'fire.' To operate the door '{}'!", m_Name);
-			}
-		}
-	}
-
-	// is closed
-	if(m_State == State::Closed)
-	{
-		for(auto* pChar = (CCharacter*)GameWorld()->FindFirst(CGameWorld::ENTTYPE_CHARACTER); pChar; pChar = (CCharacter*)pChar->TypeNext())
-		{
-			if(is_within_distance_to_segment_sq(DOOR_ACTIVATION_RADIUS_SQUARED, m_Pos, m_PosTo, pChar->GetPos()))
-			{
-				// only for has access
-				if(pHouse->GetAccountID() == pChar->GetPlayer()->Account()->GetID())
-					continue;
-
-				// skip eidolon
-				if(pChar->GetPlayer()->IsBot())
-				{
-					auto* pPlayerBot = static_cast<CPlayerBot*>(pChar->GetPlayer());
-					if(pPlayerBot->GetEidolonOwner() && pHouse->GetAccountID() == pPlayerBot->GetEidolonOwner()->Account()->GetID())
-						continue;
-				}
-
-				// hit by door
-				pChar->SetDoorHit(GetID());
 			}
 		}
 	}
@@ -143,21 +160,16 @@ bool CEntityHouseDoor::GuildHouseTick(CGuildHouse* pHouse)
 		return true;
 	}
 
-	// interact with the door
 	for(auto* pChar = (CCharacter*)GameWorld()->FindFirst(CGameWorld::ENTTYPE_CHARACTER); pChar; pChar = (CCharacter*)pChar->TypeNext())
 	{
-
-		// interaction by mouse
-		if(distance(m_PosControll, pChar->GetMousePos()) < 24.0f)
+		if(distance(m_PosControll, pChar->GetMousePos()) < DOOR_CONTROL_RADIUS)
 		{
-			// initialize variables
 			const auto* pPlayer = pChar->GetPlayer();
 			const auto* pAccount = pPlayer->Account();
 			const auto* pGuild = pAccount->GetGuild();
 			const auto* pMember = pAccount->GetGuildMember();
 			const auto ClientID = pPlayer->GetCID();
 
-			// check valid
 			if(pGuild && pMember && HouseIsPurchased && pGuild->GetID() == pHouse->GetGuild()->GetID() &&
 				pMember->CheckAccess(RANKFLAG_RIGHT_HOUSE_DOORS))
 			{
@@ -169,29 +181,7 @@ bool CEntityHouseDoor::GuildHouseTick(CGuildHouse* pHouse)
 			else
 				GS()->Broadcast(ClientID, BroadcastPriority::GameInformation, 10, "You do not have access to '{}' door!", m_Name);
 		}
-
-		// is closed
-		if(m_State == State::Closed)
-		{
-			if(is_within_distance_to_segment_sq(DOOR_ACTIVATION_RADIUS_SQUARED, m_Pos, m_PosTo, pChar->GetPos()))
-			{
-				// only for has access
-				auto* pGuild = pChar->GetPlayer()->Account()->GetGuild();
-				if(pGuild && HouseIsPurchased && pGuild->GetID() == pHouse->GetGuild()->GetID())
-					continue;
-
-				pChar->SetDoorHit(GetID());
-			}
-		}
 	}
 
 	return true;
-}
-
-void CEntityHouseDoor::Snap(int SnappingClient)
-{
-	if(NetworkClipped(SnappingClient) || m_State == State::Opened)
-		return;
-
-	GS()->SnapLaser(SnappingClient, GetID(), m_Pos, m_PosTo, Server()->Tick() - 2, LASERTYPE_DOOR);
 }

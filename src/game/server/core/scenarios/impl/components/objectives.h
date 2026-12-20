@@ -4,13 +4,11 @@
 #include <scenarios/base/scenario_base.h>
 #include <scenarios/entities/item_pickup_objective.h>
 #include <scenarios/entities/shootmarker_objective.h>
-#include <scenarios/impl/scenario_dungeon.h>
 
 #include <game/server/core/balance/balance.h>
 #include <game/server/core/tools/event_listener.h>
 #include <game/server/gamecontext.h>
 #include <game/server/player.h>
-#include <game/server/worldmodes/dungeon/dungeon.h>
 
 #include "base.h"
 
@@ -69,10 +67,7 @@ public:
 private:
 	void AnnounceObjective() const
 	{
-		ForEachScenarioPlayer([this](CPlayer* pPlayer)
-		{
-			GS()->Broadcast(pPlayer->GetCID(), BroadcastPriority::GameAlert, Server()->TickSpeed(), "Shoot the targets!");
-		});
+		BroadcastToParticipants(BroadcastPriority::GameAlert, "Shoot the targets!");
 	}
 
 	void OnStartImpl() override
@@ -146,9 +141,17 @@ private:
 	bool TryStartObjective()
 	{
 		// a group scenario is registered before its participants are added
-		const auto vpPlayers = GetPlayers();
-		if(vpPlayers.empty())
+		const auto Participants = GetParticipants();
+		if(Participants.Empty())
 			return false;
+
+		// the objective keeps the list itself, so it is built once, when the step starts
+		std::vector<CPlayer*> vpPlayers;
+		vpPlayers.reserve(Participants.Count());
+		Participants.ForEach([&vpPlayers](CPlayer* pPlayer)
+		{
+			vpPlayers.push_back(pPlayer);
+		});
 
 		m_ObjectiveStarted = true;
 		if(!m_Objective.Setup(GS(), m_Pos, m_Item, vpPlayers))
@@ -331,13 +334,9 @@ class ScenarioDefeatMobsComponent final : public PlayerAwareComponent, public IE
 	}
 
 	template<typename... Args>
-	void BroadcastObjective(const char* pFormat, Args&&... args) const
+	void BroadcastObjective(const char* pFormat, const Args&... args) const
 	{
-		ForEachScenarioPlayer([&](CPlayer* pPlayer)
-		{
-			GS()->Broadcast(pPlayer->GetCID(), BroadcastPriority::GameWarning, Server()->TickSpeed(),
-				pFormat, std::forward<Args>(args)...);
-		});
+		BroadcastToParticipants(BroadcastPriority::GameWarning, pFormat, args...);
 	}
 
 	void Reset()
@@ -346,6 +345,25 @@ class ScenarioDefeatMobsComponent final : public PlayerAwareComponent, public IE
 		m_TargetTick = Server()->Tick() + m_Duration * Server()->TickSpeed();
 		m_SpawnedBotIds.clear();
 		m_AllSpawnedBotIds.clear();
+	}
+
+	/**
+	 * @brief Drops the mobs that no longer exist from the kill count.
+	 *
+	 * A scenario mob can be gone without a death event: the bot despawns, the engine removes
+	 * the character, the player record disappears with the world. Such a mob can never be
+	 * killed, so counting it left the annihilation objective waiting forever — the "one mob
+	 * left and the dungeon is stuck" case. A client id reused by a player or by another kind
+	 * of bot is not a mob of this step either.
+	 */
+	void PruneVanishedMobs()
+	{
+		std::erase_if(m_SpawnedBotIds, [this](int ClientID)
+		{
+			const auto* pPlayer = GS()->GetPlayer(ClientID);
+			return !pPlayer || !pPlayer->IsBot()
+				|| static_cast<const CPlayerBot*>(pPlayer)->GetBotType() != TYPE_BOT_MOB;
+		});
 	}
 
 	void SpawnMobs(const std::vector<CPlayer*>& vpPlayers)
@@ -440,6 +458,9 @@ private:
 
 	void OnActiveImpl() override
 	{
+		// the kill count has to follow the world: a mob that vanished is not a mob to kill
+		PruneVanishedMobs();
+
 		const bool ShouldBroadcast = Scenario()->IsSecondBoundary();
 		bool ShouldFinish = false;
 
@@ -501,25 +522,15 @@ class DungeonActivatePointComponent final : public PlayerAwareComponent
 	static constexpr int PROGRESS_UPDATES_PER_SECOND = 5;
 
 	vec2 m_Position {};
-	bool m_EntireGroup {};
 	int m_Duration {};
 	int m_TargetTick {};
 	int m_ActivationTick {};
-	std::string m_Action {};
-
-	static bool IsCapturing(const CPlayer* pPlayer, vec2 Position)
-	{
-		const auto* pChr = pPlayer ? pPlayer->GetCharacter() : nullptr;
-		return pChr && distance(pChr->GetPos(), Position) < CAPTURE_RADIUS;
-	}
+	std::string m_ActionText {};
 
 	template<typename... Args>
-	void Broadcast(const char* pFormat, Args&&... args) const
+	void Broadcast(const char* pFormat, const Args&... args) const
 	{
-		ForEachScenarioClientID([&](int ClientID)
-		{
-			GS()->Broadcast(ClientID, BroadcastPriority::TitleInformation, Server()->TickSpeed(), pFormat, std::forward<Args>(args)...);
-		});
+		BroadcastToParticipants(BroadcastPriority::TitleInformation, pFormat, args...);
 	}
 
 	void AnnounceCaptureProgress() const
@@ -533,22 +544,15 @@ class DungeonActivatePointComponent final : public PlayerAwareComponent
 		char aTimeFormat[32] {};
 		str_format(aTimeFormat, sizeof(aTimeFormat), "%d.%.2ds", SecLeft, CentiSecLeft);
 		const std::string ProgressBar = mystd::string::progressBar(100, static_cast<int>(Progress), 10, "\u25B0", "\u25B1");
-		Broadcast("{}\n< {~} > {~} - Action", m_Action, aTimeFormat, ProgressBar);
+		Broadcast("{}\n< {~} > {~} - Action", m_ActionText, aTimeFormat, ProgressBar);
 	}
 
-	bool IsConditionMet(const std::vector<CPlayer*>& vpPlayers) const
+	bool IsConditionMet(const ScenarioParticipants& Participants) const
 	{
-		if(vpPlayers.empty())
-			return false;
-
-		auto IsCapturingPlayer = [this](const CPlayer* pPlayer)
+		return MatchesParticipants(Participants, [this](CPlayer* pPlayer)
 		{
-			return IsCapturing(pPlayer, m_Position);
-		};
-
-		return m_EntireGroup
-			? std::all_of(vpPlayers.begin(), vpPlayers.end(), IsCapturingPlayer)
-			: std::any_of(vpPlayers.begin(), vpPlayers.end(), IsCapturingPlayer);
+			return IsCharacterNear(pPlayer, m_Position, CAPTURE_RADIUS);
+		});
 	}
 
 public:
@@ -556,9 +560,8 @@ public:
 	{
 		InitCommonFields(j);
 		m_Position = j.value("position", vec2 {});
-		m_EntireGroup = j.value("entire_group", false);
 		m_Duration = j.value("duration", 0);
-		m_Action = j.value("action_text", "Activating Point");
+		m_ActionText = j.value("action_text", "Activating Point");
 	}
 
 	//! JSON `type` of this component in a scenario blueprint.
@@ -577,8 +580,7 @@ private:
 		if(Scenario()->IsHalfSecondBoundary())
 			GS()->CreateHammerHit(m_Position, Scenario()->GetClientsMask());
 
-		const auto vpPlayers = GetPlayers();
-		if(!IsConditionMet(vpPlayers))
+		if(!IsConditionMet(GetParticipants()))
 		{
 			// losing the point cancels the capture, the group has to start over
 			if(m_ActivationTick != 0)

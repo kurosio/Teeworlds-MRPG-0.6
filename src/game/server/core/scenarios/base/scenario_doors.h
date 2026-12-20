@@ -15,9 +15,9 @@
  * @brief The doors of one scenario, addressed by the `key` of the blueprint component.
  *
  * Doors belong to the scenario rather than to a step: a step creates a door under a key and a
- * later step removes it by the same key (see the tutorial blueprint). The set also follows the
- * participants, so a player that joins a dungeon after the door was created sees and passes it
- * as well.
+ * later step removes it by the same key (see the tutorial blueprint). A door also belongs to the
+ * participants of its scenario — it stops them and stays invisible for everybody else — so the
+ * set follows the mask of the scenario while it runs.
  */
 class ScenarioDoors
 {
@@ -40,10 +40,12 @@ public:
 	//! Keeps the doors in sync with the participants (no-op for an unchanged mask).
 	void SetClientMask(int64_t ClientMask);
 
-	size_t GetCount() const { return m_vDoors.size(); }
+	//! True when the scenario has no door right now (the common case for most steps).
+	bool IsEmpty() const { return m_DoorsByKey.empty(); }
 
 private:
-	std::map<std::string, std::unique_ptr<CEntityScenarioDoor>, std::less<>> m_vDoors;
+	//! Blueprint `key` to door; `std::less<>` keeps the lookup on a string_view.
+	std::map<std::string, std::unique_ptr<CEntityScenarioDoor>, std::less<>> m_DoorsByKey;
 	int64_t m_ClientMask = 0;
 };
 

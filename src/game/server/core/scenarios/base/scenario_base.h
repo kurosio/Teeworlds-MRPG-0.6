@@ -6,8 +6,11 @@
 #include <scenarios/base/scenario_doors.h>
 #include <scenarios/base/scenario_step.h>
 
+#include <algorithm>
 #include <functional>
 #include <map>
+#include <optional>
+#include <utility>
 #include <vector>
 
 class CGS;
@@ -31,15 +34,34 @@ class CPlayer;
  * @endcode
  *
  * The class does not know whether it drives one player (tutorial, quest scene), a group
- * (dungeon) or a whole world. That difference is expressed by the virtual questions below
- * (GetPlayers / ForEachClientID / GetClientsMask / IsParticipant), so a component or a shared
- * objective entity never has to inspect the concrete scenario type.
+ * (dungeon) or a whole world. That difference is expressed by the two virtual questions below
+ * (ForEachClientID / IsParticipant); the player list and the client mask are derived from them
+ * once, here, so a component or a shared objective entity never inspects the scenario type.
  *
  * Scenario kinds (see scenario_base_player.h, scenario_base_group.h, scenario_base_world.h)
  * usually only add their state, they do not touch the step machinery.
  */
 class ScenarioBase
 {
+public:
+	//! Interaction rules the participants have to follow while the scenario runs.
+	enum ScenarioFlags
+	{
+		SCENARIOFLAG_NONE = 0,
+		SCENARIOFLAG_DISABLE_GROUP_DAMAGE = 1 << 0,
+		SCENARIOFLAG_DISABLE_GROUP_COLLISION = 1 << 1,
+		SCENARIOFLAG_DISABLE_GROUP_HOOKING = 1 << 2,
+		SCENARIOFLAG_DISABLE_GROUP_PVP = 1 << 3,
+	};
+
+	//! One item granted by the completion components (the manager fills this from the context).
+	struct RewardEntry
+	{
+		int m_ItemID {};
+		int m_Value {};
+		float m_Chance {};
+	};
+
 private:
 	CGS* m_pGS {};
 	//! Id of this scenario inside its manager, set by Bind() (0 when not registered).
@@ -49,20 +71,46 @@ private:
 	StepId m_StartStepId {};
 	StepId m_CurrentStepId {};
 	bool m_Running {};
+	//! Blueprint the scenario is built from; the default OnSetupScenario() parses it.
+	nlohmann::json m_Blueprint {};
 	//! Doors of the scenario, keyed by the blueprint key; they outlive the step that created them.
-	ScenarioDoors m_vDoors;
+	ScenarioDoors m_Doors;
+
+	// --- state every scenario kind shares (a step component may read/write all of it) ---
+	int m_Lives {};
+	int m_ScenarioFlags {};
+	std::optional<vec2> m_SpawnPos {};
+	std::vector<RewardEntry> m_vRewards {};
+	//! Set by CompleteScenario(), consumed by Tick(): the scenario ends as completed.
+	bool m_CompleteRequested {};
 
 protected:
 	// --- hooks for the scenario kinds --------------------------------------------------
 
-	//! Builds the steps; called once by Start(). The default parses the blueprint.
-	virtual void OnSetupScenario() { }
+	/**
+	 * @brief Builds the steps; called once by Start().
+	 *
+	 * The default parses the blueprint the scenario was constructed with, so a scenario class
+	 * that is defined by its JSON has nothing to override. A kind that builds steps by hand
+	 * overrides this and ignores the blueprint.
+	 */
+	virtual void OnSetupScenario() { SetupFromBlueprint(m_Blueprint); }
 	virtual void OnScenarioStart() { }
 	virtual void OnScenarioEnd() { }
+	//! Runs when a component completes the scenario (dungeon: the mode awards the group).
+	virtual void OnScenarioComplete() { }
 	//! The scenario cannot continue while a participant is between lives (default: never).
 	virtual bool OnPauseConditions() { return false; }
 	//! The scenario has nobody left to run for (default: never).
 	virtual bool OnStopConditions() { return false; }
+
+	/**
+	 * @brief Stores the blueprint this scenario is built from.
+	 *
+	 * Called by the constructor of a concrete scenario (every kind reads the same blueprint
+	 * shape), so the JSON travels with the scenario instead of with each class.
+	 */
+	void SetBlueprint(const nlohmann::json& Blueprint) { m_Blueprint = Blueprint; }
 
 	/**
 	 * @brief Registers every step of a blueprint and picks its first step as the start one.
@@ -113,14 +161,44 @@ public:
 	/**
 	 * @brief Creates a door under the blueprint key, or replaces the existing one.
 	 *
-	 * The door blocks and is visible exactly for the current participants, so the same call
-	 * serves a single-player scenario (one client) and a dungeon or world (the whole group).
-	 * Doors follow the participants for the rest of the scenario until a step removes them.
+	 * The door belongs to the scenario: it stops the participants (and the mobs of the scenario)
+	 * and only they see it, so two single-player scenarios on the same map stay independent. The
+	 * door stays until a step removes it or the scenario stops.
 	 */
 	bool CreateDoor(const std::string& Key, vec2 Position);
 	//! Removes the door created under the key; does nothing when there is none.
 	bool RemoveDoor(std::string_view Key);
-	bool HasDoor(std::string_view Key) const { return m_vDoors.Has(Key); }
+	bool HasDoor(std::string_view Key) const { return m_Doors.Has(Key); }
+
+	// --- scenario state: the same for a single player, a group and a world ---------------
+
+	//! Lives left to the participants; the owning mode spends one per death.
+	int GetLives() const { return m_Lives; }
+	void SetLives(int Lives) { m_Lives = std::max(0, Lives); }
+	void AddLives(int Lives) { SetLives(m_Lives + Lives); }
+	//! Spends one life. False when there was none left, so the caller decides what happens.
+	bool ConsumeLife();
+
+	int GetScenarioFlags() const { return m_ScenarioFlags; }
+	void SetScenarioFlags(int Flags) { m_ScenarioFlags = Flags; }
+	bool HasScenarioFlag(ScenarioFlags Flag) const { return (m_ScenarioFlags & Flag) != 0; }
+
+	//! Respawn point of the participants; overrides the world spawn while it is set.
+	void SetSpawnPos(vec2 Position) { m_SpawnPos = Position; }
+	std::optional<vec2> GetSpawnPos() const { return m_SpawnPos; }
+	void ResetSpawnPos() { m_SpawnPos.reset(); }
+
+	void SetCompletionRewards(std::vector<RewardEntry> vRewards) { m_vRewards = std::move(vRewards); }
+	const std::vector<RewardEntry>& GetCompletionRewards() const { return m_vRewards; }
+
+	/**
+	 * @brief Ends the scenario as completed, on this tick.
+	 *
+	 * The kind hook OnScenarioComplete() runs first (the dungeon mode awards the group), then
+	 * the current step ends and the scenario stops, so a completion component does not have to
+	 * know how its scenario is torn down.
+	 */
+	void CompleteScenario();
 
 	// --- shared server access ----------------------------------------------------------
 
@@ -131,19 +209,24 @@ public:
 	// --- participants: the only thing scenario kinds differ in -------------------------
 
 	/**
-	 * @brief Players this scenario currently drives.
+	 * @brief Visits the client ids of the participants. The only primitive a kind overrides.
 	 *
-	 * Empty for a scenario without participants (a group that was registered before the
-	 * players were added, for example). Prefer ForEachClientID() in per-tick code: this
-	 * method builds a vector, the other one does not.
+	 * A single-player scenario answers with its one client, a group with its member set and a
+	 * world with the members that are still in the scenario world, so every other participant
+	 * question below is answered once, here in the base class.
 	 */
-	virtual std::vector<CPlayer*> GetPlayers() const { return {}; }
-	//! Client ids of the players above, without building a player list.
 	virtual void ForEachClientID(const std::function<void(int)>& /*Func*/) const { }
-	//! Bit mask of the participating clients (0 when there is nobody), for broadcasts and objectives.
-	virtual int64_t GetClientsMask() const { return 0; }
 	//! Whether the client takes part in the scenario right now.
 	virtual bool IsParticipant(int ClientID) const { return false; }
+	/**
+	 * @brief Players this scenario currently drives.
+	 *
+	 * Allocates: use it where the list itself is needed (weights, a one-time setup), and
+	 * ForEachClientID() in per-tick code.
+	 */
+	std::vector<CPlayer*> GetPlayers() const;
+	//! Bit mask of the participating clients (0 when there is nobody), for broadcasts and objectives.
+	int64_t GetClientsMask() const;
 	//! Whether the scenario drives a group (dungeon, world) instead of a single player.
 	virtual bool IsGroupScenario() const { return false; }
 	/**

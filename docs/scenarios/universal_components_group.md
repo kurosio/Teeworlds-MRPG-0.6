@@ -27,8 +27,8 @@ class UniversalShootmarkersComponent    final : public Component<CUniversalScena
 ```
 scenarios/
   base/
-    component.h                   IStepComponent + StepComponent<TScenario> (API компонента)
-    component_registry.h          реестр JSON-типов: создание, отказ, защита от дублей
+    component.h/.cpp              IStepComponent + StepComponent (API компонента, без вида сценария)
+    component_registry.h          реестр JSON-типов: создание, защита от дублей
     scenario_step.h/.cpp          ScenarioStep: компоненты одного шага, его завершение и таймер
     scenario_base.h/.cpp          раннер: шаги, переходы, вопросы о составе, Bind/Start/Tick/Stop
     scenario_base_player.h/.cpp   один игрок: GetPlayers/ForEachClientID/GetClientsMask/OwnerID
@@ -36,7 +36,7 @@ scenarios/
     scenario_base_world.h/.cpp    состав + фильтр по миру
     scenario_doors.h/.cpp         ScenarioDoors: двери сценария по ключу blueprint
   entities/
-    scenario_door.h/.cpp          (новое) CEntityScenarioDoor: одна дверь для всех видов сценария
+    scenario_door.h/.cpp          (новое) CEntityScenarioDoor: дверь сценария на общей CBaseDoor
     shootmarker_objective.h/.cpp  (новое) CShootmarkerObjective: мишени одного шага
     item_pickup_objective.h/.cpp  (новое) CItemPickupObjective: дропы одного шага
   impl/
@@ -73,6 +73,7 @@ virtual int GetObjectiveOwnerID() const { return -1; }     // владелец o
 
 - показ `msg_info` больше не разветвляется через `dynamic_cast` на каждый тик;
 - `PlayerAwareComponent` стал тонким: `Scenario()->GetPlayers()`, никакого разбора типа;
+  (`StepComponent` при этом перестал быть шаблоном — см. §10);
 - `GetClientsMask()` больше не копирует `std::set<int>` на каждый вызов
   (`GetParticipants()` теперь возвращает `const std::set<int>&`);
 - `CmaskOne(m_ClientID)` защищён от `ClientID == -1` (раньше это был сдвиг на -1 — UB).
@@ -87,7 +88,9 @@ virtual int GetObjectiveOwnerID() const { return -1; }     // владелец o
   вызывающем коде;
 - `Reset()` детерминированно сносит оставшиеся мишени (`MarkForDestroy`).
 - Логика попадания (`MARKER_HIT_RADIUS`, взрыв, `CreateDamage`) вынесена в именованную
-  функцию `TickMarker()` вместо лямбды на 30 строк.
+  функцию `TickMarker()` вместо лямбды на 30 строк;
+- `Snap()` проверяет маску **до** `SnapPickup`/`SnapLaser`, а не после (§13.3): иначе мишень
+  одиночного сценария видел весь сервер.
 
 `CItemPickupObjective` (`entities/item_pickup_objective.{h,cpp}`):
 
@@ -122,10 +125,9 @@ static constexpr std::string_view Name = "universal_pick_item_task"; // Scenario
 
 ### 3.4. Стабильность
 
-- **Несовместимый компонент больше не роняет сервер.** `StepComponent::SupportsScenario()`
-  + проверка в `ComponentRegistry::Create()`: компонент, которому не подошёл тип
-  сценария (например, `universal_door_control` в JSON подземелья), логируется и
-  пропускается. Раньше — `nullptr` и краш на первом `GS()`.
+- **Несовместимый компонент больше не роняет сервер.** Неизвестный `type` логируется и
+  пропускается (`ComponentRegistry::Create()`), а «неподходящего вида сценария» с §10 не
+  существует: любой компонент работает в любом виде.
 - **Пустой список мишеней не подвешивает шаг**: `IsCompleted()` на пустом наборе → шаг
   завершается (как и до рефакторинга).
 - **Группа стартует раньше участников** (подземелье регистрирует сценарий с `-1`):
@@ -211,9 +213,9 @@ JSON шага остаётся прежним:
   один делает, а другой ждёт; `defeat_mobs` лежит с мишенями, потому что заводит сущности;
 - **`Scenario*Component`** — общий компонент, работает в любом виде сценария
   (в его основе `PlayerAwareComponent`, который спрашивает участников у сценария);
-- **`Universal*` / `Dungeon*` / `World*`** — компонент, которому нужен конкретный класс
-  сценария; он честно типизирован через `StepComponent<TScenario>` и получает отказ
-  реестра (с логом) в неподходящем сценарии;
+- **`Universal*` / `Dungeon*` / `World*`** — исторические имена JSON-типов, а не вид
+  сценария: класс за таким именем работает в любом сценарии (§10), префикс остался только
+  ради совместимости blueprint-ов;
 - **базы** (`base.h`) не регистрируются и не являются компонентами — это только общий код
   для наследников.
 
@@ -229,22 +231,22 @@ JSON шага остаётся прежним:
 | `dynamic_condition` | `conditions.h` | `ScenarioDynamicConditionComponent` | `ConditionBranchComponent` |
 | `condition_movement` | `conditions.h` | `ScenarioMovementConditionComponent` | `ConditionBranchComponent` |
 | `quest_action` | `actions.h` | `ScenarioQuestActionComponent` | `PlayerAwareComponent` |
-| `quest_condition` | `conditions.h` | `ScenarioQuestConditionComponent` | `ConditionBranchComponent` |
+| `quest_condition` | `conditions.h` | `ScenarioQuestConditionComponent` | `ScenarioDynamicConditionComponent` (пресет) |
 | `branch_random` | `conditions.h` | `ScenarioBranchRandomComponent` | `PlayerAwareComponent` |
 | `use_chat_code` | `conditions.h` | `ScenarioUseChatComponent` | `PlayerAwareComponent` |
 | `defeat_mobs` | `objectives.h` | `ScenarioDefeatMobsComponent` | `PlayerAwareComponent` |
-| `set_group_flags` | `actions.h` | `ScenarioGroupFlagsComponent` | `StepComponent<GroupScenarioBase>` |
-| `set_group_lives` | `actions.h` | `ScenarioGroupLivesComponent` | `StepComponent<GroupScenarioBase>` |
-| `set_group_spawn` | `actions.h` | `ScenarioGroupSpawnComponent` | `StepComponent<GroupScenarioBase>` |
+| `set_group_flags` | `actions.h` | `ScenarioGroupFlagsComponent` | `PlayerAwareComponent` |
+| `set_group_lives` | `actions.h` | `ScenarioGroupLivesComponent` | `PlayerAwareComponent` |
+| `set_group_spawn` | `actions.h` | `ScenarioGroupSpawnComponent` | `PlayerAwareComponent` |
 | `universal_shootmarkers` | `objectives.h` | `ScenarioShootmarkersComponent` | `PlayerAwareComponent` |
 | `universal_pick_item_task` | `objectives.h` | `ScenarioPickItemTaskComponent` | `PlayerAwareComponent` |
 | `universal_door_control` | `actions.h` | `ScenarioDoorComponent` | `PlayerAwareComponent` |
-| `universal_condition_item` | `conditions.h` | `UniversalConditionItemComponent` | `StepComponent<PlayerScenarioBase>` |
+| `universal_condition_item` | `conditions.h` | `UniversalConditionItemComponent` | `PlayerAwareComponent` |
 | `dungeon_door_control` | `actions.h` | `DungeonDoorControlComponent` (наследник `ScenarioDoorComponent`) | `PlayerAwareComponent` |
 | `dungeon_activate_point` | `objectives.h` | `DungeonActivatePointComponent` | `PlayerAwareComponent` |
-| `dungeon_complete` | `actions.h` | `DungeonCompleteComponent` | `StepComponent<CDungeonScenario>` |
+| `dungeon_complete` | `actions.h` | `DungeonCompleteComponent` | `WorldCompleteComponent` (пресет) |
 | `world_group_lives` | `actions.h` | `WorldGroupLivesComponent` | `ScenarioGroupLivesComponent` |
-| `world_complete` | `actions.h` | `WorldCompleteComponent` | `StepComponent<CWorldScenario>` |
+| `world_complete` | `actions.h` | `WorldCompleteComponent` | `PlayerAwareComponent` |
 
 Имена JSON не изменились ни у одного компонента: набор из 26 значений `static constexpr std::string_view Name`
 совпадает с прежним (сверено диффом списков имён с исходной версией).
@@ -255,10 +257,10 @@ JSON шага остаётся прежним:
   `ScenarioBase::IsParticipant(ClientID)` (проверка «свой ли игрок» без построения списка)
   и `ScenarioBase::IsGroupScenario()` (нужен для баланса силы мобов). Оба переопределены
   в `PlayerScenarioBase`/`GroupScenarioBase`.
-- **Групповые компоненты честно типизированы**: `set_group_flags/lives/spawn` были на
+- **Групповые компоненты перестали молчать**: `set_group_flags/lives/spawn` были на
   `Component<ScenarioBase, ...>` с `dynamic_cast<GroupScenarioBase*>` внутри `OnStartImpl` и
-  молча ничего не делали в одиночном сценарии. Теперь они на
-  `StepComponent<GroupScenarioBase>`: в одиночном сценарии реестр логирует отказ.
+  молча ничего не делали в одиночном сценарии. С §10 состояние (жизни, флаги, точка
+  спавна) живёт в `ScenarioBase`, поэтому те же компоненты работают в любом виде сценария.
 - **`world_group_lives` больше не копия `set_group_lives`**: класс наследует
   `ScenarioGroupLivesComponent` и меняет только имя (`Name`). Дублирование логики убрано,
   JSON-контракт прежний.
@@ -312,7 +314,7 @@ grep -rn "dynamic_cast<GroupScenarioBase\*>" src/game/server/core/scenarios/impl
 своим файлом и своей ответственностью:
 
 ```
-component.h            что такое компонент            IStepComponent, StepComponent<TScenario>
+component.h/.cpp       что такое компонент            IStepComponent, StepComponent
 scenario_step.h/.cpp   что такое шаг                  ScenarioStep (компоненты + завершение + таймер)
 scenario_base.h/.cpp   что такое сценарий             ScenarioBase (шаги, переходы, состав, Bind/Start/Tick/Stop)
 ```
@@ -322,29 +324,28 @@ scenario_base.h/.cpp   что такое сценарий             ScenarioBa
 Иерархия ровно такая, как звучит:
 
 ```
-IStepComponent                              // интерфейс: AttachTo / SupportsScenario / OnStart / OnActive / OnEnd / IsFinished
-└─ StepComponent<TScenario>                 // хранит типизированный указатель на сценарий
-   ├─ PlayerAwareComponent                  // любой вид сценария: хелперы по участникам
-   │  └─ ConditionBranchComponent           // «ворота»: условие + pass_step_id/timeout/fail_step_id
-   └─ (конкретные компоненты своего вида сценария)
+IStepComponent                              // интерфейс: AttachTo / OnStart / OnActive / OnEnd / IsFinished
+└─ StepComponent                            // указатель на ScenarioBase + общие поля + Finish()
+   └─ PlayerAwareComponent                  // хелперы по участникам (база всех компонентов)
+      └─ ConditionBranchComponent           // «ворота»: условие + pass_step_id/timeout/fail_step_id
 ```
 
 Что изменилось по сравнению с прошлой версией и почему это читаемее:
 
 | было | стало | почему |
 | --- | --- | --- |
-| `Component<TBase, TSelf>` (CRTP, `TSelf` нигде не использовался) | `StepComponent<TScenario>` | не нужно повторять имя своего класса в базе |
+| `Component<TBase, TSelf>` (CRTP, `TSelf` нигде не использовался) | `StepComponent` | не нужно повторять имя своего класса в базе |
 | `PlayerAwareComponent<TSelf>` | `PlayerAwareComponent` | миксин без «пустого» параметра |
 | `ConditionBranchComponent<TSelf>` | `ConditionBranchComponent` | то же |
 | `DECLARE_COMPONENT_NAME("message")` | `static constexpr std::string_view Name = "message";` | JSON-имя видно в классе, без поиска макроса |
 | `Init(ScenarioBase*)` | `AttachTo(ScenarioBase*)` | называется то, что делает |
-| `IsScenarioAccepted()` | `SupportsScenario()` | читается как вопрос, а не как флаг |
+| `IsScenarioAccepted()` | — (удалено в §10) | проверять вид сценария больше не нужно |
 | `InitBaseJsonField(j)` | `InitCommonFields(j)` | понятно, какие поля общие |
 
 Скелет нового компонента:
 
 ```cpp
-class MyComponent final : public PlayerAwareComponent   // или StepComponent<CDungeonScenario>
+class MyComponent final : public PlayerAwareComponent   // база всех компонентов
 {
 	int m_Count {};
 
@@ -391,9 +392,10 @@ TryAdvanceSequentialComponent/CanConcludeCurrentStep/SetupStep` — вместо
 
 ### 7.3. Сценарий
 
-- **Один вход для blueprint.** `SetupFromBlueprint(m_JsonData)` — общий разбор формы
-  `{"steps": [...]}`. Все три вида сценария теперь имеют `OnSetupScenario()` из одной строки,
-  а `ProcessStep` и проверки JSON ушли в базу (раньше один и тот же код был скопирован
+- **Один вход для blueprint.** `SetupFromBlueprint()` — общий разбор формы
+  `{"steps": [...]}`, а сам blueprint теперь хранит база (§12.3): `SetBlueprint(json)` в
+  конструкторе вида и `OnSetupScenario()` по умолчанию, без копии JSON в каждом классе.
+  `ProcessStep` и проверки JSON ушли в базу (раньше один и тот же код был скопирован
   трижды, с мелкими расхождениями).
 - **Явный жизненный цикл.** `Bind(pGS, id)` → `Start()` → `Tick()`/`Stop()` — публичный
   «runner API» с документацией вместо `friend class CScenario*Manager` и прямых записей в
@@ -421,8 +423,8 @@ TryAdvanceSequentialComponent/CanConcludeCurrentStep/SetupStep` — вместо
 
 ### 7.5. Что проверять при ревью компонента
 
-1. Класс наследует `PlayerAwareComponent` (общий) **или** `StepComponent<...>` конкретного
-   сценария — третьего не бывает.
+1. Класс наследует `PlayerAwareComponent` — единственную базу компонентов; вид сценария в
+   типе компонента не участвует (§10).
 2. `Name` совпадает с JSON-типом в `server_data/*.json` и в редакторе.
 3. Конструктор читает только свои поля и зовёт `InitCommonFields(j)`.
 4. В `OnStartImpl/OnActiveImpl/OnEndImpl` есть ровно то, что происходит в этот момент;
@@ -470,34 +472,61 @@ TryAdvanceSequentialComponent/CanConcludeCurrentStep/SetupStep` — вместо
 `ENTTYPE_DUNGEON_DOOR`/`ENTTYPE_DEFAULT_DOOR`, а `ENTTYPE_BOT_DOOR` не искал). Это
 последовательнее: сквозь солидную для игрока дверь телепорт и не должен проходить.
 
-### 8.2. Стало: одна сущность, маска вместо вида сценария
+### 8.2. Стало: дверь сценария — частный случай двери мира
 
 ```cpp
-// entities/scenario_door.h
-class CEntityScenarioDoor final : public CEntity
+// entities/logic/base_door.h — общая механика всех непроходимых дверей (§8.10)
+class CBaseDoor : public CEntity
 {
-    int64_t m_ClientMask {};
+    int m_WallNumber {};                           // номер стены, а не сущности (§8.8)
+    virtual bool Blocks(const CCharacter*) const = 0;
+    void BuildWall() const;                        // тайлы TILE_STOPA с номером стены
+    void Tick() override;                          // стена + SetDoorHit() тем, кого держит
+    void Snap(int SnappingClient) override;        // лазер LASERTYPE_DOOR
+    ...
+};
+
+// entities/scenario_door.h — дверь сценария: только ответ «кого она держит»
+class CEntityScenarioDoor final : public CBaseDoor
+{
+    int64_t m_ClientMask {};                       // участники сценария
+    bool Blocks(const CCharacter* pChar) const override;
+    bool IsVisibleFor(int SnappingClient) const override;
+
 public:
     CEntityScenarioDoor(CGameWorld* pGameWorld, vec2 Pos, int64_t ClientMask);
-    ~CEntityScenarioDoor() override;      // снимает свои тайлы коллизии
-    void SetClientMask(int64_t ClientMask);
-    void Tick() override;                 // SetDoorHit только персонажам из маски
-    void Snap(int SnappingClient) override; // лазер только клиентам из маски
+    void SetClientMask(int64_t ClientMask);        // состав сценария изменился
 };
 ```
 
-Ключевое свойство: сущность **не знает**, в каком сценарии она живёт. Она получает
-`int64_t`-маску клиентов и всё поведение выводит из неё. Маску даёт сценарий через уже
-существующий виртуальный вопрос `ScenarioBase::GetClientsMask()`:
+Ключевое свойство: дверь **принадлежит сценарию** — не миру и не строке в маске. `Tick()`
+останавливает ровно две категории персонажей:
 
-| вид сценария | `GetClientsMask()` | что получается |
-| --- | --- | --- |
-| `PlayerScenarioBase` (учебник) | маска одного игрока | персональная дверь |
-| `GroupScenarioBase` (подземелье) | маска участников группы | групповая дверь |
-| `WorldScenarioBase` (мир) | маска участников мира | двери в мире работают так же |
+```cpp
+bool CEntityScenarioDoor::Blocks(const CCharacter* pChar) const
+{
+    const CPlayer* pPlayer = pChar->GetPlayer();
+    if(!pPlayer) return false;
 
-Поэтому `universal_door_control` теперь работает в любом виде сценария, и это не «фича на
-будущее»: компонент просто стал `PlayerAwareComponent` и перестал требовать конкретный класс.
+    // моб — существо того сценария, который его создал: он не должен уходить из арены
+    if(pPlayer->IsBot() && static_cast<const CPlayerBot*>(pPlayer)->GetBotType() == TYPE_BOT_MOB)
+        return true;
+
+    // остальные — только участники этого сценария
+    return CmaskIsSet(m_ClientMask, pPlayer->GetCID());
+}
+```
+
+Отсюда главное для игрока: **одиночные сценарии независимы**. Игрок, который бежит свою
+цепочку по той же карте, проходит сквозь чужую дверь (он не в её маске), а его собственная
+дверь останавливает только его. Никто не ждёт «пока второй выполнит действие».
+
+Маску даёт сценарий через `ScenarioBase::GetClientsMask()`: для одиночного сценария это один
+клиент, для подземелья и мира — участники. Состав меняется на ходу, поэтому
+`ScenarioBase::Tick()` синхронизирует маску, пока у сценария есть двери.
+
+Мобы блокируются **всегда**, в любом виде сценария: именно их свободный проход через закрытую
+дверь подземелья и запускал «остался 1 моб, а objective не завершается» (§8.7).
 
 ### 8.3. Кто владеет дверями
 
@@ -513,49 +542,54 @@ public:
     bool Has(std::string_view Key) const;
     void Clear();                                  // Stop() сценария
     void SetClientMask(int64_t ClientMask);        // состав изменился: дверь догоняет
-    size_t GetCount() const;
+    bool IsEmpty() const;                          // дверей нет — маску можно не считать
 private:
-    std::map<std::string, std::unique_ptr<CEntityScenarioDoor>, std::less<>> m_vDoors;
+    std::map<std::string, std::unique_ptr<CEntityScenarioDoor>, std::less<>> m_DoorsByKey;
     int64_t m_ClientMask = 0;
 };
 ```
 
-- карта одна и лежит в `ScenarioBase` (`m_vDoors`), поэтому `Player/Group/World`-сценарии
+- карта одна и лежит в `ScenarioBase` (`m_Doors`), поэтому `Player/Group/World`-сценарии
   больше не держат по своей копии;
 - `ScenarioBase::CreateDoor/RemoveDoor/HasDoor` — единственный публичный вход, маску
   сценарий подставляет сам;
-- в `ScenarioBase::Tick()` перед шагами идёт `m_vDoors.SetClientMask(GetClientsMask())`:
-  игрок вошёл в группу — дверь стала ему видна и солидна, вышел — перестала. Учебник
-  проходит ту же строку, просто его маска не меняется, и вызов ничего не делает
-  (`SetClientMask` сравнивает маску и выходит);
-- `ScenarioBase::Stop()` вызывает `m_vDoors.Clear()`: после сценария на карте не остаётся
+- в `ScenarioBase::Tick()` перед шагами идёт `m_Doors.SetClientMask(GetClientsMask())`
+  (только когда двери вообще есть): игрок вошёл в группу — дверь стала ему видна и солидна,
+  вышел — перестала. Учебник проходит ту же строку, просто его маска не меняется, и вызов
+  ничего не делает (`SetClientMask` сравнивает маску и выходит);
+- `ScenarioBase::Stop()` вызывает `m_Doors.Clear()`: после сценария на карте не остаётся
   ни сущностей, ни тайлов.
 
 ### 8.4. Тайлы коллизии убирает сама дверь
 
-Дверь — это `TILE_STOPA` с номером, равным `GetID()` сущности. Учебник сценариев ломался на
-этом дважды: тайлы живут дольше сущности, и после `RemoveDoor` в карте оставался «фантомный»
-блок, а новая дверь с переиспользованным snap-id становилась солидной ещё и на старом месте.
-
-Поэтому единственное место, где дверь снимается, — её деструктор:
+Тайлы живут дольше сущности, и после `RemoveDoor` в карте оставался «фантомный» блок, а новая
+дверь с переиспользованным snap-id становилась солидной ещё и на старом месте. Поэтому
+единственное место, где дверь снимается, — её деструктор, а стену снимает **последняя** дверь
+на ней (§8.8):
 
 ```cpp
-CEntityScenarioDoor::~CEntityScenarioDoor()
+CBaseDoor::~CBaseDoor()
 {
-    if(auto* pGS = GS(); pGS && pGS->Collision())
-        pGS->Collision()->ClearDoorFromToCollisionAt(m_Pos, m_PosTo, GetID());
+    // счётчик дверей стены: пока хоть одна стоит, тайлы остаются
+    if(--Wall.m_RefCount > 0)
+        return;
+
+    pGS->Collision()->ClearDoorFromToCollisionAt(Wall.m_DeepestPos, m_PosTo, m_WallNumber);
 }
 ```
 
-`CCollision::ClearDoorFromToCollisionAt(From, To, Number)` — новый метод рядом с
-`SetDoorFromToCollisionAt`: он проходит по ограничивающему прямоугольнику отрезка и снимает
-только тайлы с этим `Number`, не трогая чужие двери и стены. Любой путь удаления
-(`RemoveDoor`, замена двери по тому же `key`, `Stop()` сценария, разрушение сценария)
-проходит через деструктор, поэтому «забыть почистить» больше нельзя.
+`m_DeepestPos` — начало самой глубокой двери этой стены: отрезки всех дверей кончаются на одной
+стене, поэтому их объединение и есть «от самого глубокого начала до стены». Это важно для двух
+дверей одной стены с разной глубиной: пережившая дверь не должна получить «обрезанную» стену.
+
+`CCollision::ClearDoorFromToCollisionAt(From, To, Number)` проходит по ограничивающему
+прямоугольнику отрезка и снимает только тайлы с этим `Number`, не трогая чужие двери и стены.
+Любой путь удаления (`RemoveDoor`, замена двери по тому же `key`, `Stop()` сценария,
+разрушение сценария) проходит через деструктор, поэтому «забыть почистить» нельзя.
 
 ### 8.5. Геометрия берётся из карты
 
-Blueprint задаёт только позицию: `position`. Форма двери (вниз до ближайшей стены) — это
+Blueprint задаёт только позицию: `position`. Форма двери (вверх до ближайшей стены) — это
 свойство карты, а не сценария, и она одинакова у дверей домов и входа в подземелье.
 Поэтому сканирование (`FillLengthWall(vec2(0, -1), …)`) зашито в сущность, а поля
 `direction`/`length` в JSON не появлялись.
@@ -567,29 +601,120 @@ Blueprint задаёт только позицию: `position`. Форма дв�
   "position": { "x": 1049, "y": 1009 }, "action": "create" }
 { "type": "universal_door_control", "key": "door_1_1", "action": "remove",
   "next_step_id": "part_1_2" }
-{ "type": "dungeon_door_control", "key": "door_2", "action": "remove" }
 ```
 
-- поля те же: `key` (обязательное), `position` (для `create`), `action` (`create` по
-  умолчанию / `remove`), плюс общие `next_step_id`/`timeout` из `InitCommonFields`;
-- `dungeon_door_control` остался отдельным именем, но это наследник без собственной логики
-  (`DungeonDoorControlComponent : ScenarioDoorComponent`, меняется только `Name`) — два
-  имени не могут разъехаться;
-- пустой `key` по-прежнему означает «ничего не делать» и сразу `Finish()`: анонимную дверь
-  нельзя было бы удалить.
+Ни `owner`, ни `mask`, ни глубины стены в blueprint не появилось: владелец двери — сценарий,
+который её создал, а форма берётся из карты. `dungeon_door_control` — пресет того же типа.
 
-### 8.7. Что проверить
+### 8.7. Кто именно должен стоять: три попытки и итог
+
+Один и тот же вопрос — «кого останавливает дверь» — решался трижды, и на нём видно, почему
+маска нужна, но недостаточна:
+
+| раунд | правило | что сломалось |
+| --- | --- | --- |
+| 5 | только персонажи в маске участников | моб подземелья — бот-клиент **вне** маски: `SetDoorHit` не вызывался, `m_vDoorHitSet` пуст, моб уходил через закрытую дверь в комнату, куда игроку нельзя, и objective «осталось убить 1 моба» висел вечно |
+| 12 | дверь без маски, стена мира для всех | исчезла независимость: второй игрок на той же карте ждал у чужой двери, пока первый выполнит действие — «в одиночном сценарии игрок просто стоит и ждёт» |
+| 13 | маска участников **плюс** мобы сценария (`TYPE_BOT_MOB`) | — |
+
+Правило, которое теперь записано в коде: **дверь принадлежит сценарию, а не миру.** Сценарий
+решает, кто в нём участвует (маска) и кто в нём живёт (мобы); всё остальное — чужие игроки,
+чужие мобы, зрители — проходит мимо. Это же объясняет, почему маска остаётся и в `Snap()`:
+чужую дверь не должно быть видно, иначе она выглядит как препятствие, которого нет.
+
+### 8.8. Номер тайла — номер стены, а не номер сущности
+
+Снять маску в раунде 12 было мало ещё и по технической причине: `CCollision` хранит **один
+номер двери на тайл**.
+
+```cpp
+// collision.cpp
+m_pDoor[Index].m_Number = Number;   // SetDoorFromToCollisionAt — перезаписывает номер
+```
+
+Пока номер был `GetID()` сущности, две двери на одной стене (у двух игроков дверь одного шага
+стоит в одной точке карты) жили по очереди: стена принадлежала той, что записала номер
+последней. Пока обе стоят — закрыто (обе помечали всех), но стоило удалить вторую — её
+`Clear` снимал тайлы, и у первой двери стены больше нет, хотя сущность стоит и лазер рисуется.
+Это и есть отчёт «как будто одна дверь на два сценария, проходят оба».
+
+Поэтому номер теперь принадлежит **стене**:
+
+```cpp
+// CBaseDoor: отрезок заканчивается на стене, к которой растёт — этот тайл и есть имя стены
+m_WallNumber = WALL_NUMBER_BASE - GS()->Collision()->GetPureMapIndex(m_PosTo);
+```
+
+Конструктор один на все двери, поэтому номер стены считается в одном месте, а не в каждой
+двери.
+
+- `WALL_NUMBER_BASE = -1000`: snap-id 16-битные, `TEAM_ALL = -2`, `TEAM_SPECTATORS = -1`,
+  так что стены сценариев живут в своём отрицательном диапазоне и ни с кем не сталкиваются;
+- все двери одной стены пишут **один и тот же** номер — перезаписи больше нет;
+- «кого останавливает» решается персонально: `SetDoorHit(m_WallNumber)` получает только тот,
+  кого дверь блокирует (§8.2). Две независимые двери на одной стене работают одновременно;
+- удаление: у каждой стены в `CBaseDoor` есть счётчик (`s_Walls`), дверь снимает тайлы только
+  когда уходит последняя, поэтому порядок удаления не важен и кадра «открытой стены» нет —
+  номер уцелевшей двери уже лежит в `m_vDoorHitSet` персонажей рядом с прошлого тика;
+- отрезки двух дверей одной колонки не пересекаются: `FillLengthWall` кончается на первой
+  стене, поэтому «своя» стена у каждой двери своя, а общая — только у дверей одной стены.
+
+Поверх этого `Tick()` раз в тик проверяет головной тайл стены (`GetDoorTile`): если тайлы
+пусты, дверь записывает стену заново (тайл, занятый чужой стеной, не отбирается — две разные
+стены могут пересечься в одном тайле). Это дешёвая страховка правила «нарисованная дверь всегда
+солидна» — один `GetPureMapIndex` + `GetDoorTile` на дверь за тик.
+
+### 8.9. Что проверить
 
 ```bash
-# сущностей двери и «базовых» дверей ровно одна
-grep -rn "SetDoorFromToCollisionAt" src/game/server/core/scenarios
+# дверь не знает ни одного чужого клиента: только маска сценария и мобы
+grep -n "Blocks" -A 8 src/game/server/core/scenarios/entities/scenario_door.cpp
 
-# обе JSON-имена регистрируются, дублей нет
-grep -rn "ComponentRegistrar<.*Door" src/game/server/core/scenarios
+# номер стены, а не сущности
+grep -rn "WallNumber\|WALL_NUMBER_BASE" src/game/server/core/scenarios
 
-# тайлы снимаются вместе с сущностью
-grep -rn "ClearDoorFromToCollisionAt" src/
+# тайлы снимает последняя дверь стены, счётчик живёт в базовой двери
+grep -rn "s_Walls\|ClearDoorFromToCollisionAt" src/game/server/core/entities/logic/base_door.cpp
+
+# все двери мира — наследники одной базовой двери
+grep -rn "public CBaseDoor" src/
+
+# маска синхронизируется, пока есть двери
+grep -rn "m_Doors.SetClientMask" src/game/server/core/scenarios
 ```
+
+### 8.10. Одна дверь мира для всех, кто не пропускает
+
+Механика двери не принадлежит сценарию: в игре шесть сущностей пишут одни и те же тайлы
+`TILE_STOPA` и отличаются только ответом «кого я держу». Поэтому вся техника собрана в
+`core/entities/logic/base_door.{h,cpp}` (`CBaseDoor`), а каждая дверь — наследник, который
+отвечает на один вопрос:
+
+| дверь | тип сущности | кого держит (`Blocks`) | лазер (`DrawLaser`) |
+| --- | --- | --- | --- |
+| `CEntityScenarioDoor` | `ENTTYPE_DEFAULT_DOOR` | участники маски + мобы | всегда (только для своей маски) |
+| `CEntityHouseDoor` | `ENTTYPE_DEFAULT_DOOR` | все, кроме владельца/его эйдолона или гильдии-владельца | пока закрыта |
+| `CBotWall` | `ENTTYPE_BOT_DOOR` | боты по флагам (гард-неписи проходят) | пока кого-то держит |
+| `CLogicWallWall` | `ENTTYPE_TOOLS` | всех, пока стена цела | пока цела |
+| `CLogicDoorKey` | `ENTTYPE_LASER` | всех, у кого нет предмета | всегда |
+| `CEntityDungeonWaitingDoor` | `ENTTYPE_DUNGEON_DOOR` | всех, пока комната ожидания закрыта | пока закрыта |
+
+Что даёт общая база:
+
+- **один цикл пометки** вместо шести копий: `CBaseDoor::Tick()` идёт по персонажам,
+  спрашивает `Blocks()` и ставит `SetDoorHit(m_WallNumber)` — то же, что делает `CDoor` в
+  Teeworlds 0.7/DDNet через `GetMoveRestrictions(callback, pUser)`;
+- **номер стены вместо snap-id**: раньше каждая дверь, кроме сценарной, писала `GetID()`, и две
+  двери на одной стене затирали номер друг друга (тот же баг, что в §8.8, но для домов и
+  логических стен);
+- **счётчик стен**: последняя ушедшая дверь снимает тайлы, раньше логические стены и боты-стены
+  не снимали их никогда, а дверь дома — тоже;
+- **одна страховка** «нарисованная дверь солидна» и одно место, где рисуется лазер
+  (`LASERTYPE_DOOR`).
+
+Правило для новой двери: если она не пропускает персонажей, она наследует `CBaseDoor` и
+переопределяет `Blocks()` — больше ничего. Свои тайлы (`SetDoorCollisionAt` напрямую) писать
+нельзя: иначе номер стены снова начнёт перезаписываться.
 
 ## 9. Как добавить новый компонент
 
@@ -597,9 +722,9 @@ grep -rn "ClearDoorFromToCollisionAt" src/
 
 1. **Написать класс** в заголовке своего вида — `actions.h` (делает и завершается),
    `conditions.h` (ждёт и решает, когда шаг продолжится) или `objectives.h` (заводит объект
-   в мире и ведёт его прогресс). Основа — `PlayerAwareComponent` из `base.h`;
-   если компоненту нужен конкретный вид сценария, это честно видно по базе
-   (`StepComponent<GroupScenarioBase>` и т.п.), а реестр сам откажет чужому сценарию с логом.
+   в мире и ведёт его прогресс). Основа — `PlayerAwareComponent` из `base.h`; вид сценария в
+   типе компонента не участвует, так что один и тот же компонент работает в учебнике, в
+   подземелье и в мире (§10).
 2. **Дать имя** — `static constexpr std::string_view Name = "<json type>"`. Это ровно то,
    что редактор пишет в blueprint; больше нигде строка не повторяется.
 3. **Добавить строку** в `components/default.cpp` —
@@ -664,3 +789,403 @@ grep -rh "static constexpr std::string_view Name = " src/game/server/core/scenar
 # класс зарегистрирован ровно один раз
 grep -rn "ComponentRegistrar<ScenarioGreetComponent>" src/game/server/core/scenarios/impl/components/default.cpp
 ```
+
+## 10. Все компоненты работают в любом виде сценария (раунд 6)
+
+### 10.1. Было
+
+Вид сценария был частью типа компонента:
+
+```cpp
+class ScenarioGroupLivesComponent  final : public StepComponent<GroupScenarioBase>  // только группа
+class DungeonCompleteComponent     final : public StepComponent<CDungeonScenario>   // только подземелье
+class WorldCompleteComponent       final : public StepComponent<CWorldScenario>     // только мир
+class UniversalConditionItemComponent final : public StepComponent<PlayerScenarioBase> // только один игрок
+```
+
+`StepComponent<TScenario>` делал `dynamic_cast` в `AttachTo`, а `ComponentRegistry::Create()`
+спрашивал `SupportsScenario()` и **выбрасывал** компонент с записью в лог, если сценарий не
+того вида. Из-за этого:
+
+- нельзя было поставить в подземелье «собрать предметы» под именем
+  `universal_condition_item`, хотя по смыслу это просто «у каждого участника есть предмет»;
+- «завершить сценарий» существовало двумя несвязанными компонентами — `dungeon_complete`
+  (дёргает `FinishDungeon()` у контроллера) и `world_complete` (звук + награды);
+- жизни, флаги взаимодействия и точка спавна лежали в `GroupScenarioBase`, то есть у
+  одиночного сценария их просто не было;
+- в каждом `.cpp` компонента нужно было тянуть заголовок конкретного сценария.
+
+### 10.2. Стало: вид сценария — не забота компонента
+
+Отображение «компонент → сценарий» убрано полностью:
+
+| | было | стало |
+| --- | --- | --- |
+| база | `StepComponent<TScenario>` | `StepComponent` (без шаблона) |
+| привязка | `dynamic_cast<TScenario*>` | `m_pScenario = pScenario` |
+| проверка вида | `SupportsScenario()` + отказ в реестре | нет: вид сценария компонент не интересует |
+| `Scenario()` | `TScenario*` | `ScenarioBase*` |
+
+Всё, что нужно компоненту, спрашивается у `ScenarioBase` — одинаково для всех видов:
+
+| Возможность | API | Кто это делает |
+| --- | --- | --- |
+| участники | `ForEachClientID` / `IsParticipant` | переопределено в `Player`/`Group`/`World` |
+| список и маска участников | `GetPlayers` / `GetClientsMask` | выводятся из `ForEachClientID` в базе (§11) |
+| двери | `CreateDoor` / `RemoveDoor` / `HasDoor` | общая модель (§8) |
+| жизни | `GetLives` / `SetLives` / `AddLives` / `ConsumeLife` | расходует режим (подземелье, мир) |
+| флаги взаимодействия | `SetScenarioFlags` / `HasScenarioFlag` | читает `CCharacter` для любого сценария |
+| точка спавна | `SetSpawnPos` / `GetSpawnPos` / `ResetSpawnPos` | читает `CPlayer::TryRespawn` |
+| награды за завершение | `SetCompletionRewards` / `GetCompletionRewards` | заполняет тот, кто запустил сценарий |
+| завершение | `CompleteScenario()` → `OnScenarioComplete()` | вид решает, что значит «завершено» |
+
+`GroupScenarioBase` после этого хранит только набор участников, `PlayerScenarioBase` — один
+cid; ни один компонент не знает ни одного из этих классов.
+
+### 10.3. Что это дало каждому компоненту
+
+- `set_group_lives` / `world_group_lives` — одно и то же поведение в любом сценарии (в
+  одиночном просто нет того, кто тратит жизни);
+- `set_group_flags` — работает и в учебнике: `HasScenarioFlagForPlayer()` спрашивает
+  сценарий игрока, затем группу, затем мир (раньше — только два последних);
+- `set_group_spawn` — точка возрождения теперь учитывается и у одиночного сценария
+  (`CPlayer::TryRespawn` спрашивает `ScenarioPlayerManager`);
+- `universal_condition_item` — «у каждого участника есть N предметов»; для одного игрока это
+  ровно прежнее поведение, для группы — общая цель; пустой состав не закрывает шаг;
+- `dungeon_complete` и `world_complete` — оба зовут `Scenario()->CompleteScenario()`: сценарий
+  сам решает, что делать (`CDungeonScenario::OnScenarioComplete()` завершает забег и
+  награждает группу), а звук и награды `world_complete` выдаёт одинаково везде. Завершение
+  срабатывает в тот же тик: шаг закрывается (`OnEnd` у всех его компонентов), затем сценарий
+  останавливается — то есть `complete` не ждёт остальных компонентов шага;
+- `dungeon_activate_point` — тот же код, что и раньше, теперь честно работает в любом виде.
+
+### 10.4. Упрощения по ходу
+
+- `IStepComponent` похудел на один виртуальный метод (`SupportsScenario`), `Create()` — на
+  одну ветку и один лог;
+- `StepComponent` перестал быть шаблоном: три метода (`Scenario`/`GS`/`Server`) вынесены в
+  `component.cpp`, потому что им нужен полный тип `ScenarioBase`;
+- состояние сценария (`m_Lives`, `m_ScenarioFlags`, `m_SpawnPos`, `m_vRewards`) переехало в
+  `ScenarioBase` из `GroupScenarioBase` — один набор полей вместо «есть у группы, нет у
+  одиночного игрока»;
+- `CWorldScenario` лишился `RewardEntry`/`SetContextRewards`/`GetContextRewards` — награды
+  стали общим свойством сценария (`ScenarioBase::RewardEntry`);
+- добавлен `CScenarioPlayerManager::GetActiveScenarioByPlayer()` — одна точка, где общий код
+  игры узнаёт сценарий одного игрока (раньше такой возможности не было вовсе).
+
+### 10.5. Что проверить
+
+```bash
+# ни один компонент не типизирован по виду сценария
+grep -rn "StepComponent<\|SupportsScenario" src/game/server/core/scenarios
+# регистрация: все 26 имён на месте
+grep -rh "static constexpr std::string_view Name = " src/game/server/core/scenarios/impl/components/*.h | sort
+# состояние сценария живёт в базе
+grep -n "GetLives\|GetSpawnPos\|GetCompletionRewards\|CompleteScenario" src/game/server/core/scenarios/base/scenario_base.h
+```
+
+## 11. Оптимизация API: один примитив участия и обход без аллокаций (раунд 7)
+
+### 11.1. Было
+
+- каждый вид сценария переопределял **четыре** вопроса об участниках
+  (`GetPlayers`, `ForEachClientID`, `GetClientsMask`, `IsParticipant`) — три из них были
+  копиями одного и того же обхода;
+- условие шага (`dynamic_condition`, `condition_movement`, `quest_condition`) на каждом тике
+  собирало `std::vector<CPlayer*>` и потом гоняло по нему `std::count_if` / `std::all_of` /
+  `std::any_of`, то есть аллоцировало в горячем пути и обходило участников по нескольку раз
+  ради «есть ли хоть один» и «все ли»;
+- проверка состояния квеста была написана дважды (в `dynamic_condition` и в
+  `quest_condition`) вместе со своим `enum` и своим парсером;
+- `ScenarioBase::Tick()` каждый тик считал маску участников ради синхронизации дверей — даже
+  когда дверей у сценария нет вообще;
+- `ScenarioStep` трижды повторял одну и ту же ветку «все компоненты / только активный»
+  (`Start`, `Tick`, `End`);
+- правило «смерть тратит жизнь группы, иначе участник выбывает» было скопировано в
+  подземелье и в мир.
+
+### 11.2. Стало
+
+| Что | Как теперь |
+| --- | --- |
+| вопросы об участниках | вид переопределяет только `ForEachClientID` (и `IsParticipant`); `GetPlayers` / `GetClientsMask` считаются один раз в `ScenarioBase` |
+| обход участников в компонентах | `GetParticipants()` → `ScenarioParticipants` — view из двух указателей: `ForEach`, `Count`, `CountIf`, `Any`, `All`, `Empty`; ни одной аллокации |
+| условия шага | `EvaluateCondition(const ScenarioParticipants&)` и `TickBranch(...)`: один и тот же view на условие, таймаут и текст прогресса |
+| состояние квеста | один `EQuestConditionState` + `ParseQuestConditionState()` + `IsQuestInState()` на оба компонента |
+| двери | маска участников считается только когда двери есть (`GetCount() > 0`), см. §8.3 |
+| жизненный цикл шага | `ScenarioStep::ForEachRunningComponent()` — одно правило на `Start`/`Tick`/`End` |
+| жизни группы | `GroupScenarioBase::SpendParticipantLife()` — правило живёт в одном месте, режим только пишет в чат |
+
+### 11.3. Что это меняет для того, кто пишет компонент
+
+```cpp
+void OnActiveImpl() override
+{
+	const auto Participants = GetParticipants();   // без аллокаций
+	if(Participants.Empty())                       // пустой состав не закрывает шаг
+		return;
+
+	if(Participants.All([](CPlayer* pPlayer) { return pPlayer->GetItem(ITEM_ID)->HasItem(); }))
+		Finish();
+}
+```
+
+`GetPlayers()` остался для тех случаев, где нужен именно список (например, выдать каждому
+участнику свой дроп) — но его зовут один раз за шаг, а не каждый тик.
+
+### 11.4. Что не изменилось
+
+- имена и поля JSON: все 26 `type` и их поля прежние;
+- поведение шагов, таймаутов, ветвлений, дверей, наград и завершения;
+- формат логов реестра (`unknown component type`, дубликат имени).
+
+### 11.5. Что проверить
+
+```bash
+# вид переопределяет только примитив участия
+grep -rn "ForEachClientID\|GetPlayers() const override\|GetClientsMask() const override" src/game/server/core/scenarios/base
+# в горячем пути условий нет вектора участников
+grep -rn "const std::vector<CPlayer\*>& vpPlayers" src/game/server/core/scenarios/impl
+# один источник правды для состояния квеста
+grep -rn "IsQuestInState" src/game/server/core/scenarios/impl/components
+```
+
+## 12. Универсальные компоненты и пресеты (раунд 8)
+
+### 12.1. Одно поведение — один класс
+
+После §10 все компоненты уже работали в любом виде сценария, но legacy-имена из
+dungeon/world-blueprint-ов оставались отдельными классами с копией логики, а четыре «гейта»
+повторяли один и тот же каркас. Теперь действует правило: **поведение пишется один раз,
+legacy-имя — это пресет универсального класса**, который меняет только имя в JSON (и, если
+надо, пару значений по умолчанию).
+
+| legacy `type` | универсальный компонент | отличие |
+| --- | --- | --- |
+| `dungeon_door_control` | `universal_door_control` | нет |
+| `world_group_lives` | `set_group_lives` | нет |
+| `dungeon_complete` | `world_complete` | без звука и наград (как было) |
+| `quest_condition` | `dynamic_condition` | пресет `quest_state`, `step = -1`, тихий прогресс |
+
+`dungeon_complete` больше не «второй завершающий компонент», а `class DungeonCompleteComponent
+final : public WorldCompleteComponent` с выключенными эффектами; `quest_condition` — это
+`class ScenarioQuestConditionComponent final : public ScenarioDynamicConditionComponent`,
+конструктор которого дописывает в JSON пресет (`condition_type = quest_state`) и передаёт его
+общему конструктору. Ни одна строка условий не дублируется.
+
+### 12.2. Единый интерфейс гейта
+
+`PlayerAwareComponent` и `ConditionBranchComponent` теперь дают всё, что нужно условию, чтобы
+не повторять каркас:
+
+| Что | Где | Зачем |
+| --- | --- | --- |
+| `GetParticipants()` → `ScenarioParticipants` | `PlayerAwareComponent` | обход без аллокаций: `ForEach`, `Count`, `CountIf`, `Any`, `All`, `None` |
+| `MatchesParticipants(Pred)` | `PlayerAwareComponent` | сразу учитывает `entire_group` (§12.3) |
+| `BroadcastToParticipants(priority, fmt, ...)` | `PlayerAwareComponent` | одна строка на участника, формат `{}` как у сервера |
+| `IsCharacterNear(...)` | `PlayerAwareComponent` | общая проверка «персонаж в радиусе» для зон и точек захвата |
+| `BroadcastObjective(fmt, ...)` | `ConditionBranchComponent` | та же строка + ` Time left: Ns`, если у гейта есть `timeout` |
+| таймер гейта | `ConditionBranchComponent` | `OnStartImpl()` у базы `final`: забыть `StartBranchTimer()` больше нельзя |
+
+Отсюда: `dynamic_condition`, `condition_movement`, `quest_condition` и
+`dungeon_activate_point` отличаются только предикатом и текстом, а не каркасом. Проверки
+квеста, «все/любой участник», «N из M в зоне» и текст с таймером написаны один раз.
+
+### 12.3. Общие поля шага и компонента
+
+`entire_group` переехал в `StepComponent::InitCommonFields()`, рядом с `execution_time` и
+`next_step_id`: это свойство не гейта, а любого компонента, который проверяет участников, и
+теперь оно читается в одном месте.
+
+`ScenarioBase` хранит blueprint: `SetBlueprint(json)` в конструкторе вида и
+`OnSetupScenario()` по умолчанию вызывает `SetupFromBlueprint(m_Blueprint)`. Из
+`CDungeonScenario`, `CWorldScenario` и `CUniversalScenario` ушли поле `m_JsonData` и метод
+`OnSetupScenario()` — три копии одного и того же кода больше нет.
+
+### 12.4. Мёртвый код и читаемость
+
+- `ConditionPriority` / `m_Priority` удалены: значение всегда было `CONDITION_AND_TIMER`,
+  ветка «условие ИЛИ таймер» недостижима. Правило сформулировано в одном месте —
+  `delay` это *дополнительное* требование, а не альтернатива (`ScenarioStep::IsCompleted()`);
+- `ScenarioBase::Tick()` не считает маску участников, если у сценария нет дверей
+  (`m_Doors.IsEmpty()`), — самый частый случай;
+- `ForEachScenarioClientID` удалён: все трансляции идут через `BroadcastToParticipants`, и у
+  компонента остался один способ дойти до игрока;
+- имена приведены к одному правилу (`m_Value`, `m_pScenario`, `m_vMarkers`, `...ID`):
+  `m_vDoors` → `m_Doors`, карта дверей → `m_DoorsByKey`, `m_bIsFinished` → `m_Finished`,
+  `m_GroupSpawnPos` → `m_SpawnPos`, `m_MsgInfo` → `m_Message`, `m_DelayTick` → `m_DelayTicks`,
+  `m_Action` (текст) → `m_ActionText`; в `scenario_base_group.cpp` убраны два поиска по
+  множеству на один `insert`.
+
+### 12.5. Совместимость
+
+- 26 JSON-имён и все поля прежние; `tutorial_data.json`, `dungeon_data.json` и world-blueprint-ы
+  читаются без изменений;
+- поведение шагов, таймаутов, ветвлений, дверей, жизней, наград и завершения не изменилось;
+  тексты objective-строк совпадают байт-в-байт (суффикс ` Time left: {}s` дописывается к
+  формату, а не к результату);
+- `dungeon_complete` по-прежнему завершает сценарий без звука и наград;
+- единственное наблюдаемое изменение — `quest_condition` принимает те же необязательные поля,
+  что и `dynamic_condition` (`invert`, `show_progress`, `check_once`), которых у него раньше
+  не было.
+
+### 12.6. Что проверить
+
+```bash
+# пресеты: ни одного второго "завершающего" или "квестового" класса с логикой
+grep -n "class DungeonCompleteComponent\|class ScenarioQuestConditionComponent" -A 12 \
+  src/game/server/core/scenarios/impl/components/*.h
+# единый интерфейс гейта
+grep -rn "MatchesParticipants\|BroadcastObjective\|IsCharacterNear" src/game/server/core/scenarios/impl/components
+# blueprint живёт в базе
+grep -rn "m_JsonData\|SetBlueprint" src/game/server/core/scenarios
+# мёртвый приоритет условия не вернулся
+grep -rn "ConditionPriority\|CONDITION_OR_TIMER" src/ || echo "ok"
+```
+
+## 13. Раунд 12: сценарные объекты в общем мире (три бага и весь класс)
+
+### 13.1. Что пришло из игры
+
+| # | симптом из отчёта | компоненты |
+| --- | --- | --- |
+| 1 | моб прошёл через закрытую дверь подземелья в комнату, куда игроку нельзя, и objective «осталось убить 1 моба» больше не завершается | `defeat_mobs` + `universal_door_control` |
+| 2 | в одиночном сценарии второй игрок прошёл сквозь дверь, у которой стоял первый, «как будто одна дверь на два сценария» | `universal_door_control` |
+| 3 | в одиночном сценарии видны shootmarkers других игроков | `universal_shootmarkers` |
+
+Общее у всех трёх одно: сценарий создаёт сущность в **общем** мире сервера и рассчитывает,
+что мир сам разберётся, кому она принадлежит. Мир не разбирается — ему никто не сказал, а
+сказано было только половине сущностей и только в одном месте (`CBaseEntity::Snap`).
+
+### 13.2. Баги 1 и 2: кого останавливает дверь
+
+Дверь подземелья помечала только тех персонажей, у которых есть `CPlayer` и чей cid входит в
+`m_ClientMask`:
+
+```cpp
+// было в раунде 5
+const CPlayer* pPlayer = pChar->GetPlayer();
+if(!pPlayer || !CmaskIsSet(m_ClientMask, pPlayer->GetCID()))
+    continue;
+```
+
+Моб подземелья — это бот-клиент (`GS()->CreateBot(TYPE_BOT_MOB, ...)`), а `GetClientsMask()`
+строится по участникам сценария (§11), то есть **без** мобов. Условие ложно → `SetDoorHit` не
+вызывается → `m_vDoorHitSet` пуст → `ApplyMoveRestrictions` пропускает моба сквозь `TILE_STOPA`
+двери, в комнату, куда игроку нельзя, и objective «осталось убить 1 моба» висит вечно.
+
+Второй отчёт («второй игрок проходит сквозь дверь, как будто она одна на два сценария») был
+про то же место с другой стороны, и он же показал, что простого ответа «дверь — стена мира»
+недостаточно: в раунде 12 маску убрали совсем, и тогда игрок в своём одиночном сценарии стал
+ждать у чужой двери, пока второй выполнит действие. Итог (§8.2, §8.7):
+
+- **маска осталась** — но только как «участники этого сценария»;
+- **мобы блокируются всегда** — они существа сценария, а не посторонние;
+- **игрок из другого сценария проходит** — одиночные сценарии независимы, ждать некому.
+
+Техническая половина этого бага — номер тайла, а не маска (§8.8): две двери на одной стене
+перезаписывали номер друг друга, и удаление второй открывало стену для первой. Номер теперь
+принадлежит стене (`m_WallNumber`), а блокировка решается персонально через `SetDoorHit()`,
+поэтому две независимые двери на одной стене работают одновременно, а счётчик стен в
+`CBaseDoor` снимает тайлы только вместе с последней дверью.
+
+### 13.3. Баг 3: маска проверялась после отправки снапшота
+
+`CBaseEntity::Snap` — единственное место, где вообще спрашивалась `m_Mask`:
+
+```cpp
+void CBaseEntity::Snap(int SnappingClient)
+{
+    if(IsVisibleFor(SnappingClient))
+        TriggerEvent(EventSnap, SnappingClient, m_vIDs);
+}
+```
+
+Наследники рисуют себя **до** вызова базы:
+
+```cpp
+// было: CPickupEntity::Snap
+if(NetworkClipped(SnappingClient)) return;
+GS()->SnapPickup(SnappingClient, GetID(), m_Pos, ...);   // уже нарисовано
+CBaseEntity::Snap(SnappingClient);                       // маска спрашивается только здесь
+```
+
+Маску мишени выставляли правильно (`CShootmarkerObjective::Setup(..., GetObjectiveOwnerID(),
+GetClientsMask())`), но `SnapPickup`/`SnapLaser` уходили всем клиентам в поле зрения — в
+одиночном сценарии все видели мишени всех. Маска «работала» только для
+`TriggerEvent(EventSnap)`, то есть для скиллов, и это маскировало ошибку.
+
+Решение — одно правило, проверяемое **до** рисования (`base_entity.{h,cpp}`):
+
+```cpp
+bool CBaseEntity::IsVisibleFor(int SnappingClient) const
+{
+    // -1 — снапшот «не для клиента»: область видимости скрывает сущность от игрока, не от него
+    if(SnappingClient < 0)
+        return true;
+
+    return m_Mask == CmaskAll() || CmaskIsSet(m_Mask, SnappingClient);
+}
+```
+
+`CPickupEntity::Snap` и `CLaserEntity::Snap` начинаются с
+`if(!IsVisibleFor(SnappingClient) || NetworkClipped(SnappingClient)) return;`.
+
+Побочно снят UB: `CmaskIsSet(Mask, -1)` — это `CmaskOne(-1)`, то есть `1 << -1`. База
+вызывалась и с `SnappingClient == -1`, а ветка `m_Mask == CmaskAll()` отсекала его не всегда.
+`IsVisibleFor` отвечает про -1 явно, до арифметики.
+
+### 13.4. Баг 1, вторая половина: objective считал мобов, которых уже нет
+
+Аннигиляция в `defeat_mobs` завершается, когда `m_SpawnedBotIds` пуст, а список уменьшается
+только в `OnCharacterDeath` и только для моба из списка. Если моб исчез без события смерти
+(бот выгружен, персонаж снят движком, запись игрока пропала вместе с миром), cid оставался в
+списке навсегда: шаг ждал убийство, которого уже нельзя сделать — тот самый «остался 1 моб»,
+когда моб вне досягаемости (застрял в закрытой комнате, ушёл в другой мир, был разобран).
+
+```cpp
+void PruneVanishedMobs()
+{
+    std::erase_if(m_SpawnedBotIds, [this](int ClientID)
+    {
+        const auto* pPlayer = GS()->GetPlayer(ClientID);
+        return !pPlayer || !pPlayer->IsBot()
+            || static_cast<const CPlayerBot*>(pPlayer)->GetBotType() != TYPE_BOT_MOB;
+    });
+}
+```
+
+Вызывается в начале `OnActiveImpl()`: счётчик следует за миром, а не за списком, который
+никто не чистит. Переиспользованный cid (игрок или другой бот) мобом этого шага не считается.
+
+### 13.5. Что нашлось в том же классе
+
+| место | что было | стало |
+| --- | --- | --- |
+| персональный дроп задачи (`CEntityDropItem`) | дроп одного игрока лежал в общем мире: его видели все, а не-владелец рядом получал ещё и чат `You have … Replace with …` | `SetPersonal()` у сценарного дропа: `IsVisibleForClient` отсекает чужих, `Tick` не шлёт им сообщение; гравипушка и раньше фильтровала через `CanTake` |
+| `CEntityObjectDestroy` (`scenarios/entities/dungeon/object_destroy.*`) | сценарная сущность без маски, тикает всех персонажей | ниоткуда не создаётся (мёртвый код); при возврате в blueprint её нужно переписать по общему правилу |
+
+Проверено и оставлено как есть: `CreateHammerHit(pos, mask)`, `CreatePlayerSpawn(pos, mask)`,
+`CreateDamage(..., mask)`, `CShootmarkerObjective::TickMarker` (снаряд чужого клиента мишень
+не разрушает), `CItemPickupObjective` (дроп на участника), `CEntityDropItem::CanTake`,
+`CEntityDungeonWaitingDoor` (маски не было и нет).
+
+### 13.6. Как это проверять при ревью
+
+```bash
+# дверь останавливает только своих: участников и мобов сценария
+grep -n "Blocks" -A 8 src/game/server/core/scenarios/entities/scenario_door.cpp
+# номер тайла принадлежит стене, а не сущности
+grep -rn "WallNumber\|WALL_NUMBER_BASE" src/game/server/core/scenarios
+# маска спрашивается до рисования, а не после
+grep -rn "IsVisibleFor" src/game/server/core/entities/group
+# сценарный дроп персонален
+grep -rn "SetPersonal" src/game/server/core
+# objective не ждёт моба, которого нет
+grep -rn "PruneVanishedMobs" src/game/server/core/scenarios
+```
+
+Правило в одну строку: **сценарная сущность обязана ответить на два вопроса по отдельности —
+кто её видит (маска на снапшоте) и кого она останавливает (маска участников плюс существа
+сценария).** Ответ «все» неверен дважды: он ломает независимость одиночных сценариев, а ответ
+«никто», наоборот, выпускает моба из закрытой комнаты.

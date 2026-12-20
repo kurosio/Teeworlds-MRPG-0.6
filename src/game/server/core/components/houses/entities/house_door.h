@@ -1,14 +1,20 @@
 #ifndef GAME_SERVER_CORE_COMPONENTS_HOUSES_ENTITIES_HOUSE_DOOR_H
 #define GAME_SERVER_CORE_COMPONENTS_HOUSES_ENTITIES_HOUSE_DOOR_H
 
-#include <game/server/entity.h>
+#include <game/server/core/entities/logic/base_door.h>
 
 #include <components/houses/base/interface_house.h>
 
 class CHouse;
 class CGuildHouse;
 
-class CEntityHouseDoor : public CEntity
+/**
+ * @brief The door of a player or a guild house.
+ *
+ * The owner and his eidolon have a key, and a house without an owner keeps its doors open. The
+ * interaction with the hammer lives here, the wall itself in `CBaseDoor`.
+ */
+class CEntityHouseDoor : public CBaseDoor
 {
 	enum class State
 	{
@@ -21,11 +27,13 @@ class CEntityHouseDoor : public CEntity
 	vec2 m_PosControll {};
 	State m_State {};
 
+	bool Blocks(const CCharacter* pChar) const override;
+	bool DrawLaser() const override { return IsClosed(); }
+
 public:
 	CEntityHouseDoor(CGameWorld* pGameWorld, IHouse* pHouse, const std::string& Name, vec2 Pos);
 
 	void Tick() override;
-	void Snap(int SnappingClient) override;
 
 	void Open();
 	void Close();

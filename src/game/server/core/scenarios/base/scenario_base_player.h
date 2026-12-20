@@ -35,9 +35,7 @@ public:
 	int GetClientID() const noexcept { return m_ClientID; }
 	CPlayer* GetPlayer() const;
 
-	std::vector<CPlayer*> GetPlayers() const override;
 	void ForEachClientID(const std::function<void(int)>& Func) const override;
-	int64_t GetClientsMask() const override;
 	bool IsParticipant(int ClientID) const override { return m_ClientID == ClientID; }
 	int GetObjectiveOwnerID() const override { return m_ClientID; }
 };

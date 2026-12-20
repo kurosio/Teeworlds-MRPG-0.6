@@ -10,7 +10,9 @@ CPickupEntity::CPickupEntity(CGameWorld* pGameWorld, const std::shared_ptr<CEnti
 
 void CPickupEntity::Snap(int SnappingClient)
 {
-	if(NetworkClipped(SnappingClient))
+	// the mask is checked before anything is drawn: a marker of another player's scenario is
+	// not a world object, and the whole server must not see it
+	if(!IsVisibleFor(SnappingClient) || NetworkClipped(SnappingClient))
 		return;
 
 	GS()->SnapPickup(SnappingClient, GetID(), m_Pos, m_Options.Type, m_Options.Subtype);
