@@ -1470,3 +1470,17 @@ grep -rn "activate_point" src/game/server/core/scenarios/ | head
 # мишени: четыре счётчика и строка прогресса
 grep -n "GetTotalHits\|GetHits\|Objective: shoot the targets" -r src/game/server/core/scenarios/
 ```
+### 17.7. Навигация: «остановить сценарий» и поля, которые ничего не делают
+
+Сервер завершает сценарий по своему маркеру `::end` (`END_SCENARIO_STEP_ID` в `src/base/types.h`):
+`ApplyNextStep()` проверяет его раньше поиска шага. Редактор об этом не знал: в списке переходов
+такого варианта не было, граф считал ссылку на `::end` битой, а PHP-валидация отвечала
+`broken_step_link`, поэтому сохранённый переход молча терялся при редактировании компонента.
+Теперь `::end` — обычное значение поля перехода («Stop scenario»), а битой ссылкой не считается
+ни в графе, ни в PHP.
+
+Заодно убраны поля, которые сервер для этих компонентов не читает: у гейтов
+(`condition_movement`, `dynamic_condition`, `use_chat_code`, `item_condition`, `branch_random`)
+переход задаётся своими `pass/fail/true/false_step_id` и перекрывает `next_step_id`, а
+`scenario_complete`/`dungeon_complete` завершают сценарий через `CompleteScenario()`. Форма
+больше не предлагает там «Go to step», иначе пользователь настраивал бы то, что не работает.
