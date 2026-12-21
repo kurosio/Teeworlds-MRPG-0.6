@@ -78,6 +78,36 @@ int64_t ScenarioBase::GetClientsMask() const
 	return Mask;
 }
 
+int ScenarioBase::GetVariable(std::string_view Name) const
+{
+	const auto It = m_Variables.find(Name);
+	return It == m_Variables.end() ? 0 : It->second;
+}
+
+std::string ScenarioBase::ExpandVariables(std::string_view Text) const
+{
+	std::string Result;
+	while(!Text.empty())
+	{
+		const auto Start = Text.find("${");
+		if(Start == Text.npos)
+			break;
+		const auto End = Text.find('}', Start + 2);
+		if(End == Text.npos)
+			break;
+		Result += Text.substr(0, Start);
+		const auto Key = Text.substr(Start + 2, End - Start - 2);
+		const auto It = m_Variables.find(Key);
+		if(It == m_Variables.end())
+			Result += Text.substr(Start, End - Start + 1);
+		else
+			Result += std::to_string(It->second);
+		Text.remove_prefix(End + 1);
+	}
+	Result += Text;
+	return Result;
+}
+
 bool ScenarioBase::ConsumeLife()
 {
 	if(m_Lives <= 0)
@@ -187,6 +217,7 @@ void ScenarioBase::Start()
 	if(m_Running)
 		return;
 
+	m_Variables.clear();
 	OnSetupScenario();
 
 	if(m_StartStepId.empty() && !m_vStepOrder.empty())

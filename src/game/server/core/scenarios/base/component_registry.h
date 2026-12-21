@@ -25,13 +25,7 @@
  *
  * The registry is also the one gate for component availability: it stores the `SceneKinds` and
  * `SceneForms` masks of every class and refuses a component that does not belong to the scenario
- * being built — a `dungeon_complete` in a universal scenario, a `group_set_lives` in a scene of
- * one player.
- *
- * The JSON name of a component says where it lives, so the name of a targeted type carries the
- * prefix of its scope (`group_`, `dungeon_`, `world_`) and a universal one carries none. The names
- * the blueprints used before that rule are kept as aliases here, in one table, so an old file
- * loads as it was written instead of losing its components.
+ * being built. Historical prefixes do not define availability. Old names are kept as aliases.
  */
 
 //! Every registered type must be a step component constructible from its blueprint JSON.
@@ -140,8 +134,7 @@ public:
 	 *
 	 * A universal component is created everywhere, a targeted one only in its own kind, and a
 	 * group one only in a group scenario: the blueprint keeps the entry, the step runs without it
-	 * and the log says why (a `dungeon_complete` does not end a tutorial, a `group_set_lives` does
-	 * not set the lives of a single player).
+	 * and the log says why.
 	 *
 	 * @return nullptr for an unknown type or for a type of another kind or form (all logged): the
 	 *         step simply runs without that component. A blueprint must never be able to take the

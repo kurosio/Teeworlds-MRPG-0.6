@@ -4,5 +4,14 @@
 
 bool CUniversalScenario::OnStopConditions()
 {
-	return PlayerScenarioBase::OnStopConditions() || !GS()->GetPlayerChar(m_ClientID);
+	if(PlayerScenarioBase::OnStopConditions())
+		return true;
+	if(GS()->GetPlayerChar(m_ClientID))
+	{
+		m_WaitingForRespawn = false;
+		return false;
+	}
+	if(!m_WaitingForRespawn)
+		m_WaitingForRespawn = ConsumeLife();
+	return !m_WaitingForRespawn;
 }

@@ -6,13 +6,9 @@
 // start up and binds the class to the registry by its own `Name`. A new component adds a
 // single line here - the registry never repeats a JSON string.
 //
-// The lists below follow the JSON names of default.h: the first block has no prefix and is
-// created everywhere, then the `group_` block of the group form and the `dungeon_` block of the
-// dungeon. The masks are declared by the classes themselves, the grouping here is only how a
-// reader finds them.
-
-// no prefix: every kind, every form
-// actions.h
+template struct ComponentRegistrar<ScenarioSetVariable>;
+template struct ComponentRegistrar<ScenarioRandomVariable>;
+template struct ComponentRegistrar<ScenarioBranchVariable>;
 template struct ComponentRegistrar<ScenarioMessageComponent>;
 template struct ComponentRegistrar<ScenarioEmoteComponent>;
 template struct ComponentRegistrar<ScenarioFollowCameraComponent>;
@@ -36,14 +32,11 @@ template struct ComponentRegistrar<ScenarioShootmarkersComponent>;
 template struct ComponentRegistrar<ScenarioPickItemTaskComponent>;
 template struct ComponentRegistrar<ScenarioDefeatMobsComponent>;
 
-// group_: the group form only
 // actions.h
 template struct ComponentRegistrar<ScenarioGroupFlagsComponent>;
 template struct ComponentRegistrar<ScenarioGroupLivesComponent>;
 template struct ComponentRegistrar<ScenarioGroupSpawnComponent>;
 
-// dungeon_: the dungeon only
-// actions.h
 template struct ComponentRegistrar<DungeonCompleteComponent>;
 
 // objectives.h

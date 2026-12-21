@@ -10,6 +10,8 @@
 
 #include "base.h"
 
+#include <random>
+
 /**
  * @file actions.h
  * @brief Components that do something and are done — they call Finish() in their first hook.
@@ -29,6 +31,68 @@
 // -------------------------------------------------------
 // Presentation
 // -------------------------------------------------------
+
+//! Draw once on entry, so messages, timers and routes can reuse the same result.
+class ScenarioRandomVariable final : public StepComponent
+{
+	std::string m_Name;
+	int m_Min, m_Max;
+
+public:
+	static constexpr std::string_view Name = "random_variable";
+	explicit ScenarioRandomVariable(const nlohmann::json& j)
+		: m_Name(VariableName(j, "variable", true)), m_Min(VariableValue(j, "minimum")), m_Max(VariableValue(j, "maximum"))
+	{
+		InitCommonFields(j);
+		if(m_Min > m_Max)
+			throw std::invalid_argument("minimum > maximum");
+	}
+
+private:
+	void OnStartImpl() override
+	{
+		static thread_local std::mt19937 Generator(static_cast<unsigned>(std::rand()));
+		Scenario()->SetVariable(m_Name, std::uniform_int_distribution<int>(m_Min, m_Max)(Generator));
+		Finish();
+	}
+};
+
+//! Updates the shared counter once when the component starts, including on loop re-entry.
+class ScenarioSetVariable final : public StepComponent
+{
+	std::string m_Name, m_Source, m_Operation;
+	int m_Value;
+
+public:
+	static constexpr std::string_view Name = "set_variable";
+
+	explicit ScenarioSetVariable(const nlohmann::json& j)
+		: m_Name(VariableName(j, "variable", true)), m_Source(VariableName(j, "source_variable")),
+		  m_Operation(j.value("operation", "set")), m_Value(VariableValue(j, "value"))
+	{
+		InitCommonFields(j);
+		if(m_Operation != "set" && m_Operation != "add" && m_Operation != "sub" && m_Operation != "min" && m_Operation != "max")
+			throw std::invalid_argument("operation");
+	}
+
+private:
+	void OnStartImpl() override
+	{
+		const int64_t Current = Scenario()->GetVariable(m_Name);
+		int64_t Result = m_Source.empty() ? m_Value : Scenario()->GetVariable(m_Source);
+		if(m_Operation == "add")
+			Result = Current + Result;
+		else if(m_Operation == "sub")
+			Result = Current - Result;
+		else if(m_Operation == "min")
+			Result = std::min(Current, Result);
+		else if(m_Operation == "max")
+			Result = std::max(Current, Result);
+
+		Scenario()->SetVariable(m_Name, static_cast<int>(std::clamp<int64_t>(Result, INT32_MIN, INT32_MAX)));
+		Finish();
+	}
+};
 
 /**
  * @class ScenarioMessageComponent
@@ -64,13 +128,15 @@ private:
 	void OnStartImpl() override
 	{
 		const int Time = std::max(GetExecutionTimeTick(), Server()->TickSpeed());
-		ForEachScenarioPlayer([this, Time](CPlayer* pPlayer)
+		const auto Chat = Scenario()->ExpandVariables(m_Chat);
+		const auto Broadcast = Scenario()->ExpandVariables(m_Broadcast);
+		ForEachScenarioPlayer([this, Time, &Chat, &Broadcast](CPlayer* pPlayer)
 		{
 			if(!m_Chat.empty())
-				GS()->Chat(pPlayer->GetCID(), m_Chat.c_str());
+				GS()->Chat(pPlayer->GetCID(), Chat.c_str());
 
 			if(!m_Broadcast.empty())
-				GS()->Broadcast(pPlayer->GetCID(), BroadcastPriority::TitleInformation, Time, m_Broadcast.c_str());
+				GS()->Broadcast(pPlayer->GetCID(), BroadcastPriority::TitleInformation, Time, Broadcast.c_str());
 		});
 		Finish();
 	}
@@ -428,8 +494,6 @@ public:
 
 	//! JSON `type` of this component in a scenario blueprint.
 	static constexpr std::string_view Name = "group_set_flags";
-	//! Group state of a run of several participants, see scenario_kind.h.
-	static constexpr int SceneForms = SCENARIOFORM_GROUP;
 
 private:
 	void OnStartImpl() override
@@ -468,8 +532,6 @@ public:
 
 	//! JSON `type` of this component in a scenario blueprint.
 	static constexpr std::string_view Name = "group_set_lives";
-	//! Group state of a run of several participants, see scenario_kind.h.
-	static constexpr int SceneForms = SCENARIOFORM_GROUP;
 
 private:
 	void OnStartImpl() override
@@ -478,7 +540,7 @@ private:
 		{
 			case EAction::Set: Scenario()->SetLives(m_Value); break;
 			case EAction::Add: Scenario()->AddLives(m_Value); break;
-			case EAction::Subtract: Scenario()->AddLives(-m_Value); break;
+			case EAction::Subtract: Scenario()->AddLives(-int64_t(m_Value)); break;
 		}
 		Finish();
 	}
@@ -505,8 +567,6 @@ public:
 
 	//! JSON `type` of this component in a scenario blueprint.
 	static constexpr std::string_view Name = "group_set_spawn";
-	//! Group state of a run of several participants, see scenario_kind.h.
-	static constexpr int SceneForms = SCENARIOFORM_GROUP;
 
 private:
 	void OnStartImpl() override
@@ -547,6 +607,8 @@ private:
 	{
 		for(const auto& Reward : Scenario()->GetCompletionRewards())
 		{
+			if(!CItemDescription::Data().contains(Reward.m_ItemID))
+				continue;
 			auto* pItem = pPlayer->GetItem(Reward.m_ItemID);
 			if(!pItem || random_float(100.0f) > Reward.m_Chance)
 				continue;
@@ -592,8 +654,7 @@ private:
  *
  * The same completion as `scenario_complete`, without the sound and the rewards — exactly as
  * before, so an existing dungeon keeps its presentation and its reward flow (the mode awards the
- * group itself). The finish belongs to the dungeon, hence the `dungeon_` prefix: a tutorial or a
- * world event completes with `scenario_complete`, or simply ends with its last step.
+ * group itself). The legacy name now selects silent completion in any mode.
  */
 class DungeonCompleteComponent final : public ScenarioCompleteComponent
 {
@@ -605,8 +666,6 @@ public:
 
 	//! JSON `type` of this component in a scenario blueprint.
 	static constexpr std::string_view Name = "dungeon_complete";
-	//! Dungeon only, see scenario_kind.h: the base class is universal.
-	static constexpr int SceneKinds = SCENEKIND_DUNGEON;
 };
 
 #endif

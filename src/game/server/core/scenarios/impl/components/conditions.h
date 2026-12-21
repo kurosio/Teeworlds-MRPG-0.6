@@ -129,7 +129,7 @@ inline bool IsQuestInState(const CPlayer* pPlayer, int QuestID, EQuestConditionS
  * Dynamic branching (optional, see ConditionBranchComponent):
  * @param pass_step_id (string): jump here when the condition is satisfied.
  * @param timeout (int seconds): give up after N seconds (0 = wait forever).
- * @param fail_step_id (string): jump here on timeout.
+ * @param fail_step_id (string): jump here on false, after timeout if configured.
  */
 class ScenarioDynamicConditionComponent : public ConditionBranchComponent
 {
@@ -169,7 +169,6 @@ class ScenarioDynamicConditionComponent : public ConditionBranchComponent
 	int m_Step { 0 };
 	bool m_Invert { false };
 	bool m_ShowProgress { true };
-	bool m_CheckOnce { false };
 
 	static EConditionType ParseConditionType(const std::string& Type)
 	{
@@ -248,7 +247,7 @@ class ScenarioDynamicConditionComponent : public ConditionBranchComponent
 
 	bool EvaluateItems(const ScenarioParticipants& Participants) const
 	{
-		if(m_ItemID <= 0 || Participants.Empty())
+		if(m_ItemID <= 0 || !CItemDescription::Data().contains(m_ItemID) || Participants.Empty())
 			return false;
 
 		if(m_ItemScope == EItemScope::Total)
@@ -311,7 +310,6 @@ public:
 		m_Step = j.value("step", 0);
 		m_Invert = j.value("invert", false);
 		m_ShowProgress = j.value("show_progress", true);
-		m_CheckOnce = j.value("check_once", false);
 	}
 
 	//! JSON `type` of this component in a scenario blueprint.
@@ -322,15 +320,8 @@ private:
 	{
 		const auto Participants = GetParticipants();
 
-		// A one-shot decision chooses the failure path immediately; the default still waits.
-		if(m_CheckOnce)
-		{
-			if(EvaluateCondition(Participants))
-				FinishPassed();
-			else
-				FinishTimedOut();
+		if(Participants.Empty() && m_ConditionType != EConditionType::PlayersCount && m_ConditionType != EConditionType::AlivePlayersCount)
 			return;
-		}
 
 		if(TickBranch(Participants))
 			return;
@@ -447,10 +438,26 @@ private:
 	void OnStartImpl() override
 	{
 		// one roll of the shared RNG instead of a modulo of rand()
-		const bool Passed = random_float(100.0f) < static_cast<float>(m_ChancePercent);
-		m_NextStepId = Passed ? m_TrueStepId : m_FalseStepId;
-		Finish();
+		const bool Passed = m_ChancePercent == 100 || random_float(100.0f) < static_cast<float>(m_ChancePercent);
+		const auto& Target = Passed ? m_TrueStepId : m_FalseStepId;
+		FinishBranch(Target);
 	}
+};
+
+//! A dedicated decision samples the counter once, before later sequential actions.
+class ScenarioBranchVariable final : public StepComponent
+{
+public:
+	static constexpr std::string_view Name = "branch_variable";
+	explicit ScenarioBranchVariable(const nlohmann::json& j)
+	{
+		if(!j.contains("route_variable"))
+			throw std::invalid_argument("route_variable");
+		InitCommonFields(j);
+	}
+
+private:
+	void OnStartImpl() override { FinishVariableBranch(); }
 };
 
 /**
@@ -465,7 +472,7 @@ private:
  * @param hidden (bool): do not show the objective in the broadcast (default true).
  * @param entire_group (bool): one participant or all of them.
  */
-class ScenarioUseChatComponent final : public PlayerAwareComponent, public IEventListener
+class ScenarioUseChatComponent final : public TimedObjectiveComponent, public IEventListener
 {
 	ScopedEventListener m_ListenerScope {};
 	std::string m_ChatCode {};
@@ -476,7 +483,7 @@ class ScenarioUseChatComponent final : public PlayerAwareComponent, public IEven
 public:
 	explicit ScenarioUseChatComponent(const nlohmann::json& j)
 	{
-		InitCommonFields(j);
+		InitObjectiveFields(j);
 		m_ChatCode = j.value("code", "");
 		m_Hidden = j.value("hidden", true);
 		m_ListenerScope.Init(this, IEventListener::PlayerChat);
@@ -486,13 +493,13 @@ public:
 	static constexpr std::string_view Name = "use_chat_code";
 
 private:
-	void OnStartImpl() override
+	void StartObjective() override
 	{
 		m_vWritten.clear();
 		m_ListenerScope.Register();
 	}
 
-	void OnActiveImpl() override
+	void TickObjective() override
 	{
 		if(m_Hidden || !Scenario()->IsSecondBoundary())
 			return;
@@ -513,7 +520,7 @@ private:
 
 		// one writer is enough, or everybody has to write it (entire_group)
 		if(MatchesParticipants([this](CPlayer* pPlayer) { return m_vWritten.contains(pPlayer->GetCID()); }))
-			Finish();
+			FinishObjective();
 	}
 
 	void OnEndImpl() override
@@ -535,7 +542,7 @@ private:
  *
  * JSON fields: item_id (int), required (int), remove (bool), show_progress (bool).
  */
-class ItemConditionComponent final : public PlayerAwareComponent
+class ItemConditionComponent final : public ConditionBranchComponent
 {
 	int m_ItemID { -1 };
 	int m_Required {};
@@ -546,6 +553,7 @@ public:
 	explicit ItemConditionComponent(const nlohmann::json& j)
 	{
 		InitCommonFields(j);
+		InitBranchFields(j);
 		m_ItemID = j.value("item_id", -1);
 		// omitted required means "at least one": zero used to finish the step instantly
 		m_Required = std::max(1, j.value("required", 0));
@@ -561,15 +569,33 @@ public:
 	static constexpr std::string_view Name = "item_condition";
 
 private:
+	bool EvaluateCondition(const ScenarioParticipants& Participants) const override
+	{
+		return MatchesParticipants(Participants, [this](CPlayer* pPlayer)
+		{
+			const auto* pItem = pPlayer->GetItem(m_ItemID);
+			return pItem && pItem->GetValue() >= m_Required;
+		});
+	}
+
+	void OnPassed(const ScenarioParticipants& Participants) override
+	{
+		if(!m_Remove)
+			return;
+		Participants.ForEach([this](CPlayer* pPlayer)
+		{
+			if(auto* pItem = pPlayer->GetItem(m_ItemID); pItem && pItem->GetValue() >= m_Required)
+				pItem->Remove(m_Required);
+		});
+	}
+
 	void OnActiveImpl() override
 	{
-		if(m_ItemID < 0)
+		if(!CItemDescription::Data().contains(m_ItemID))
 			return;
 
 		const auto Participants = GetParticipants();
-
-		// nobody to check yet: the step must not complete on an empty participant set
-		if(Participants.Empty())
+		if(Participants.Empty() || TickBranch(Participants))
 			return;
 
 		// the progress line is cosmetic and per participant, so it runs for everybody at once
@@ -585,22 +611,6 @@ private:
 				}
 			});
 		}
-
-		if(!MatchesParticipants(Participants, [this](CPlayer* pPlayer)
-		{
-			const auto* pItem = pPlayer->GetItem(m_ItemID);
-			return pItem && pItem->GetValue() >= m_Required;
-		}))
-			return;
-
-		if(m_Remove)
-			ForEachScenarioPlayer([this](CPlayer* pPlayer)
-			{
-				if(auto* pItem = pPlayer->GetItem(m_ItemID))
-					pItem->Remove(m_Required);
-			});
-
-		Finish();
 	}
 };
 
