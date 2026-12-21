@@ -161,6 +161,8 @@ CPlayerItem* CPlayerBot::GetItem(ItemIdentifier ID)
 
 bool CPlayerBot::IsActive() const
 {
+	if(m_pActorState)
+		return m_pActorState->m_ClientMask != 0 && !IsMarkedForDestroy();
 	return GS()->m_World.IsBotActive(m_ClientID);
 }
 
@@ -658,7 +660,7 @@ void CPlayerBot::HandlePathFinder()
 	// Check if the bot type is TYPE_BOT_QUEST_MOB or a scenario actor
 	else if(GetBotType() == TYPE_BOT_QUEST_MOB || GetBotType() == TYPE_BOT_ACTOR)
 	{
-		if(m_TargetPos.has_value())
+		if(m_TargetPos && GS()->PathFinder())
 		{
 			GS()->PathFinder()->RequestPath(m_PathHandle, pChar->m_Core.m_Pos, m_TargetPos.value());
 		}

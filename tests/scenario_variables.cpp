@@ -305,6 +305,20 @@ static void TestDynamics(const char* pBlueprint)
 	assert(IsAt("expired"));
 	Run.Stop();
 
+	RunBlueprint(R"({"steps":[
+		{"id":"entry","completion_logic":"sequential","timeout":2,"components":[
+			{"type":"wait","duration":"${wait_time}"},
+			{"type":"set_variable","variable":"visited","value":1,"next_step_id":"repeat"}]},
+		{"id":"fallback"},{"id":"repeat","components":[
+			{"type":"set_variable","variable":"wait_time","value":100,"next_step_id":"entry"}]}]})");
+	for(int Tick = 0; Tick < 4; ++Tick)
+		Run.Tick();
+	assert(IsAt("entry") && Run.GetVariable("wait_time") == 100);
+	Arena.m_pServer->Advance(2);
+	Run.Tick();
+	assert(IsAt("fallback"));
+	Run.Stop();
+
 	RunBlueprint(R"({"steps":[{"id":"a","components":[{"type":"check","expr":"1","pass_step_id":"b"}]},
 		{"id":"b","components":[{"type":"check","expr":"1","pass_step_id":"a"}]}]})");
 	Run.Tick();

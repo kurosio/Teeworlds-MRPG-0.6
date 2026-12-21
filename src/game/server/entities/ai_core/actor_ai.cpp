@@ -71,13 +71,9 @@ void CActorAI::Process()
 {
 	ApplyGhostFlags();
 
-	// a scripted walk first, then the fight, then the role
+	// a scripted walk first, then a hammer dialogue, the fight and the role
 	if(ProcessMove())
 		return;
-	const auto& Behavior = m_pState->m_Behavior;
-	if(Behavior.m_Fight && ProcessFight())
-		return;
-
 	// a participant reads the hammer dialogue: the role waits and the actor faces them
 	if(m_pState->m_TalkingTo >= 0)
 	{
@@ -85,6 +81,10 @@ void CActorAI::Process()
 		Stand(pReader ? std::optional<vec2>(pReader->GetPos()) : std::nullopt);
 		return;
 	}
+
+	const auto& Behavior = m_pState->m_Behavior;
+	if(Behavior.m_Fight && ProcessFight())
+		return;
 
 	switch(Behavior.m_Mode)
 	{
@@ -125,9 +125,10 @@ bool CActorAI::ProcessMove()
 	const auto Goal = TargetPos(Move->m_Target);
 	if(!Goal)
 	{
-		// the actor or the player to walk to is gone: the walk is over
-		Move.reset();
-		return false;
+		if(Move->m_DeadlineTick && Server()->Tick() >= Move->m_DeadlineTick)
+			Move.reset();
+		Stand();
+		return true;
 	}
 
 	const vec2 Pos = m_pCharacter->GetPos();
@@ -144,19 +145,18 @@ bool CActorAI::ProcessMove()
 		return true;
 	}
 
-	// stuck for too long: the scene goes on, the actor is placed where it should be
 	if(Move->m_DeadlineTick && Server()->Tick() >= Move->m_DeadlineTick)
 	{
-		PlaceAt(Move->m_Target.IsPoint() ? *Goal : *Goal - vec2(Pos.x < Goal->x ? Move->m_Distance : -Move->m_Distance, 0.0f));
+		if(Move->m_TeleportOnTimeout)
+			PlaceAt(Move->m_Target.IsPoint() ? *Goal : *Goal - vec2(Pos.x < Goal->x ? Move->m_Distance : -Move->m_Distance, 0.0f));
+		else
+			m_pState->m_SpawnPos = Pos;
 		Move.reset();
+		Stand(Goal);
 		return true;
 	}
 
-	m_pPlayer->m_TargetPos = *Goal;
-	m_pCharacter->Move();
-	const float DistanceX = Goal->x - Pos.x;
-	if(absolute(DistanceX) < FINAL_APPROACH_DISTANCE && absolute(DistanceX) > 4.0f)
-		m_pCharacter->m_Input.m_Direction = DistanceX > 0.0f ? 1 : -1;
+	WalkTo(*Goal);
 	return true;
 }
 
@@ -232,24 +232,27 @@ bool CActorAI::ProcessFight()
 	const vec2 Pos = m_pCharacter->GetPos();
 	const float Radius = m_pState->m_Behavior.m_Radius;
 
-	// keep the current enemy while it is one; else the nearest enemy in range
-	const CCharacter* pEnemy = nullptr;
-	if(!m_Target.IsEmpty() && std::ranges::find(m_pState->m_vEnemies, m_Target.GetCID()) != m_pState->m_vEnemies.end())
+	const auto Enemy = [&](int ClientID) -> const CCharacter*
 	{
-		pEnemy = GS()->GetPlayerChar(m_Target.GetCID());
-		if(pEnemy && distance(Pos, pEnemy->GetPos()) > Radius * 1.5f)
-			pEnemy = nullptr;
-	}
+		const auto* pBot = dynamic_cast<const CPlayerBot*>(GS()->GetPlayer(ClientID));
+		return pBot && pBot->GetBotType() == TYPE_BOT_MOB && !pBot->IsMarkedForDestroy() && m_pState->IsEnemy(ClientID, pBot->GetBotMobID()) ?
+			pBot->GetCharacter() : nullptr;
+	};
+	const CCharacter* pEnemy = m_Target.IsEmpty() ? nullptr : Enemy(m_Target.GetCID());
+	if(pEnemy && distance_squared(Pos, pEnemy->GetPos()) > Radius * Radius * 2.25f)
+		pEnemy = nullptr;
+
 	if(!pEnemy)
 	{
-		float Best = Radius;
-		for(int ClientID : m_pState->m_vEnemies)
+		float Best = Radius * Radius;
+		for(const auto& [ClientID, MobID] : m_pState->m_vEnemies)
 		{
-			const CCharacter* pChr = GS()->GetPlayerChar(ClientID);
-			if(!pChr || !pChr->IsAlive())
+			const auto* pBot = dynamic_cast<const CPlayerBot*>(GS()->GetPlayer(ClientID));
+			const CCharacter* pChr = pBot && pBot->GetBotType() == TYPE_BOT_MOB && !pBot->IsMarkedForDestroy() && pBot->GetBotMobID() == MobID ? pBot->GetCharacter() : nullptr;
+			if(!pChr)
 				continue;
-			const float Distance = distance(Pos, pChr->GetPos());
-			if(Distance <= Best)
+			const float Distance = distance_squared(Pos, pChr->GetPos());
+			if(Distance < Best)
 			{
 				Best = Distance;
 				pEnemy = pChr;
@@ -270,6 +273,7 @@ bool CActorAI::ProcessFight()
 		m_pPlayer->m_PathHandle.Reset();
 	}
 	m_BehaviorGoal.reset();
+	GS()->m_World.ActivateBot(pEnemy->GetPlayer()->GetCID());
 	m_pPlayer->m_TargetPos = pEnemy->GetPos();
 	m_pCharacter->SelectWeaponAtRandomInterval();
 	m_pCharacter->Fire();
@@ -286,11 +290,22 @@ void CActorAI::WalkTo(vec2 Goal)
 	}
 
 	const vec2 Pos = m_pCharacter->GetPos();
+	const vec2 Delta = Goal - Pos;
+	if(absolute(Delta.x) < FINAL_APPROACH_DISTANCE && absolute(Delta.y) <= 24.0f &&
+		!GS()->Collision()->IntersectLineWithInvisible(Pos, Goal, nullptr, nullptr) &&
+		!GS()->Collision()->IntersectLineDoor(Pos, Goal))
+	{
+		if(m_pPlayer->m_TargetPos)
+			m_pPlayer->m_PathHandle.Reset();
+		m_pPlayer->m_TargetPos.reset();
+		m_pCharacter->m_Input.m_Direction = absolute(Delta.x) <= 4.0f ? 0 : (Delta.x > 0.0f ? 1 : -1);
+		if(length(Delta) > 0.0f)
+			m_pCharacter->SetAim(Delta);
+		return;
+	}
+
 	m_pPlayer->m_TargetPos = Goal;
 	m_pCharacter->Move();
-	const float DistanceX = Goal.x - Pos.x;
-	if(absolute(DistanceX) < FINAL_APPROACH_DISTANCE && absolute(DistanceX) > 4.0f)
-		m_pCharacter->m_Input.m_Direction = DistanceX > 0.0f ? 1 : -1;
 }
 
 void CActorAI::Stand(std::optional<vec2> Face)

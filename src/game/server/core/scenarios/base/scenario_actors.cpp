@@ -7,10 +7,6 @@ CPlayerBot* ScenarioActors::Create(CGS* pGS, const std::string& Tag, CreateParam
 	if(!pGS || Tag.empty() || !DataBotInfo::IsDataBotValid(Params.m_BotID))
 		return nullptr;
 
-	// a tag names one actor: creating it again replaces the previous one
-	m_pGS = pGS;
-	Remove(Tag);
-
 	auto pState = std::make_shared<ScenarioActorState>();
 	pState->m_BotID = Params.m_BotID;
 	pState->m_WorldID = pGS->GetWorldID();
@@ -24,6 +20,8 @@ CPlayerBot* ScenarioActors::Create(CGS* pGS, const std::string& Tag, CreateParam
 	if(!pBot)
 		return nullptr;
 
+	m_pGS = pGS;
+	Remove(Tag);
 	pBot->InitActorState(pState);
 	m_ActorsByTag.insert_or_assign(Tag, Actor {pBot->GetCID(), std::move(pState)});
 	return pBot;

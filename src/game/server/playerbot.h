@@ -54,6 +54,7 @@ public:
 	//! TYPE_BOT_ACTOR only: the scenario state the actor follows (see scenario_actors.h).
 	void InitActorState(std::shared_ptr<ScenarioActorState> pState);
 	ScenarioActorState* GetActorState() const { return m_pActorState.get(); }
+	std::weak_ptr<ScenarioActorState> GetActorHandle() const { return m_pActorState; }
 	std::shared_ptr<const std::vector<CDialogStep>> GetActorDialog() const;
 	//! Removes the bot without a death: no kill message, no death event, no respawn.
 	void Vanish();

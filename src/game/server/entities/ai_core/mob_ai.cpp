@@ -1,5 +1,7 @@
 #include "mob_ai.h"
 
+#include <scenarios/base/scenario_actors.h>
+
 #include <game/server/gamecontext.h>
 #include <game/server/entity_manager.h>
 #include <generated/server_data.h>
@@ -23,9 +25,8 @@ bool CMobAI::CanDamage(CPlayer* pFrom)
 	if(pFromBot && (pFromBot->GetBotType() == TYPE_BOT_EIDOLON || pFromBot->GetBotType() == TYPE_BOT_NPC))
 		return true;
 
-	// a scenario actor fights only while its behaviour is "fight" (it never fires otherwise)
-	if(pFromBot && pFromBot->GetBotType() == TYPE_BOT_ACTOR)
-		return true;
+	if(const auto* pActor = pFromBot->GetActorState())
+		return pActor->m_Behavior.m_Fight && pActor->IsEnemy(m_ClientID, m_pPlayer->GetBotMobID());
 
 	return false;
 }

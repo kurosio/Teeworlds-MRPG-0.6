@@ -105,24 +105,36 @@ int ScenarioBase::Name(std::string_view Name) const
 		return Count;
 	}
 
-	const auto Players = GetPlayers();
+	const auto* pGS = GS();
+	if(!pGS)
+		return 0;
+
 	if(Name == "alive")
-		return std::ranges::count_if(Players, [](const CPlayer* pPlayer)
+	{
+		int Alive = 0;
+		ForEachClientID([&](int ClientID)
 		{
-			const auto* pCharacter = pPlayer->GetCharacter();
-			return pCharacter && pCharacter->IsAlive();
+			if(pGS->GetPlayerChar(ClientID))
+				++Alive;
 		});
+		return Alive;
+	}
 
 	int64_t Total = 0;
 	int Max = 0;
-	for(auto* pPlayer : Players)
+	int Count = 0;
+	ForEachClientID([&](int ClientID)
 	{
-		const auto* pAccount = pPlayer->Account();
-		const int Level = pAccount ? pAccount->GetLevel() : 0;
-		Total += Level;
-		Max = std::max(Max, Level);
-	}
-	return Name == "max_level" ? Max : Players.empty() ? 0 : static_cast<int>(Total / static_cast<int64_t>(Players.size()));
+		if(const auto* pPlayer = pGS->GetPlayer(ClientID))
+		{
+			const auto* pAccount = pPlayer->Account();
+			const int Level = pAccount ? pAccount->GetLevel() : 0;
+			Total += Level;
+			Max = std::max(Max, Level);
+			++Count;
+		}
+	});
+	return Name == "max_level" ? Max : Count == 0 ? 0 : static_cast<int>(Total / Count);
 }
 
 int ScenarioBase::Random(int Min, int Max)
@@ -345,7 +357,8 @@ void ScenarioBase::DespawnScenarioMob(int ClientID, int MobID, bool KillCharacte
 void ScenarioBase::AddTagged(const std::string& Tag, const CPlayerBot& Bot, bool KeepScenario)
 {
 	m_TaggedMobs[Tag].insert_or_assign(Bot.GetCID(), TaggedMob{Bot.GetBotMobID(), KeepScenario});
-	m_SpawnedTags.emplace(Tag);
+	if(!Tag.empty())
+		m_SpawnedTags.emplace(Tag);
 }
 
 int ScenarioBase::TagAlive(std::string_view Tag) const
@@ -515,7 +528,7 @@ std::optional<vec2> ScenarioBase::ResolveActorRef(ActorRef& Ref, vec2 From) cons
 				const CCharacter* pChr = pPlayer ? pPlayer->GetCharacter() : nullptr;
 				if(!pChr || !pChr->IsAlive())
 					return;
-				const float Distance = distance(From, pChr->GetPos());
+				const float Distance = distance_squared(From, pChr->GetPos());
 				if(!Best || Distance < BestDistance)
 				{
 					Best = pChr->GetPos();
@@ -530,21 +543,23 @@ std::optional<vec2> ScenarioBase::ResolveActorRef(ActorRef& Ref, vec2 From) cons
 		{
 			// the participant nearest to the middle of the group: a real tee on the floor (the
 			// middle itself may be in the air or in a wall), and the same one for every actor
-			std::vector<std::pair<int, vec2>> vMembers;
+			std::array<std::pair<int, vec2>, MAX_PLAYERS> aMembers;
+			size_t Count = 0;
 			vec2 Middle {};
 			ForEachClientID([&](int ClientID)
 			{
 				const CPlayer* pPlayer = GS()->GetPlayer(ClientID);
 				const CCharacter* pChr = pPlayer ? pPlayer->GetCharacter() : nullptr;
-				if(!pChr || !pChr->IsAlive())
+				if(!pChr || !pChr->IsAlive() || Count >= aMembers.size())
 					return;
-				vMembers.emplace_back(ClientID, pChr->GetPos());
+				aMembers[Count++] = {ClientID, pChr->GetPos()};
 				Middle += pChr->GetPos();
 			});
-			if(vMembers.empty())
+			if(Count == 0)
 				return std::nullopt;
-			Middle /= (float)vMembers.size();
-			const auto Best = std::ranges::min_element(vMembers, {}, [&](const auto& Member) { return distance(Member.second, Middle); });
+			Middle /= static_cast<float>(Count);
+			const auto Best = std::ranges::min_element(aMembers.begin(), aMembers.begin() + Count,
+				{}, [&](const auto& Member) { return distance_squared(Member.second, Middle); });
 			Ref.m_ClientID = Best->first;
 			return Best->second;
 		}
@@ -593,7 +608,7 @@ void ScenarioBase::SyncActors()
 				const CPlayerBot* pMob = FindScenarioMob(ClientID, Mob.m_MobID);
 				const CCharacter* pMobChr = pMob && !pMob->IsMarkedForDestroy() ? pMob->GetCharacter() : nullptr;
 				if(pMobChr && pMobChr->IsAlive())
-					State.m_vEnemies.push_back(ClientID);
+					State.m_vEnemies.emplace_back(ClientID, Mob.m_MobID);
 			}
 		};
 		if(Behavior.m_FightTag.empty())

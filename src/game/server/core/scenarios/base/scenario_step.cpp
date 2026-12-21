@@ -165,9 +165,10 @@ std::optional<StepId> ScenarioStep::GetBranchTarget() const
 {
 	if(m_ImmediateTarget)
 		return m_ImmediateTarget;
-	for(const auto& pComponent : m_vComponents)
+	const size_t Started = IsSequential() ? std::min(m_ActiveComponentIndex + 1, m_vComponents.size()) : m_vComponents.size();
+	for(size_t Index = 0; Index < Started; ++Index)
 	{
-		if(std::optional<StepId> NextStepId = pComponent->GetNextStepId())
+		if(auto NextStepId = m_vComponents[Index]->GetNextStepId())
 			return NextStepId;
 	}
 

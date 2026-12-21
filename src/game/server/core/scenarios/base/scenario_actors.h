@@ -3,6 +3,7 @@
 
 #include <base/vmath.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -10,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 class CGS;
@@ -132,6 +134,7 @@ struct ActorMove
 	int64_t m_DeadlineTick {};
 	//! Tells two moves apart: a component waits for its own move only.
 	uint32_t m_Serial {};
+	bool m_TeleportOnTimeout {true};
 };
 
 /**
@@ -166,7 +169,12 @@ struct ScenarioActorState
 	int m_PatrolStep {1};
 	int64_t m_PatrolWaitUntil {};
 	//! Mobs a fighter may attack, refreshed by the scenario every tick.
-	std::vector<int> m_vEnemies {};
+	std::vector<std::pair<int, int>> m_vEnemies {};
+
+	bool IsEnemy(int ClientID, int MobID) const
+	{
+		return std::ranges::find(m_vEnemies, std::pair{ClientID, MobID}) != m_vEnemies.end();
+	}
 	//! The participant reading the hammer dialogue of the actor (-1: nobody); the role waits for
 	//! them, so a patrol or an escort does not walk away from a conversation. Scenario-refreshed.
 	int m_TalkingTo {-1};
@@ -175,9 +183,9 @@ struct ScenarioActorState
 	std::shared_ptr<const ActorDialog> m_pDialog {};
 
 	//! Starts a scripted walk and returns its serial.
-	uint32_t StartMove(const ActorRef& Target, float Distance, bool Run, int64_t DeadlineTick)
+	uint32_t StartMove(const ActorRef& Target, float Distance, bool Run, int64_t DeadlineTick, bool TeleportOnTimeout = true)
 	{
-		m_Move = ActorMove {Target, Distance, DeadlineTick, m_NextMoveSerial++};
+		m_Move = ActorMove {Target, Distance, DeadlineTick, m_NextMoveSerial++, TeleportOnTimeout};
 		m_MoveRun = Run;
 		m_LookAt.reset();
 		return m_Move->m_Serial;
