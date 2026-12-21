@@ -7,6 +7,7 @@
 
 // forward declarations
 struct PathResult;
+struct ScenarioActorState;
 
 class CQuestBotMobInfo
 {
@@ -35,6 +36,7 @@ class CPlayerBot : public CPlayer
 	bool m_EidolonDead{};
 	CQuestBotMobInfo m_QuestMobInfo{};
 	MobBotInfo m_MobInfo {};
+	std::shared_ptr<ScenarioActorState> m_pActorState {};
 
 public:
 	int m_LastPosTick{};
@@ -49,6 +51,12 @@ public:
 	void InitQuestBotMobInfo(const CQuestBotMobInfo& elem);
 	CQuestBotMobInfo& GetQuestBotMobInfo() { return m_QuestMobInfo; }
 	MobBotInfo& GetMobInfo() { return m_MobInfo; }
+	//! TYPE_BOT_ACTOR only: the scenario state the actor follows (see scenario_actors.h).
+	void InitActorState(std::shared_ptr<ScenarioActorState> pState);
+	ScenarioActorState* GetActorState() const { return m_pActorState.get(); }
+	std::shared_ptr<const std::vector<CDialogStep>> GetActorDialog() const;
+	//! Removes the bot without a death: no kill message, no death event, no respawn.
+	void Vanish();
 
 	int GetTeam() const override { return TEAM_BLUE; }
 	bool IsBot() const override { return true; }

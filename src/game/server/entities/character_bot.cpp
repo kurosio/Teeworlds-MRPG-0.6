@@ -4,6 +4,7 @@
 #include <game/server/core/tools/path_finder.h>
 #include "character_bot.h"
 
+#include "ai_core/actor_ai.h"
 #include "ai_core/npc_ai.h"
 #include "ai_core/eidolon_ai.h"
 #include "ai_core/mob_ai.h"
@@ -63,6 +64,11 @@ bool CCharacterBotAI::Spawn(CPlayer* pPlayer, vec2 Pos)
 		break;
 	case TYPE_BOT_EIDOLON:
 		m_pAI = std::make_unique<CEidolonAI>(m_pBotPlayer, this);
+		break;
+	case TYPE_BOT_ACTOR:
+		if(!m_pBotPlayer->GetActorState())
+			return false;
+		m_pAI = std::make_unique<CActorAI>(m_pBotPlayer->GetActorState(), m_pBotPlayer, this);
 		break;
 	default:
 		dbg_assert(false, "Unknown bot type spawned");
@@ -316,6 +322,22 @@ void CCharacterBotAI::EnforceNpcSpawnRadius()
 	SetVelocity(vec2(0.f, 0.f));
 	m_PrevPos = m_RespawnedPos;
 	m_LastPos = m_RespawnedPos;
+	m_StuckCount = 0;
+	m_ReckoningTick = 0;
+}
+
+void CCharacterBotAI::PlaceAt(vec2 Pos, int64_t EffectMask)
+{
+	CEntityGravityGun::Stop(this);
+	GS()->CreateDeath(m_Core.m_Pos, m_pBotPlayer->GetCID(), EffectMask);
+	GS()->CreatePlayerSpawn(Pos, EffectMask);
+	ResetHook();
+	SetVelocity(vec2(0.f, 0.f));
+	m_Core.m_Pos = Pos;
+	m_Pos = Pos;
+	m_PrevPos = Pos;
+	m_LastPos = Pos;
+	m_RespawnedPos = Pos;
 	m_StuckCount = 0;
 	m_ReckoningTick = 0;
 }

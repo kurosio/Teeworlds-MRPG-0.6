@@ -120,20 +120,21 @@ void CDialogStep::Show(int ClientID) const
 	pGS->Motd(ClientID, "{~}", pPlayer->m_Dialog.GetCurrentText());
 }
 
-CDialogStep* CPlayerDialog::GetCurrent() const
+const std::vector<CDialogStep>* CPlayerDialog::GetLines() const
 {
-	std::vector<CDialogStep>* pDialogsVector;
-
+	if(m_pLines)
+		return m_pLines.get();
+	if(m_BotType == TYPE_BOT_ACTOR)
+		return nullptr;
 	if(m_BotType == TYPE_BOT_QUEST)
-	{
-		pDialogsVector = &QuestBotInfo::ms_aQuestBot[m_MobID].m_aDialogs;
-	}
-	else
-	{
-		pDialogsVector = &NpcBotInfo::ms_aNpcBot[m_MobID].m_aDialogs;
-	}
+		return &QuestBotInfo::ms_aQuestBot[m_MobID].m_aDialogs;
+	return &NpcBotInfo::ms_aNpcBot[m_MobID].m_aDialogs;
+}
 
-	if(m_Step < 0 || m_Step >= static_cast<int>(pDialogsVector->size()))
+const CDialogStep* CPlayerDialog::GetCurrent() const
+{
+	const std::vector<CDialogStep>* pDialogsVector = GetLines();
+	if(!pDialogsVector || m_Step < 0 || m_Step >= static_cast<int>(pDialogsVector->size()))
 		return nullptr;
 
 	return &(*pDialogsVector)[m_Step];
@@ -160,9 +161,11 @@ void CPlayerDialog::Start(int BotCID)
 	m_BotCID = BotCID;
 	m_BotType = pPlayerBot->GetBotType();
 	m_MobID = pPlayerBot->GetBotMobID();
+	if(m_BotType == TYPE_BOT_ACTOR)
+		m_pLines = pPlayerBot->GetActorDialog();
 
 	// Show current dialog or meaningless dialog
-	CDialogStep* pDialog = GetCurrent();
+	const CDialogStep* pDialog = GetCurrent();
 	if(!pDialog)
 	{
 		CDialogStep MeaninglessDialog;
@@ -189,6 +192,24 @@ void CPlayerDialog::Start(int BotCID)
 	ShowCurrentDialog();
 }
 
+void CPlayerDialog::StartScripted(int BotCID, std::shared_ptr<const std::vector<CDialogStep>> pLines)
+{
+	dbg_assert(m_pPlayer != nullptr, "Player is not initialized on player dialog");
+
+	const auto pPlayerBot = dynamic_cast<CPlayerBot*>(GS()->GetPlayer(BotCID));
+	if(!pPlayerBot || !pLines || pLines->empty())
+		return;
+
+	Clear();
+	m_Step = 0;
+	m_BotCID = BotCID;
+	m_BotType = pPlayerBot->GetBotType();
+	m_MobID = pPlayerBot->GetBotMobID();
+	m_pLines = std::move(pLines);
+	m_Scripted = true;
+	ShowCurrentDialog();
+}
+
 void CPlayerDialog::Tick()
 {
 	// Check if dialog is active
@@ -209,8 +230,8 @@ void CPlayerDialog::Tick()
 		return;
 	}
 
-	// Check distance between player and bot
-	if(distance(m_pPlayer->m_ViewPos, pPlayerBot->GetCharacter()->GetPos()) > 180.0f)
+	// Check distance between player and bot (a scenario keeps its own dialogue open)
+	if(!m_Scripted && distance(m_pPlayer->m_ViewPos, pPlayerBot->GetCharacter()->GetPos()) > 180.0f)
 	{
 		Clear();
 		return;
@@ -268,7 +289,11 @@ void CPlayerDialog::PrepareDialog(const CDialogStep* pDialog, const char* pLeftN
 	char aBufPosition[128];
 	{
 		int PageNum = m_Step;
-		if(m_BotType == TYPE_BOT_QUEST)
+		if(m_pLines)
+		{
+			PageNum = static_cast<int>(m_pLines->size());
+		}
+		else if(m_BotType == TYPE_BOT_QUEST)
 		{
 			PageNum = static_cast<int>(QuestBotInfo::ms_aQuestBot[m_MobID].m_aDialogs.size());
 		}
@@ -443,12 +468,14 @@ void CPlayerDialog::Clear()
 	m_BotCID = -1;
 	m_BotType = -1;
 	m_MobID = -1;
+	m_pLines.reset();
+	m_Scripted = false;
 	ClearText();
 }
 
 void CPlayerDialog::ShowCurrentDialog() const
 {
-	CDialogStep* pCurrent = GetCurrent();
+	const CDialogStep* pCurrent = GetCurrent();
 
 	// Handle dialog actions
 	if(pCurrent->IsRequestAction())

@@ -76,6 +76,8 @@ public:
 
 	void Move();
 	void Fire();
+	//! Moves the bot like ChangePosition(), but only the clients of `EffectMask` see and hear it.
+	void PlaceAt(vec2 Pos, int64_t EffectMask);
 
 private:
 	bool Spawn(CPlayer* pPlayer, vec2 Pos) override;

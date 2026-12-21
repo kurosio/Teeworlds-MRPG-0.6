@@ -81,8 +81,8 @@ namespace
 		if(!pBot)
 			return false;
 		
-		// is quest bot
-		if(pBot->GetBotType() == TYPE_BOT_QUEST)
+		// is quest bot or a scripted scenario actor
+		if(pBot->GetBotType() == TYPE_BOT_QUEST || pBot->GetBotType() == TYPE_BOT_ACTOR)
 			return true;
 		
 		// giving quest bot
@@ -172,7 +172,7 @@ void CEntityGravityGun::Fire(CCharacter* pOwner)
 	auto* pTarget = FindOwnerCapture(pOwner) ? nullptr : FindTarget(pOwner);
 	if(pTarget && IsQuestNpc(pTarget))
 	{
-		pOwner->GS()->Chat(pOwner->GetClientID(), "This target cannot be grabbed: quest NPCs and quest givers are protected.");
+		pOwner->GS()->Chat(pOwner->GetClientID(), "This target cannot be grabbed: quest NPCs, quest givers and scenario actors are protected.");
 		pTarget = nullptr;
 	}
 	if(auto* pPickup = dynamic_cast<CPickup*>(pTarget))

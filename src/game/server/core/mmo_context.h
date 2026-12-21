@@ -102,6 +102,7 @@ enum EBotsType
 	TYPE_BOT_FAKE      = 4, // type for fake bots
 	TYPE_BOT_EIDOLON   = 5, // type for eidolon bots
 	TYPE_BOT_QUEST_MOB = 6, // type for quest mob bots
+	TYPE_BOT_ACTOR     = 7, // type for scenario actors (scenario_actors.h)
 };
 
 // save types

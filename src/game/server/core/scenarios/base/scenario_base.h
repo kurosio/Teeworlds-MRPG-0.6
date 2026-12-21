@@ -3,6 +3,7 @@
 
 #include <base/types.h>
 
+#include <scenarios/base/scenario_actors.h>
 #include <scenarios/base/scenario_doors.h>
 #include <scenarios/base/scenario_kind.h>
 #include <scenarios/base/scenario_step.h>
@@ -81,6 +82,8 @@ private:
 	nlohmann::json m_Blueprint {};
 	//! Doors of the scenario, keyed by the blueprint key; they outlive the step that created them.
 	ScenarioDoors m_Doors;
+	//! Actors of the scenario, keyed by the blueprint tag; like the doors they outlive steps.
+	ScenarioActors m_Actors;
 	std::unique_ptr<ScenarioEvents> m_pEvents;
 	std::optional<StepId> m_QueuedStep;
 
@@ -188,6 +191,28 @@ public:
 	//! Removes the door created under the key; does nothing when there is none.
 	bool RemoveDoor(std::string_view Key);
 	bool HasDoor(std::string_view Key) const { return m_Doors.Has(Key); }
+
+	/**
+	 * @brief Creates the actor of the tag, or replaces the existing one (see scenario_actors.h).
+	 *
+	 * Only the participants see the actor; it stays until RemoveActor() or until the scenario
+	 * stops, whatever step created it.
+	 */
+	CPlayerBot* CreateActor(const std::string& Tag, ScenarioActors::CreateParams Params);
+	//! Removes the actor of the tag; does nothing when there is none.
+	bool RemoveActor(std::string_view Tag) { return m_Actors.Remove(Tag); }
+	CPlayerBot* FindActor(std::string_view Tag) const { return m_Actors.Find(Tag); }
+	ScenarioActorState* GetActorState(std::string_view Tag) const { return m_Actors.State(Tag); }
+	/**
+	 * @brief Points an actor reference at its current target: the client id of the actor of
+	 *        `Ref.m_Tag`, or of the participant nearest to `From`. A point needs nothing.
+	 * @return the position of the target, nullopt when there is none right now.
+	 */
+	std::optional<vec2> ResolveActorRef(ActorRef& Ref, vec2 From) const;
+	//! Position of an actor's character, nullopt while it has none.
+	std::optional<vec2> ActorPosition(std::string_view Tag) const;
+	//! Resolves the targets of every actor and hands the fighters their enemies (each tick).
+	void SyncActors();
 
 	CPlayerBot* FindScenarioMob(int ClientID, int MobID) const;
 	void DespawnScenarioMob(int ClientID, int MobID, bool KillCharacter) const;

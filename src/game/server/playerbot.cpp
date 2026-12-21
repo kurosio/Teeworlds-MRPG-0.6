@@ -9,6 +9,7 @@
 #include "worldmodes/dungeon/dungeon.h"
 
 #include "core/components/bots/bot_manager.h"
+#include "core/scenarios/base/scenario_actors.h"
 #include "core/scenarios/managers/scenario_player_manager.h"
 #include "core/tools/path_finder.h"
 
@@ -23,7 +24,10 @@ CPlayerBot::CPlayerBot(CGS* pGS, int ClientID, int BotID, int MobID, int SpawnPo
 
 CPlayerBot::~CPlayerBot()
 {
-	std::memset(DataBotInfo::ms_aDataBot[m_BotID].m_aActiveByQuest, 0, MAX_PLAYERS * sizeof(bool));
+	// an actor borrows the appearance of a database bot: the quest state of that bot (and of the
+	// NPC that shares it) is not the actor's to reset
+	if(m_BotType != TYPE_BOT_ACTOR)
+		std::memset(DataBotInfo::ms_aDataBot[m_BotID].m_aActiveByQuest, 0, MAX_PLAYERS * sizeof(bool));
 }
 
 void CPlayerBot::InitQuestBotMobInfo(const CQuestBotMobInfo& elem)
@@ -39,6 +43,29 @@ void CPlayerBot::InitBotMobInfo(const MobBotInfo& elem)
 {
 	if(m_BotType == TYPE_BOT_MOB)
 		m_MobInfo = elem;
+}
+
+void CPlayerBot::InitActorState(std::shared_ptr<ScenarioActorState> pState)
+{
+	if(m_BotType == TYPE_BOT_ACTOR)
+		m_pActorState = std::move(pState);
+}
+
+std::shared_ptr<const std::vector<CDialogStep>> CPlayerBot::GetActorDialog() const
+{
+	return m_pActorState ? m_pActorState->m_pDialog : nullptr;
+}
+
+void CPlayerBot::Vanish()
+{
+	m_WantSpawn = false;
+	if(m_pCharacter)
+	{
+		GS()->CreateDeath(m_pCharacter->GetPos(), m_ClientID, GetMaskVisibleForClients());
+		delete m_pCharacter;
+		m_pCharacter = nullptr;
+	}
+	MarkForDestroy();
 }
 
 void CPlayerBot::InitBasicStats(int StartHP, int StartMP, int MaxHP, int MaxMP)
@@ -172,7 +199,7 @@ void CPlayerBot::PrepareRespawnTick()
 		m_aPlayerTick[Respawn] = Server()->Tick();
 		m_WantSpawn = !m_EidolonDead;
 	}
-	else if(m_BotType == TYPE_BOT_QUEST || m_BotType == TYPE_BOT_NPC)
+	else if(m_BotType == TYPE_BOT_QUEST || m_BotType == TYPE_BOT_NPC || m_BotType == TYPE_BOT_ACTOR)
 	{
 		m_DisabledBotDamage = true;
 		m_aPlayerTick[Respawn] = Server()->Tick();
@@ -241,6 +268,11 @@ int CPlayerBot::GetTotalRawAttributeValue(AttributeIdentifier ID) const
 	{
 		AttributeValue = CalculateAttribute(ID, 10, false);
 	}
+	else if(m_BotType == TYPE_BOT_ACTOR && m_pActorState)
+	{
+		// a fighting actor hits like a scenario mob of the same power
+		AttributeValue = CalculateAttribute(ID, m_pActorState->m_Power, false);
+	}
 
 	return AttributeValue;
 }
@@ -285,6 +317,10 @@ void CPlayerBot::TryRespawn()
 	else if(m_BotType == TYPE_BOT_QUEST_MOB)
 	{
 		FinalSpawnPos = GetQuestBotMobInfo().m_Position;
+	}
+	else if(m_BotType == TYPE_BOT_ACTOR && m_pActorState)
+	{
+		FinalSpawnPos = m_pActorState->m_SpawnPos;
 	}
 
 	// create character
@@ -395,6 +431,10 @@ ESnappingPriority CPlayerBot::IsActiveForClient(int ClientID) const
 	if(m_BotType == TYPE_BOT_NPC)
 		return GetNpcSnappingPriority(pSnappingPlayer, ClientID);
 
+	// an actor exists only for the participants of its scenario
+	if(m_BotType == TYPE_BOT_ACTOR)
+		return m_pActorState && (m_pActorState->m_ClientMask & CmaskOne(ClientID)) ? ESnappingPriority::High : ESnappingPriority::None;
+
 	return ESnappingPriority::High;
 }
 
@@ -475,7 +515,7 @@ Mood CPlayerBot::GetMoodState() const
 	if(GetBotType() == TYPE_BOT_QUEST_MOB && !pChar->AI()->GetTarget()->IsEmpty())
 		return Mood::Angry;
 
-	if(GetBotType() == TYPE_BOT_EIDOLON)
+	if(GetBotType() == TYPE_BOT_EIDOLON || GetBotType() == TYPE_BOT_ACTOR)
 		return Mood::Friendly;
 
 	if(GetBotType() == TYPE_BOT_QUEST)
@@ -519,8 +559,14 @@ std::optional<int> CPlayerBot::GetEquippedSlotItemID(ItemType EquipID) const
 	if(DataBot.m_vEquippedSlot.contains(EquipID))
 	{
 		int itemID = DataBot.m_vEquippedSlot[EquipID];
-		return (itemID > 0) ? std::make_optional(itemID) : std::nullopt;
+		if(itemID > 0)
+			return itemID;
 	}
+
+	// an actor always holds a hammer: a fighting actor whose database bot carries no weapon can
+	// still strike (FireHammer() needs an equipped hammer item)
+	if(m_BotType == TYPE_BOT_ACTOR && EquipID == ItemType::EquipHammer)
+		return itHammer;
 
 	return std::nullopt;
 }
@@ -535,6 +581,11 @@ const char* CPlayerBot::GetStatus() const
 	if(m_BotType == TYPE_BOT_QUEST_MOB)
 	{
 		return "Questing mob";
+	}
+
+	if(m_BotType == TYPE_BOT_ACTOR)
+	{
+		return "";
 	}
 
 	if(m_BotType == TYPE_BOT_EIDOLON && GetEidolonOwner())
@@ -562,6 +613,7 @@ int CPlayerBot::GetCurrentWorldID() const
 		case TYPE_BOT_NPC: return NpcBotInfo::ms_aNpcBot[m_MobID].m_WorldID;
 		case TYPE_BOT_EIDOLON: return Server()->GetClientWorldID(m_MobID);
 		case TYPE_BOT_QUEST: return QuestBotInfo::ms_aQuestBot[m_MobID].m_WorldID;
+		case TYPE_BOT_ACTOR: return m_pActorState ? m_pActorState->m_WorldID : -1;
 		default: return -1;
 	}
 }
@@ -603,8 +655,8 @@ void CPlayerBot::HandlePathFinder()
 		}
 	}
 
-	// Check if the bot type is TYPE_BOT_QUEST_MOB
-	else if(GetBotType() == TYPE_BOT_QUEST_MOB)
+	// Check if the bot type is TYPE_BOT_QUEST_MOB or a scenario actor
+	else if(GetBotType() == TYPE_BOT_QUEST_MOB || GetBotType() == TYPE_BOT_ACTOR)
 	{
 		if(m_TargetPos.has_value())
 		{

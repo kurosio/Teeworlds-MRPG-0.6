@@ -23,6 +23,10 @@ bool CMobAI::CanDamage(CPlayer* pFrom)
 	if(pFromBot && (pFromBot->GetBotType() == TYPE_BOT_EIDOLON || pFromBot->GetBotType() == TYPE_BOT_NPC))
 		return true;
 
+	// a scenario actor fights only while its behaviour is "fight" (it never fires otherwise)
+	if(pFromBot && pFromBot->GetBotType() == TYPE_BOT_ACTOR)
+		return true;
+
 	return false;
 }
 

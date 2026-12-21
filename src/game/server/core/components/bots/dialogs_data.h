@@ -14,6 +14,10 @@ class CPlayerDialog
 	int m_BotType{};
 	int m_Step{};
 	char m_aFormatedText[1024] {};
+	//! Lines of a scenario actor; empty for the bots of the database (their lines are static).
+	std::shared_ptr<const std::vector<class CDialogStep>> m_pLines {};
+	//! Opened by a scenario (actor_action `dialog`): it stays open at any distance.
+	bool m_Scripted {};
 
 public:
 	CPlayerDialog()
@@ -28,6 +32,12 @@ public:
 
 	void Init(CPlayer* pPlayer);
 	void Start(int BotCID);
+	//! Opens the lines of a scenario actor for this player, at any distance from the actor.
+	void StartScripted(int BotCID, std::shared_ptr<const std::vector<class CDialogStep>> pLines);
+	//! Whether the window of exactly these lines is still open.
+	bool IsShowing(const std::vector<class CDialogStep>* pLines) const { return IsActive() && pLines && m_pLines.get() == pLines; }
+	//! Whether the player reads the dialogue a hit on this bot opened (not a scenario window).
+	bool IsTalkingTo(int BotCID) const { return IsActive() && !m_Scripted && m_BotCID == BotCID; }
 	void Next();
 	bool CheckActionCompletion() const;
 	void End();
@@ -39,7 +49,8 @@ private:
 	const char* GetCurrentText() const { return m_aFormatedText; }
 	void ClearText();
 
-	class CDialogStep* GetCurrent() const;
+	const class CDialogStep* GetCurrent() const;
+	const std::vector<class CDialogStep>* GetLines() const;
 	void ShowCurrentDialog() const;
 	void Clear();
 };

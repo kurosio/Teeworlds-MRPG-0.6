@@ -470,6 +470,144 @@ void ScenarioBase::ClearTagged(bool KeepScenario)
 		DespawnScenarioMob(ClientID, MobID, true);
 }
 
+CPlayerBot* ScenarioBase::CreateActor(const std::string& Tag, ScenarioActors::CreateParams Params)
+{
+	CPlayerBot* pBot = m_Actors.Create(GS(), Tag, std::move(Params), GetClientsMask());
+	if(pBot)
+		SyncActors();
+	return pBot;
+}
+
+std::optional<vec2> ScenarioBase::ActorPosition(std::string_view Tag) const
+{
+	const CPlayerBot* pBot = m_Actors.Find(Tag);
+	const CCharacter* pChr = pBot ? pBot->GetCharacter() : nullptr;
+	return pChr && pChr->IsAlive() ? std::optional<vec2>(pChr->GetPos()) : std::nullopt;
+}
+
+std::optional<vec2> ScenarioBase::ResolveActorRef(ActorRef& Ref, vec2 From) const
+{
+	Ref.m_ClientID = -1;
+	switch(Ref.m_Kind)
+	{
+		case ActorRef::EKind::Point:
+			return Ref.m_Pos;
+
+		case ActorRef::EKind::Actor:
+		{
+			const CPlayerBot* pBot = m_Actors.Find(Ref.m_Tag);
+			const CCharacter* pChr = pBot ? pBot->GetCharacter() : nullptr;
+			if(!pChr || !pChr->IsAlive())
+				return std::nullopt;
+			Ref.m_ClientID = pBot->GetCID();
+			return pChr->GetPos();
+		}
+
+		case ActorRef::EKind::Player:
+		{
+			// the nearest participant with a character: in a group the actor turns to whoever
+			// is closest, in a single-player scenario it is always the one player
+			std::optional<vec2> Best;
+			float BestDistance = 0.0f;
+			ForEachClientID([&](int ClientID)
+			{
+				const CPlayer* pPlayer = GS()->GetPlayer(ClientID);
+				const CCharacter* pChr = pPlayer ? pPlayer->GetCharacter() : nullptr;
+				if(!pChr || !pChr->IsAlive())
+					return;
+				const float Distance = distance(From, pChr->GetPos());
+				if(!Best || Distance < BestDistance)
+				{
+					Best = pChr->GetPos();
+					BestDistance = Distance;
+					Ref.m_ClientID = ClientID;
+				}
+			});
+			return Best;
+		}
+
+		case ActorRef::EKind::Group:
+		{
+			// the participant nearest to the middle of the group: a real tee on the floor (the
+			// middle itself may be in the air or in a wall), and the same one for every actor
+			std::vector<std::pair<int, vec2>> vMembers;
+			vec2 Middle {};
+			ForEachClientID([&](int ClientID)
+			{
+				const CPlayer* pPlayer = GS()->GetPlayer(ClientID);
+				const CCharacter* pChr = pPlayer ? pPlayer->GetCharacter() : nullptr;
+				if(!pChr || !pChr->IsAlive())
+					return;
+				vMembers.emplace_back(ClientID, pChr->GetPos());
+				Middle += pChr->GetPos();
+			});
+			if(vMembers.empty())
+				return std::nullopt;
+			Middle /= (float)vMembers.size();
+			const auto Best = std::ranges::min_element(vMembers, {}, [&](const auto& Member) { return distance(Member.second, Middle); });
+			Ref.m_ClientID = Best->first;
+			return Best->second;
+		}
+	}
+	return std::nullopt;
+}
+
+void ScenarioBase::SyncActors()
+{
+	m_Actors.ForEach([this](const std::string&, CPlayerBot& Bot, ScenarioActorState& State)
+	{
+		const CCharacter* pChr = Bot.GetCharacter();
+		const vec2 From = pChr ? pChr->GetPos() : State.m_SpawnPos;
+
+		if(State.m_Move && !State.m_Move->m_Target.IsPoint())
+			ResolveActorRef(State.m_Move->m_Target, From);
+		if(State.m_LookAt && !State.m_LookAt->IsPoint())
+			ResolveActorRef(*State.m_LookAt, From);
+
+		auto& Behavior = State.m_Behavior;
+		if(Behavior.m_Mode == ActorBehavior::EMode::Follow)
+			ResolveActorRef(Behavior.m_Target, From);
+
+		// a participant reading the hammer dialogue holds the role (a scenario dialogue does not:
+		// it is read at any distance)
+		State.m_TalkingTo = -1;
+		if(State.m_pDialog && !State.m_pDialog->empty())
+		{
+			ForEachClientID([&](int ClientID)
+			{
+				const CPlayer* pPlayer = GS()->GetPlayer(ClientID);
+				if(State.m_TalkingTo < 0 && pPlayer && pPlayer->m_Dialog.IsTalkingTo(Bot.GetCID()))
+					State.m_TalkingTo = ClientID;
+			});
+		}
+
+		State.m_vEnemies.clear();
+		if(!Behavior.m_Fight)
+			return;
+
+		// the mobs of this scenario only: a fighter never touches the mobs of the world
+		const auto Collect = [&](const std::map<int, TaggedMob>& Mobs)
+		{
+			for(const auto& [ClientID, Mob] : Mobs)
+			{
+				const CPlayerBot* pMob = FindScenarioMob(ClientID, Mob.m_MobID);
+				const CCharacter* pMobChr = pMob && !pMob->IsMarkedForDestroy() ? pMob->GetCharacter() : nullptr;
+				if(pMobChr && pMobChr->IsAlive())
+					State.m_vEnemies.push_back(ClientID);
+			}
+		};
+		if(Behavior.m_FightTag.empty())
+		{
+			for(const auto& [Tag, Mobs] : m_TaggedMobs)
+				Collect(Mobs);
+		}
+		else if(const auto It = m_TaggedMobs.find(Behavior.m_FightTag); It != m_TaggedMobs.end())
+		{
+			Collect(It->second);
+		}
+	});
+}
+
 void ScenarioBase::Stop()
 {
 	if(!m_Running)
@@ -484,8 +622,9 @@ void ScenarioBase::Stop()
 			pStep->End();
 	}
 
-	// the doors belong to the scenario, not to a step: they disappear with it
+	// the doors and the actors belong to the scenario, not to a step: they disappear with it
 	m_Doors.Clear();
+	m_Actors.Clear();
 	ClearTagged(false);
 	m_SpawnedTags.clear();
 
@@ -499,11 +638,18 @@ void ScenarioBase::Tick()
 	if(!m_Running || IsFinished())
 		return;
 
-	// participants can join or leave while the scenario runs; the doors follow them even while
-	// the steps are paused, so a door never stops the wrong players. Without doors there is
-	// nothing to sync, so the mask is not built at all (most steps never create one).
-	if(!m_Doors.IsEmpty())
-		m_Doors.SetClientMask(GetClientsMask());
+	// participants can join or leave while the scenario runs; the doors and the actors follow
+	// them even while the steps are paused, so a door never stops the wrong players and an actor
+	// is seen by the participants only. Without either there is nothing to sync, so the mask is
+	// not built at all (most steps never create one).
+	if(!m_Doors.IsEmpty() || !m_Actors.IsEmpty())
+	{
+		const int64_t ClientsMask = GetClientsMask();
+		m_Doors.SetClientMask(ClientsMask);
+		m_Actors.SetClientMask(ClientsMask);
+	}
+	if(!m_Actors.IsEmpty())
+		SyncActors();
 
 	if(OnStopConditions())
 	{

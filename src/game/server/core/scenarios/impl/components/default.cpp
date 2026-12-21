@@ -45,3 +45,8 @@ template struct ComponentRegistrar<DungeonCompleteComponent>;
 
 // objectives.h
 template struct ComponentRegistrar<ActivatePointComponent>;
+
+// actors.h
+template struct ComponentRegistrar<ScenarioActorCreateComponent>;
+template struct ComponentRegistrar<ScenarioActorActionComponent>;
+template struct ComponentRegistrar<ScenarioActorRemoveComponent>;

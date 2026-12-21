@@ -440,6 +440,41 @@ int main(int argc, const char** argv)
 			assert(Registry.Create(pType, {{"type", pType}, {"variable", "x"}, {"route_variable", "x"}}, &Run));
 		}
 
+		// actors refuse a blueprint without a tag (and actor_create one without a bot)
+		for(const char* pType : {"actor_create", "actor_action", "actor_remove"})
+		{
+			assert(Registry.Create(pType, {{"type", pType}, {"tag", "guide"}, {"bot_id", 1}}, &Run));
+			assert(!Registry.Create(pType, {{"type", pType}, {"bot_id", 1}}, &Run));
+		}
+		assert(!Registry.Create("actor_create", {{"type", "actor_create"}, {"tag", "guide"}}, &Run));
+		assert(!Registry.Create("actor_action", {{"type", "actor_action"}, {"tag", "guide"}, {"action", "dialog"}}, &Run));
+		// every action, target and behaviour of a blueprint is understood…
+		for(const nlohmann::json& Actor : {
+			nlohmann::json {{"type", "actor_create"}, {"tag", "a"}, {"bot_id", 1}, {"behavior", "patrol"},
+				{"points", {{{"position", {{"x", 1}, {"y", 2}}}, {"wait", 2}}}}, {"loop", false}},
+			nlohmann::json {{"type", "actor_create"}, {"tag", "a"}, {"bot_id", 1}, {"behavior", "fight"}, {"fight_tag", "wolves"}, {"power", "2 + players"}},
+			nlohmann::json {{"type", "actor_create"}, {"tag", "a"}, {"bot_id", 1}, {"behavior", "follow"}, {"target", "actor"}, {"target_tag", "b"}},
+			// an escort: follows the group and fights the scenario mobs on the way
+			nlohmann::json {{"type", "actor_create"}, {"tag", "a"}, {"bot_id", 1}, {"behavior", "follow"}, {"target", "group"},
+				{"catch_up", 0}, {"fight", true}, {"radius", 500}, {"power", 3}},
+			nlohmann::json {{"type", "actor_action"}, {"tag", "a"}, {"action", "move_to"}, {"target", "group"}, {"distance", 120}},
+			nlohmann::json {{"type", "actor_action"}, {"tag", "a"}, {"action", "behavior"}, {"behavior", "patrol"},
+				{"points", {{{"position", {{"x", 1}, {"y", 2}}}}}}, {"fight", true}},
+			nlohmann::json {{"type", "actor_action"}, {"tag", "a"}, {"action", "move_to"}, {"target", "actor"}, {"target_tag", "b"}, {"wait", false}},
+			nlohmann::json {{"type", "actor_action"}, {"tag", "a"}, {"action", "look_at"}, {"target", "player"}},
+			nlohmann::json {{"type", "actor_action"}, {"tag", "a"}, {"action", "talk"}, {"lines", {{{"tag", "b"}, {"text", "Hi"}, {"emoticon", 2}}}}},
+			nlohmann::json {{"type", "actor_action"}, {"tag", "a"}, {"action", "behavior"}, {"behavior", "idle"}},
+			nlohmann::json {{"type", "actor_action"}, {"tag", "a"}, {"action", "wait_move"}}})
+			assert(Registry.Create(Actor.value("type", ""), Actor, &Run));
+		// …and the broken ones are refused
+		for(const nlohmann::json& Broken : {
+			nlohmann::json {{"type", "actor_create"}, {"tag", "a"}, {"bot_id", 1}, {"behavior", "dance"}},
+			nlohmann::json {{"type", "actor_create"}, {"tag", "a"}, {"bot_id", 1}, {"behavior", "patrol"}},
+			nlohmann::json {{"type", "actor_action"}, {"tag", "a"}, {"action", "move_to"}, {"target", "actor"}},
+			nlohmann::json {{"type", "actor_action"}, {"tag", "a"}, {"action", "talk"}},
+			nlohmann::json {{"type", "actor_action"}, {"tag", "a"}, {"action", "behavior"}}})
+			assert(!Registry.Create(Broken.value("type", ""), Broken, &Run));
+
 		for(const char* pLogic : {"all_of", "any_of", "sequential"})
 		{
 			for(int Choice = 0; Choice < 3; ++Choice)
