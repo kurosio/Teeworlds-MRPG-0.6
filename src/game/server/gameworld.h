@@ -72,6 +72,7 @@ public:
 
 	bool ExistEntity(CEntity* pEnt) const;
 	bool IsBotActive(int ClientID) { return m_aBotsActive[ClientID]; }
+	void ActivateBot(int ClientID) { m_aBotsActive[ClientID] = true; }
 
 	void SetGameServer(CGS *pGS);
 	void UpdatePlayerMaps();
@@ -100,11 +101,13 @@ struct FixedViewCam
 {
 	std::optional<vec2> GetCurrentView() const { return m_CurrentView; }
 
-	void ViewLock(const vec2& Position, bool Smooth = false);
+	void ViewLock(const vec2& Position, bool Smooth = false, const void* pOwner = nullptr);
 	void Tick(int TickSpeed, vec2& playerView);
-	void Reset();
+	void Reset(const void* pOwner = nullptr);
 
 private:
+	const void* m_pOwner {};
+	int m_OwnerTicks {};
 	std::optional<vec2> m_CurrentView {};
 	vec2 m_LockedAt {};
 	bool m_Locked {};

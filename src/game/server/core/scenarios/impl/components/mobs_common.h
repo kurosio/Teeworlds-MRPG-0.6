@@ -125,7 +125,6 @@ public:
 		}
 	}
 
-	bool IsTagged() const { return !m_Tag.empty(); }
 
 	template<typename F>
 	void SpawnMobs(ScenarioBase& Scenario, F&& OnSpawn) const
@@ -153,8 +152,7 @@ public:
 				if(!pBot)
 					break;
 				pBot->InitBotMobInfo(Info);
-				if(IsTagged())
-					Scenario.AddTagged(m_Tag, *pBot, m_KeepScenario);
+				Scenario.AddTagged(m_Tag, *pBot, m_KeepScenario);
 				OnSpawn(*pBot);
 			}
 		}

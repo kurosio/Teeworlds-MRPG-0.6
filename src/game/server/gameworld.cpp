@@ -445,8 +445,10 @@ void CGameWorld::UpdatePlayerMaps()
 /*
  * Fixed view cam
  */
-void FixedViewCam::ViewLock(const vec2& Position, bool Smooth)
+void FixedViewCam::ViewLock(const vec2& Position, bool Smooth, const void* pOwner)
 {
+	m_pOwner = pOwner;
+	m_OwnerTicks = pOwner ? 2 : 0;
 	m_LockedAt = Position;
 	m_Smooth = Smooth;
 	m_Locked = true;
@@ -456,7 +458,11 @@ void FixedViewCam::ViewLock(const vec2& Position, bool Smooth)
 
 void FixedViewCam::Tick(int TickSpeed, vec2& playerView)
 {
-	if(!m_Smooth && m_CurrentView.has_value())
+	if(m_pOwner && --m_OwnerTicks == 0)
+		Reset(m_pOwner);
+
+
+	if(!m_Smooth && !m_Returning && m_CurrentView.has_value())
 		playerView = *m_CurrentView;
 
 	if(m_Returning)
@@ -489,6 +495,7 @@ void FixedViewCam::Tick(int TickSpeed, vec2& playerView)
 		if(!m_Smooth)
 		{
 			m_CurrentView = target;
+			playerView = target;
 			m_Moving = false;
 			return;
 		}
@@ -525,11 +532,12 @@ void FixedViewCam::Tick(int TickSpeed, vec2& playerView)
 		playerView = *m_CurrentView;
 }
 
-void FixedViewCam::Reset()
+void FixedViewCam::Reset(const void* pOwner)
 {
-	if(!m_Locked || m_Moving)
+	if(!m_Locked || pOwner != m_pOwner || (!pOwner && m_Moving))
 		return;
 
+	m_pOwner = nullptr;
 	m_Locked = false;
 	m_Moving = true;
 	m_Returning = true;

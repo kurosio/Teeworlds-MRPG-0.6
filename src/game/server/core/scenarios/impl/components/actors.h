@@ -65,6 +65,7 @@ protected:
 
 	std::string m_Tag;
 	bool m_FollowCamera {};
+	bool m_SmoothCamera {true};
 
 	void InitActorFields(const nlohmann::json& j)
 	{
@@ -73,6 +74,7 @@ protected:
 		if(m_Tag.empty())
 			throw std::invalid_argument("tag is required");
 		m_FollowCamera = j.value("follow_camera", false);
+		m_SmoothCamera = j.value("camera_smooth", true);
 	}
 
 	//! Called once when the component starts.
@@ -119,7 +121,7 @@ protected:
 	 */
 	static std::optional<ActorBehavior> ParseBehavior(const nlohmann::json& j, int TickSpeed)
 	{
-		if(!j.contains("behavior"))
+		if(!j.contains("behavior") && !j.value("fight", false))
 			return std::nullopt;
 		const std::string Mode = j.value("behavior", "idle");
 		const bool FightRole = Mode == "fight";
@@ -251,6 +253,17 @@ protected:
 		});
 	}
 
+	void SendActorEmoticon(const CPlayerBot& Actor, int Emoticon) const
+	{
+		CNetMsg_Sv_Emoticon Msg;
+		Msg.m_ClientId = Actor.GetCID();
+		Msg.m_Emoticon = Emoticon;
+		ForEachScenarioPlayer([this, &Msg](CPlayer* pPlayer)
+		{
+			Server()->SendPackMsg(&Msg, MSGFLAG_VITAL, pPlayer->GetCID());
+		});
+	}
+
 private:
 	void OnStartImpl() final
 	{
@@ -266,17 +279,22 @@ private:
 		{
 			if(const auto Position = CameraTarget())
 			{
-				// renewed every tick: the camera follows a walking actor and is released by the
-				// player itself once the component stops locking it
-				ForEachScenarioPlayer([&Position](CPlayer* pPlayer)
+				ForEachScenarioPlayer([this, &Position](CPlayer* pPlayer)
 				{
-					pPlayer->LockedView().ViewLock(*Position, true);
+					pPlayer->LockedView().ViewLock(*Position, m_SmoothCamera, this);
 				});
 			}
 		}
 
 		if(m_Done && GetExecutionTimeTick() <= 0)
 			Finish();
+	}
+
+protected:
+	void OnEndImpl() override
+	{
+		if(m_FollowCamera)
+			ForEachScenarioPlayer([this](CPlayer* pPlayer) { pPlayer->LockedView().Reset(this); });
 	}
 };
 
@@ -367,6 +385,7 @@ class ScenarioActorActionComponent final : public ScenarioActorComponent
 		Emote,
 		Emoticon,
 		Dialog,
+		HammerDialog,
 		Behavior,
 		WaitMove
 	};
@@ -383,7 +402,8 @@ class ScenarioActorActionComponent final : public ScenarioActorComponent
 	float m_Distance {};
 	bool m_Run {};
 	bool m_Wait {};
-	int m_TimeoutSeconds {};
+	ScenarioNumberField m_Timeout {10};
+	bool m_TeleportOnTimeout {true};
 	std::string m_Text;
 	int m_EmoteType {};
 	int m_EmoteSeconds {};
@@ -396,6 +416,7 @@ class ScenarioActorActionComponent final : public ScenarioActorComponent
 
 	// run state
 	uint32_t m_MoveSerial {};
+	std::weak_ptr<ScenarioActorState> m_MoveActor;
 	std::shared_ptr<const ActorDialog> m_pOpenDialog;
 	std::vector<int> m_vReaders;
 	size_t m_TalkIndex {};
@@ -407,7 +428,7 @@ class ScenarioActorActionComponent final : public ScenarioActorComponent
 		constexpr std::pair<std::string_view, EAction> s_aActions[] = {
 			{"move_to", EAction::MoveTo}, {"teleport", EAction::Teleport}, {"look_at", EAction::LookAt},
 			{"say", EAction::Say}, {"talk", EAction::Talk}, {"emote", EAction::Emote},
-			{"emoticon", EAction::Emoticon}, {"dialog", EAction::Dialog}, {"behavior", EAction::Behavior},
+			{"emoticon", EAction::Emoticon}, {"dialog", EAction::Dialog}, {"hammer_dialog", EAction::HammerDialog}, {"behavior", EAction::Behavior},
 			{"wait_move", EAction::WaitMove}};
 		for(const auto& [Name, Value] : s_aActions)
 		{
@@ -426,8 +447,14 @@ public:
 		m_Distance = std::clamp(j.value("distance", 64.0f), 24.0f, 2000.0f);
 		m_Run = j.value("run", false);
 		m_Wait = j.value("wait", true);
-		// 0 (the editor default of an empty field) is the default ten seconds
-		m_TimeoutSeconds = j.value("timeout", 10) > 0 ? j.value("timeout", 10) : 10;
+		if(m_Action == EAction::MoveTo)
+		{
+			m_Timeout = ParseScenarioNumberField(j, "timeout", 10);
+			const std::string OnTimeout = j.value("on_move_timeout", "teleport");
+			if(OnTimeout != "teleport" && OnTimeout != "stop")
+				throw std::invalid_argument("unknown on_move_timeout policy");
+			m_TeleportOnTimeout = OnTimeout == "teleport";
+		}
 		m_Text = j.value("text", "");
 		m_EmoteType = std::clamp(j.value("emote_type", (int)EMOTE_HAPPY), (int)EMOTE_NORMAL, (int)NUM_EMOTES - 1);
 		m_EmoteSeconds = std::max(1, j.value("duration", 2));
@@ -469,6 +496,7 @@ private:
 	void StartActor() override
 	{
 		m_MoveSerial = 0;
+		m_MoveActor.reset();
 		m_pOpenDialog.reset();
 		m_vReaders.clear();
 		m_TalkIndex = 0;
@@ -476,7 +504,7 @@ private:
 		m_TalkSpeaker = m_Tag;
 
 		CPlayerBot* pActor = Actor();
-		ScenarioActorState* pState = ActorState();
+		ScenarioActorState* pState = pActor ? pActor->GetActorState() : nullptr;
 		if(!pActor || !pState)
 		{
 			// a talk can still go on with the other speakers
@@ -492,14 +520,14 @@ private:
 			case EAction::MoveTo:
 			{
 				ActorRef Target = m_Target;
-				const vec2 From = ActorCharacter() ? ActorCharacter()->GetPos() : pState->m_SpawnPos;
-				if(!Scenario()->ResolveActorRef(Target, From))
-				{
-					dbg_msg("scenario", "actor_action: the target of '%s' is not there, the wire continues", m_Tag.c_str());
-					break;
-				}
+				const auto* pCharacter = pActor->GetCharacter();
+				const vec2 From = pCharacter ? pCharacter->GetPos() : pState->m_SpawnPos;
+				Scenario()->ResolveActorRef(Target, From);
+				const int Timeout = EvalScenarioNumberField(m_Timeout, *Scenario());
+				m_MoveActor = pActor->GetActorHandle();
 				m_MoveSerial = pState->StartMove(Target, m_Distance, m_Run,
-					Deadline(Server()->Tick(), Server()->TickSpeed(), m_TimeoutSeconds));
+					Deadline(Server()->Tick(), Server()->TickSpeed(), Timeout > 0 ? std::min(Timeout, 999999) : 10),
+					m_TeleportOnTimeout);
 				break;
 			}
 			case EAction::Teleport:
@@ -508,7 +536,8 @@ private:
 			case EAction::LookAt:
 			{
 				ActorRef Target = m_Target;
-				Scenario()->ResolveActorRef(Target, pState->m_SpawnPos);
+				const auto* pCharacter = pActor->GetCharacter();
+				Scenario()->ResolveActorRef(Target, pCharacter ? pCharacter->GetPos() : pState->m_SpawnPos);
 				pState->m_LookAt = Target;
 				break;
 			}
@@ -527,17 +556,23 @@ private:
 				}
 				break;
 			case EAction::Emoticon:
-				GS()->SendEmoticon(pActor->GetCID(), m_EmoticonType);
+				SendActorEmoticon(*pActor, m_EmoticonType);
 				break;
 			case EAction::Dialog:
 				OpenDialog(*pActor);
+				break;
+			case EAction::HammerDialog:
+				pState->m_pDialog = m_vDialog.empty() ? nullptr : BuildDialog(m_vDialog, pActor->GetBotID());
 				break;
 			case EAction::Behavior:
 				ApplyBehavior(*pState);
 				break;
 			case EAction::WaitMove:
 				if(pState->m_Move)
+				{
+					m_MoveActor = pActor->GetActorHandle();
 					m_MoveSerial = pState->m_Move->m_Serial;
+				}
 				break;
 		}
 	}
@@ -569,12 +604,13 @@ private:
 			ForEachReader([](CPlayer* pPlayer) { pPlayer->m_Dialog.End(); });
 			m_vReaders.clear();
 		}
+		ScenarioActorComponent::OnEndImpl();
 	}
 
 	bool IsMoving() const
 	{
-		const ScenarioActorState* pState = m_MoveSerial ? ActorState() : nullptr;
-		return pState && pState->IsMoving(m_MoveSerial);
+		const auto pMoveActor = m_MoveActor.lock();
+		return pMoveActor && pMoveActor.get() == ActorState() && pMoveActor->IsMoving(m_MoveSerial);
 	}
 
 	void Teleport(CPlayerBot& Actor, ScenarioActorState& State) const
@@ -615,7 +651,7 @@ private:
 			m_TalkSpeaker = SpeakerTag;
 			Say(*pSpeaker, Scenario()->ExpandVariables(Line.m_Text));
 			if(Line.m_Emoticon >= 0)
-				GS()->SendEmoticon(pSpeaker->GetCID(), Line.m_Emoticon);
+				SendActorEmoticon(*pSpeaker, Line.m_Emoticon);
 			FaceListener(SpeakerTag);
 		}
 		else

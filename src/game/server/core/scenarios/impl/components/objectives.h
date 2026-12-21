@@ -286,8 +286,7 @@ class ScenarioDefeatMobsComponent final : public TimedObjectiveComponent, public
 	int m_Duration {};
 	int m_KillsMade {};
 	int64_t m_TargetTick{};
-	std::unordered_set<int> m_SpawnedBotIds {};
-	std::map<int, int> m_AllSpawnedBotIds {};
+	std::map<int, int> m_SpawnedBotIds {};
 	ScenarioMobSpawn m_Spawn;
 
 	template<typename... Args>
@@ -301,7 +300,6 @@ class ScenarioDefeatMobsComponent final : public TimedObjectiveComponent, public
 		m_KillsMade = 0;
 		m_TargetTick = Server() ? Deadline(Server()->Tick(), Server()->TickSpeed(), m_Duration) : 0;
 		m_SpawnedBotIds.clear();
-		m_AllSpawnedBotIds.clear();
 	}
 
 	/**
@@ -315,12 +313,10 @@ class ScenarioDefeatMobsComponent final : public TimedObjectiveComponent, public
 	 */
 	void PruneVanishedMobs()
 	{
-		std::erase_if(m_SpawnedBotIds, [this](int ClientID)
+		std::erase_if(m_SpawnedBotIds, [this](const auto& Entry)
 		{
-			const auto* pPlayer = GS()->GetPlayer(ClientID);
-			return !pPlayer || pPlayer->IsMarkedForDestroy() || !pPlayer->IsBot()
-				|| static_cast<const CPlayerBot*>(pPlayer)->GetBotType() != TYPE_BOT_MOB
-				|| static_cast<const CPlayerBot*>(pPlayer)->GetBotMobID() != m_AllSpawnedBotIds.at(ClientID);
+			const auto* pBot = Scenario()->FindScenarioMob(Entry.first, Entry.second);
+			return !pBot || pBot->IsMarkedForDestroy();
 		});
 	}
 
@@ -345,9 +341,7 @@ private:
 		m_TargetKills = m_KillTarget;
 		m_Spawn.SpawnMobs(*Scenario(), [this](const CPlayerBot& Bot)
 		{
-			m_SpawnedBotIds.insert(Bot.GetCID());
-			// a client id can come back with another mob: keep the newest
-			m_AllSpawnedBotIds.insert_or_assign(Bot.GetCID(), Bot.GetBotMobID());
+			m_SpawnedBotIds.insert_or_assign(Bot.GetCID(), Bot.GetBotMobID());
 		});
 		if(m_Mode == EMode::Wave && m_TargetKills <= 0)
 			m_TargetKills = static_cast<int>(m_SpawnedBotIds.size());
@@ -355,14 +349,17 @@ private:
 
 	void OnCharacterDeath(CPlayer* pVictim, CPlayer* pKiller, int Weapon) override
 	{
-		if(!pVictim || !m_SpawnedBotIds.contains(pVictim->GetCID()) ||
-			Scenario()->FindScenarioMob(pVictim->GetCID(), m_AllSpawnedBotIds.at(pVictim->GetCID())) != pVictim)
+		if(!pVictim)
+			return;
+		const auto It = m_SpawnedBotIds.find(pVictim->GetCID());
+		if(It == m_SpawnedBotIds.end() || Scenario()->FindScenarioMob(It->first, It->second) != pVictim)
 			return;
 
 		if(m_Mode == EMode::Annihilation)
 		{
-			m_SpawnedBotIds.erase(pVictim->GetCID());
-			Scenario()->DespawnScenarioMob(pVictim->GetCID(), m_AllSpawnedBotIds.at(pVictim->GetCID()), false);
+			const auto [ClientID, MobID] = *It;
+			m_SpawnedBotIds.erase(It);
+			Scenario()->DespawnScenarioMob(ClientID, MobID, false);
 			return;
 		}
 
@@ -412,14 +409,7 @@ private:
 	void OnEndImpl() override
 	{
 		m_ListenerScope.Unregister();
-		if(!m_Spawn.IsTagged())
-		{
-			for(const auto& [ClientID, MobID] : m_AllSpawnedBotIds)
-				Scenario()->DespawnScenarioMob(ClientID, MobID, true);
-		}
-
 		m_SpawnedBotIds.clear();
-		m_AllSpawnedBotIds.clear();
 	}
 };
 

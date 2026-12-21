@@ -49,10 +49,11 @@ TEST(ScenarioActors, EveryWalkHasItsOwnSerial)
 	EXPECT_TRUE(State.IsRunning());
 	EXPECT_FALSE(State.m_LookAt.has_value());
 
-	const uint32_t Second = State.StartMove(ActorRef {ActorRef::EKind::Actor, {}, "smith"}, 64.0f, false, 0);
+	const uint32_t Second = State.StartMove(ActorRef {ActorRef::EKind::Actor, {}, "smith"}, 64.0f, false, 0, false);
 	EXPECT_NE(First, Second);
 	EXPECT_FALSE(State.IsMoving(First));
 	EXPECT_TRUE(State.IsMoving(Second));
+	EXPECT_FALSE(State.m_Move->m_TeleportOnTimeout);
 	EXPECT_FALSE(State.IsRunning());
 
 	State.m_Move.reset();
@@ -85,7 +86,9 @@ TEST(ScenarioActors, NewBehaviourStartsFromItsFirstPoint)
 	State.m_PatrolIndex = 2;
 	State.m_PatrolStep = -1;
 	State.m_PatrolWaitUntil = 99;
-	State.m_vEnemies = {3, 4};
+	State.m_vEnemies = {{3, 17}, {4, 18}};
+	EXPECT_TRUE(State.IsEnemy(3, 17));
+	EXPECT_FALSE(State.IsEnemy(3, 18));
 
 	ActorBehavior Escort;
 	Escort.m_Mode = ActorBehavior::EMode::Follow;
