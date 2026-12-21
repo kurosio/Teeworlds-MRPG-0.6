@@ -64,6 +64,9 @@ public:
 	std::optional<StepId> GetBranchTarget() const;
 
 private:
+	friend class ScenarioBase;
+	size_t m_OrderIndex {};
+
 	//! Component whose turn it is in "sequential" mode, nullptr when there is none left.
 	IStepComponent* GetActiveComponent() const;
 	/**
