@@ -64,6 +64,7 @@ public:
 	};
 
 private:
+	friend class ScenarioStep;
 	CGS* m_pGS {};
 	//! Id of this scenario inside its manager, set by Bind() (0 when not registered).
 	int m_ScenarioID {};

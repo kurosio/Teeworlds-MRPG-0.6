@@ -36,6 +36,7 @@ void ScenarioStep::Setup(const nlohmann::json& StepJson)
 
 	if(m_pScenario && StepJson.contains("components") && StepJson["components"].is_array())
 	{
+		m_vComponents.reserve(StepJson["components"].size());
 		for(const auto& ComponentJson : StepJson["components"])
 		{
 			if(!ComponentJson.is_object())
@@ -44,7 +45,7 @@ void ScenarioStep::Setup(const nlohmann::json& StepJson)
 			const auto TypeIt = ComponentJson.find("type");
 			if(TypeIt == ComponentJson.end() || !TypeIt->is_string())
 				continue;
-			const auto Type = TypeIt->get<std::string>();
+			const auto& Type = TypeIt->get_ref<const std::string&>();
 			if(Type.empty())
 				continue;
 
@@ -69,7 +70,7 @@ void ScenarioStep::Tick()
 	ForEachRunningComponent([](const auto& pComponent) { pComponent->OnActive(); });
 
 	// "sequential": the finished component hands the step over to the next one
-	if(m_CompletionLogic == StepCompletionLogic::SEQUENTIAL)
+	if(IsSequential() && (!m_pScenario || !m_pScenario->m_CompleteRequested))
 		AdvanceSequentialComponent();
 }
 

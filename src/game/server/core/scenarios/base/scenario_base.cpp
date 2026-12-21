@@ -3,7 +3,7 @@
 #include <game/server/gamecontext.h>
 
 #include <algorithm>
-#include <iterator>
+#include <limits>
 #include <optional>
 #include <utility>
 
@@ -115,6 +115,7 @@ ScenarioStep& ScenarioBase::AddStep(StepId ID, std::string Message, int DelayTic
 	if(Inserted)
 	{
 		it->second.AttachTo(this);
+		it->second.m_OrderIndex = m_vStepOrder.size();
 		m_vStepOrder.push_back(it->first);
 	}
 
@@ -148,7 +149,12 @@ void ScenarioBase::SetupFromBlueprint(const nlohmann::json& Blueprint)
 				continue;
 
 			const auto Message = StepJson.value("msg_info", "");
-			const int Delay = StepJson.value("delay", -1);
+			const auto DelayIt = StepJson.find("delay");
+			if(DelayIt != StepJson.end() && (!DelayIt->is_number_integer() ||
+				(DelayIt->is_number_unsigned() ? DelayIt->get<uint64_t>() > std::numeric_limits<int>::max() :
+					!std::in_range<int>(DelayIt->get<int64_t>()))))
+				continue;
+			const int Delay = DelayIt == StepJson.end() ? -1 : DelayIt->get<int>();
 			ScenarioStep& Step = AddStep(ID, Message, Delay);
 			Step.Setup(StepJson);
 		}
@@ -189,6 +195,7 @@ void ScenarioBase::Start()
 	if(m_StartStepId.empty() || !m_mSteps.contains(m_StartStepId))
 		return;
 
+	m_CompleteRequested = false;
 	m_Running = true;
 	m_CurrentStepId = m_StartStepId;
 	OnScenarioStart();
@@ -278,13 +285,15 @@ void ScenarioBase::AdvanceStep()
 
 	if(!NextStepId)
 	{
-		const auto NextStepIt = std::find(m_vStepOrder.begin(), m_vStepOrder.end(), m_CurrentStepId);
-		if(NextStepIt != m_vStepOrder.end() && std::next(NextStepIt) != m_vStepOrder.end())
-			NextStepId = *std::next(NextStepIt);
+		const size_t NextIndex = pStep->m_OrderIndex + 1;
+		if(NextIndex < m_vStepOrder.size())
+			NextStepId = m_vStepOrder[NextIndex];
 	}
 
 	if(!NextStepId || *NextStepId == END_SCENARIO_STEP_ID || !m_mSteps.contains(*NextStepId))
 	{
+		// The current step has already ended above.
+		m_CurrentStepId = END_SCENARIO_STEP_ID;
 		Stop();
 		return;
 	}
