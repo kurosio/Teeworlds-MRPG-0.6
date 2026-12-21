@@ -52,7 +52,7 @@ public:
 private:
 	void OnStartImpl() override
 	{
-		m_TargetTick = int64_t(Server()->Tick()) + int64_t(Server()->TickSpeed()) * m_Duration;
+		m_TargetTick = Deadline(Server()->Tick(), Server()->TickSpeed(), m_Duration);
 	}
 
 	void OnActiveImpl() override

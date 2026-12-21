@@ -138,6 +138,11 @@ public:
 class PlayerAwareComponent : public StepComponent
 {
 protected:
+	static constexpr int64_t Deadline(int Tick, int TickSpeed, int Seconds)
+	{
+		return int64_t(Tick) + int64_t(TickSpeed) * Seconds;
+	}
+
 	//! Participants, resolved on demand. No allocation; use it in every per-tick path.
 	ScenarioParticipants GetParticipants() const
 	{
@@ -236,7 +241,7 @@ private:
 	void OnStartImpl() final
 	{
 		m_Deadline = m_Seconds > 0 && !m_Expired.empty() && Server() ?
-			int64_t(Server()->Tick()) + int64_t(m_Seconds) * Server()->TickSpeed() : 0;
+			Deadline(Server()->Tick(), Server()->TickSpeed(), m_Seconds) : 0;
 		StartObjective();
 	}
 
@@ -298,9 +303,8 @@ protected:
 	void StartBranchTimer()
 	{
 		const IServer* pServer = Server();
-		const int64_t Tick = pServer ? pServer->Tick() : 0;
 		m_TimeoutTick = (m_TimeoutSeconds > 0 && pServer)
-			? Tick + int64_t(m_TimeoutSeconds) * pServer->TickSpeed()
+			? Deadline(pServer->Tick(), pServer->TickSpeed(), m_TimeoutSeconds)
 			: 0;
 	}
 

@@ -282,7 +282,7 @@ class ScenarioDefeatMobsComponent final : public TimedObjectiveComponent, public
 	int m_TargetKills {};
 	int m_Duration {};
 	int m_KillsMade {};
-	int m_TargetTick {};
+	int64_t m_TargetTick{};
 	std::unordered_set<int> m_SpawnedBotIds {};
 	std::unordered_set<int> m_AllSpawnedBotIds {};
 	vec2 m_Position {};
@@ -376,7 +376,7 @@ class ScenarioDefeatMobsComponent final : public TimedObjectiveComponent, public
 	void Reset()
 	{
 		m_KillsMade = 0;
-		m_TargetTick = Server()->Tick() + m_Duration * Server()->TickSpeed();
+		m_TargetTick = Deadline(Server()->Tick(), Server()->TickSpeed(), m_Duration);
 		m_SpawnedBotIds.clear();
 		m_AllSpawnedBotIds.clear();
 	}
@@ -516,7 +516,7 @@ private:
 
 			case EMode::Survival:
 			{
-				const int TimeLeft = (m_TargetTick - Server()->Tick()) / Server()->TickSpeed();
+				const auto TimeLeft = (m_TargetTick - Server()->Tick()) / Server()->TickSpeed();
 				if(ShouldBroadcast && TimeLeft >= 0)
 					BroadcastObjective("Objective: Survive! Time left: {}s", TimeLeft);
 
@@ -561,8 +561,8 @@ class ActivatePointComponent final : public TimedObjectiveComponent
 
 	vec2 m_Position {};
 	int m_Duration {};
-	int m_TargetTick {};
-	int m_ActivationTick {};
+	int64_t m_TargetTick{};
+	int m_ActivationTick{ -1 };
 	std::string m_ActionText {};
 
 	template<typename... Args>
@@ -574,12 +574,12 @@ class ActivatePointComponent final : public TimedObjectiveComponent
 	void AnnounceCaptureProgress() const
 	{
 		const int TickSpeed = Server()->TickSpeed();
-		const int TicksLeft = m_TargetTick - Server()->Tick();
-		const int SecLeft = std::max(0, TicksLeft / TickSpeed);
-		const int CentiSecLeft = std::max(0, (TicksLeft % TickSpeed) * 100 / TickSpeed);
+		const int64_t TicksLeft = m_TargetTick - Server()->Tick();
+		const int SecLeft = static_cast<int>(TicksLeft / TickSpeed);
+		const int CentiSecLeft = static_cast<int>((TicksLeft % TickSpeed) * 100 / TickSpeed);
 
 		// the bar counts from the moment the capture started, not from the server start
-		const auto Progress = translate_to_percent(m_TargetTick - m_ActivationTick, Server()->Tick() - m_ActivationTick);
+		const auto Progress = translate_to_percent(m_TargetTick - m_ActivationTick, int64_t(Server()->Tick()) - m_ActivationTick);
 
 		char aTimeFormat[32] {};
 		str_format(aTimeFormat, sizeof(aTimeFormat), "%d.%.2ds", SecLeft, CentiSecLeft);
@@ -610,7 +610,7 @@ public:
 private:
 	void StartObjective() override
 	{
-		m_ActivationTick = 0;
+		m_ActivationTick = -1;
 	}
 
 	void TickObjective() override
@@ -623,9 +623,9 @@ private:
 		if(!IsConditionMet(GetParticipants()))
 		{
 			// losing the point cancels the capture, the group has to start over
-			if(m_ActivationTick != 0)
+			if (m_ActivationTick >= 0)
 			{
-				m_ActivationTick = 0;
+				m_ActivationTick = -1;
 				Broadcast("< Capture interrupted! >");
 			}
 
@@ -638,10 +638,10 @@ private:
 			return;
 		}
 
-		if(m_ActivationTick == 0)
+		if (m_ActivationTick < 0)
 		{
 			m_ActivationTick = Server()->Tick();
-			m_TargetTick = m_ActivationTick + m_Duration * TickSpeed;
+			m_TargetTick = Deadline(m_ActivationTick, TickSpeed, m_Duration);
 		}
 
 		if(Server()->Tick() >= m_TargetTick)
