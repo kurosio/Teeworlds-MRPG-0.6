@@ -58,6 +58,7 @@ void ScenarioStep::Start()
 {
 	const IServer* pServer = m_pScenario ? m_pScenario->Server() : nullptr;
 	m_StartTick = pServer ? pServer->Tick() : 0;
+	m_ImmediateTarget.reset();
 	m_ActiveComponentIndex = 0;
 
 	// "sequential": only the first component runs, the next one starts when it finishes
@@ -67,7 +68,16 @@ void ScenarioStep::Start()
 void ScenarioStep::Tick()
 {
 	BroadcastMessage();
-	ForEachRunningComponent([](const auto& pComponent) { pComponent->OnActive(); });
+	ForEachRunningComponent([this](const auto& pComponent)
+	{
+		if(m_ImmediateTarget)
+			return;
+		pComponent->OnActive();
+		if(pComponent->HasImmediateBranch())
+			m_ImmediateTarget = pComponent->GetNextStepId();
+	});
+	if(m_ImmediateTarget)
+		return;
 
 	// "sequential": the finished component hands the step over to the next one
 	if(IsSequential() && (!m_pScenario || !m_pScenario->m_CompleteRequested))
@@ -124,6 +134,8 @@ bool ScenarioStep::IsTimerElapsed() const
 
 bool ScenarioStep::IsCompleted() const
 {
+	if(m_ImmediateTarget)
+		return true;
 	if(!IsConditionMet())
 		return false;
 
@@ -133,6 +145,8 @@ bool ScenarioStep::IsCompleted() const
 
 std::optional<StepId> ScenarioStep::GetBranchTarget() const
 {
+	if(m_ImmediateTarget)
+		return m_ImmediateTarget;
 	for(const auto& pComponent : m_vComponents)
 	{
 		if(std::optional<StepId> NextStepId = pComponent->GetNextStepId())
@@ -153,7 +167,7 @@ void ScenarioStep::BroadcastMessage() const
 		return;
 
 	const int TickSpeed = pServer->TickSpeed();
-	const auto& Message = m_Message;
+	const auto Message = m_pScenario->ExpandVariables(m_Message);
 	m_pScenario->ForEachClientID([pGS, TickSpeed, &Message](int ClientID)
 	{
 		pGS->Broadcast(ClientID, BroadcastPriority::GameHighlight, TickSpeed, Message.c_str());

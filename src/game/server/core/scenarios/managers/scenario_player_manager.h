@@ -44,7 +44,8 @@ public:
 		if(ClientID < 0 || ClientID >= MAX_PLAYERS)
 			return -1;
 
-		const int scenarioID = m_NextScenarioID;
+		// OnStart can register another scenario for this player.
+		const int scenarioID = m_NextScenarioID++;
 		auto pScenario = std::make_unique<T>(std::forward<Args>(args)...);
 		pScenario->BindToClient(m_pGS, ClientID, scenarioID);
 		pScenario->Start();
@@ -58,7 +59,6 @@ public:
 			return -1;
 
 		m_ClientScenarios[ClientID].insert(scenarioID);
-		++m_NextScenarioID;
 		return scenarioID;
 	}
 

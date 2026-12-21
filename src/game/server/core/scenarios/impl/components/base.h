@@ -102,8 +102,14 @@ public:
 	template<typename P>
 	bool All(P&& Pred) const
 	{
-		const int Total = Count();
-		return Total > 0 && CountIf(std::forward<P>(Pred)) == Total;
+		bool Seen = false;
+		bool Passed = true;
+		ForEach([&](CPlayer* pPlayer)
+		{
+			Seen = true;
+			Passed = Passed && Pred(pPlayer);
+		});
+		return Seen && Passed;
 	}
 };
 
@@ -162,9 +168,6 @@ protected:
 	template<typename P>
 	bool MatchesParticipants(const ScenarioParticipants& Participants, P Pred) const
 	{
-		if(Participants.Empty())
-			return false;
-
 		return m_EntireGroup ? Participants.All(Pred) : Participants.Any(Pred);
 	}
 
@@ -210,6 +213,41 @@ protected:
 // Condition with branches
 // -------------------------------------------------------
 
+class TimedObjectiveComponent : public PlayerAwareComponent
+{
+	StepId m_Success, m_Expired;
+	int m_Seconds {};
+	int64_t m_Deadline {};
+
+protected:
+	void InitObjectiveFields(const nlohmann::json& j)
+	{
+		InitCommonFields(j);
+		m_Success = j.value("pass_step_id", "");
+		m_Expired = j.value("fail_step_id", "");
+		m_Seconds = std::max(0, j.value("timeout", 0));
+	}
+
+	void FinishObjective() { FinishBranch(m_Success); }
+	virtual void StartObjective() = 0;
+	virtual void TickObjective() = 0;
+
+private:
+	void OnStartImpl() final
+	{
+		m_Deadline = m_Seconds > 0 && !m_Expired.empty() && Server() ?
+			int64_t(Server()->Tick()) + int64_t(m_Seconds) * Server()->TickSpeed() : 0;
+		StartObjective();
+	}
+
+	void OnActiveImpl() final
+	{
+		TickObjective();
+		if(!m_Finished && m_Deadline && Server()->Tick() >= m_Deadline)
+			FinishBranch(m_Expired);
+	}
+};
+
 /**
  * @class ConditionBranchComponent
  * @brief Base of the "gate" components: they hold the step until a condition is met.
@@ -219,8 +257,8 @@ protected:
  * | field          | meaning                                                        |
  * | -------------- | -------------------------------------------------------------- |
  * | `pass_step_id` | step to jump to when the condition is met (default: next step)  |
- * | `timeout`      | seconds before the gate gives up (default: wait forever)        |
- * | `fail_step_id` | step to jump to when the timeout expires (default: next step)    |
+ * | `timeout`      | seconds to wait before failure (default: no timer)              |
+ * | `fail_step_id` | jump on false immediately or after the configured timeout      |
  *
  * The timer is armed by the base, so a gate writes only its condition and its tick:
  * @code
@@ -242,6 +280,7 @@ protected:
 class ConditionBranchComponent : public PlayerAwareComponent
 {
 protected:
+	bool m_CheckOnce {};
 	StepId m_PassStepId {};
 	StepId m_FailStepId {};
 	int m_TimeoutSeconds { 0 };
@@ -252,6 +291,7 @@ protected:
 		m_PassStepId = j.value("pass_step_id", StepId {});
 		m_FailStepId = j.value("fail_step_id", StepId {});
 		m_TimeoutSeconds = std::max(0, j.value("timeout", 0));
+		m_CheckOnce = j.value("check_once", false);
 	}
 
 	//! Arms the timeout; call it from OnStartImpl().
@@ -309,20 +349,21 @@ protected:
 	//! Ends the gate as passed, optionally jumping to `pass_step_id`.
 	void FinishPassed()
 	{
-		if(!m_PassStepId.empty())
-			m_NextStepId = m_PassStepId;
-
-		Finish();
+		FinishBranch(m_PassStepId);
 	}
 
 	//! Ends the gate as timed out, optionally jumping to `fail_step_id`.
 	void FinishTimedOut()
 	{
-		if(!m_FailStepId.empty())
-			m_NextStepId = m_FailStepId;
-
-		Finish();
+		FinishBranch(m_FailStepId);
 	}
+
+	bool ShouldFail() const
+	{
+		return m_CheckOnce || (!m_FailStepId.empty() && !m_TimeoutSeconds) || IsTimedOut();
+	}
+
+	virtual void OnPassed(const ScenarioParticipants&) { }
 
 	//! The condition itself, evaluated for the given participants.
 	virtual bool EvaluateCondition(const ScenarioParticipants& Participants) const = 0;
@@ -332,11 +373,12 @@ protected:
 	{
 		if(EvaluateCondition(Participants))
 		{
+			OnPassed(Participants);
 			FinishPassed();
 			return true;
 		}
 
-		if(IsTimedOut())
+		if(ShouldFail())
 		{
 			FinishTimedOut();
 			return true;

@@ -79,6 +79,7 @@ private:
 	ScenarioDoors m_Doors;
 
 	// --- state every scenario kind shares (a step component may read/write all of it) ---
+	std::map<std::string, int, std::less<>> m_Variables;
 	int m_Lives {};
 	int m_ScenarioFlags {};
 	std::optional<vec2> m_SpawnPos {};
@@ -174,10 +175,14 @@ public:
 
 	// --- scenario state: the same for a single player, a group and a world ---------------
 
+	int GetVariable(std::string_view Name) const;
+	void SetVariable(const std::string& Name, int Value) { m_Variables.insert_or_assign(Name, Value); }
+	std::string ExpandVariables(std::string_view Text) const;
+
 	//! Lives left to the participants; the owning mode spends one per death.
 	int GetLives() const { return m_Lives; }
 	void SetLives(int Lives) { m_Lives = std::max(0, Lives); }
-	void AddLives(int Lives) { SetLives(m_Lives + Lives); }
+	void AddLives(int64_t Lives) { SetLives(static_cast<int>(std::clamp<int64_t>(m_Lives + Lives, 0, INT32_MAX))); }
 	//! Spends one life. False when there was none left, so the caller decides what happens.
 	bool ConsumeLife();
 

@@ -44,7 +44,7 @@
  * The JSON name is the original one and is kept for backwards compatibility: existing
  * blueprints and stored ScenarioData reference it.
  */
-class ScenarioShootmarkersComponent final : public PlayerAwareComponent
+class ScenarioShootmarkersComponent final : public TimedObjectiveComponent
 {
 	CShootmarkerObjective m_Objective {};
 	std::vector<CShootmarkerObjective::Marker> m_vMarkers {};
@@ -52,7 +52,7 @@ class ScenarioShootmarkersComponent final : public PlayerAwareComponent
 public:
 	explicit ScenarioShootmarkersComponent(const nlohmann::json& j)
 	{
-		InitCommonFields(j);
+		InitObjectiveFields(j);
 		if(const auto it = j.find("markers"); it != j.end() && it->is_array())
 		{
 			m_vMarkers.reserve(it->size());
@@ -80,21 +80,21 @@ private:
 			Total - m_Objective.GetRemaining(), Total, m_Objective.GetHits(), m_Objective.GetTotalHits());
 	}
 
-	void OnStartImpl() override
+	void StartObjective() override
 	{
 		m_Objective.Setup(GS(), m_vMarkers, Scenario()->GetObjectiveOwnerID(), Scenario()->GetClientsMask());
 
 		// nothing to shoot: the step must not stall on an empty or invalid marker list
 		if(m_Objective.IsCompleted())
 		{
-			Finish();
+			FinishObjective();
 			return;
 		}
 
 		AnnounceObjective();
 	}
 
-	void OnActiveImpl() override
+	void TickObjective() override
 	{
 		// participants of a group scenario can join after the markers were created: the mask
 		// brings them into the objective, and the counter line below shows them where it stands
@@ -104,7 +104,7 @@ private:
 			AnnounceObjective();
 
 		if(m_Objective.IsCompleted())
-			Finish();
+			FinishObjective();
 	}
 
 	void OnEndImpl() override
@@ -128,7 +128,7 @@ private:
  * The objective works for one participant and for a group alike, so the name carries no scope
  * prefix; `universal_pick_item_task` is its alias.
  */
-class ScenarioPickItemTaskComponent final : public PlayerAwareComponent
+class ScenarioPickItemTaskComponent final : public TimedObjectiveComponent
 {
 	vec2 m_Pos {};
 	CItem m_Item {};
@@ -143,7 +143,7 @@ class ScenarioPickItemTaskComponent final : public PlayerAwareComponent
 public:
 	explicit ScenarioPickItemTaskComponent(const nlohmann::json& j)
 	{
-		InitCommonFields(j);
+		InitObjectiveFields(j);
 		m_Pos = j.value("position", vec2 {});
 		m_Chat = j.value("chat", "");
 		m_Broadcast = j.value("broadcast", "");
@@ -182,7 +182,7 @@ private:
 		m_ObjectiveStarted = true;
 		if(!m_Objective.Setup(GS(), m_Pos, m_Item, vpPlayers))
 		{
-			Finish();
+			FinishObjective();
 			return false;
 		}
 
@@ -211,13 +211,15 @@ private:
 		});
 	}
 
-	void OnStartImpl() override
+	void StartObjective() override
 	{
+		m_ObjectiveStarted = false;
+		m_InitialDrops = 0;
 		if(!m_Item.IsValid())
 			Finish();
 	}
 
-	void OnActiveImpl() override
+	void TickObjective() override
 	{
 		if(!m_Item.IsValid())
 		{
@@ -238,7 +240,7 @@ private:
 			? m_Objective.IsCompleted()
 			: m_Objective.GetRemaining() < m_InitialDrops;
 		if(Collected)
-			Finish();
+			FinishObjective();
 	}
 
 	void OnEndImpl() override
@@ -262,7 +264,7 @@ private:
  * @param kill_target (int) for wave, duration (int seconds) for survival.
  * @param mobs (array): bot_id, level, power, count, boss, Behavior, Debuffs, drops.
  */
-class ScenarioDefeatMobsComponent final : public PlayerAwareComponent, public IEventListener
+class ScenarioDefeatMobsComponent final : public TimedObjectiveComponent, public IEventListener
 {
 	enum class EMode { Annihilation, Wave, Survival };
 
@@ -443,7 +445,7 @@ class ScenarioDefeatMobsComponent final : public PlayerAwareComponent, public IE
 public:
 	explicit ScenarioDefeatMobsComponent(const nlohmann::json& j)
 	{
-		InitCommonFields(j);
+		InitObjectiveFields(j);
 		m_Mode = ParseMode(j.value("mode", ""));
 		m_Radius = j.value("radius", 800.f);
 
@@ -465,7 +467,7 @@ public:
 	static constexpr std::string_view Name = "defeat_mobs";
 
 private:
-	void OnStartImpl() override
+	void StartObjective() override
 	{
 		m_ListenerScope.Register();
 		Reset();
@@ -488,7 +490,7 @@ private:
 			++m_KillsMade;
 	}
 
-	void OnActiveImpl() override
+	void TickObjective() override
 	{
 		// the kill count has to follow the world: a mob that vanished is not a mob to kill
 		PruneVanishedMobs();
@@ -524,7 +526,7 @@ private:
 		}
 
 		if(ShouldFinish)
-			Finish();
+			FinishObjective();
 	}
 
 	void OnEndImpl() override
@@ -552,7 +554,7 @@ private:
  *
  * JSON fields: position (vec2), entire_group (bool), duration (int seconds), action_text (string).
  */
-class ActivatePointComponent final : public PlayerAwareComponent
+class ActivatePointComponent final : public TimedObjectiveComponent
 {
 	static constexpr float CAPTURE_RADIUS = 128.f;
 	static constexpr int PROGRESS_UPDATES_PER_SECOND = 5;
@@ -596,7 +598,7 @@ class ActivatePointComponent final : public PlayerAwareComponent
 public:
 	explicit ActivatePointComponent(const nlohmann::json& j)
 	{
-		InitCommonFields(j);
+		InitObjectiveFields(j);
 		m_Position = j.value("position", vec2 {});
 		m_Duration = j.value("duration", 0);
 		m_ActionText = j.value("action_text", "Activating Point");
@@ -606,12 +608,12 @@ public:
 	static constexpr std::string_view Name = "activate_point";
 
 private:
-	void OnStartImpl() override
+	void StartObjective() override
 	{
 		m_ActivationTick = 0;
 	}
 
-	void OnActiveImpl() override
+	void TickObjective() override
 	{
 		const int TickSpeed = Server()->TickSpeed();
 
@@ -632,7 +634,7 @@ private:
 
 		if(m_Duration <= 0)
 		{
-			Finish();
+			FinishObjective();
 			return;
 		}
 
@@ -644,7 +646,7 @@ private:
 
 		if(Server()->Tick() >= m_TargetTick)
 		{
-			Finish();
+			FinishObjective();
 			return;
 		}
 

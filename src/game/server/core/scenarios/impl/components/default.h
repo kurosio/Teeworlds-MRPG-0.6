@@ -16,21 +16,9 @@
  *  - objectives.h  owns a goal in the world: shootmarkers, pick_item_task, defeat_mobs,
  *                  activate_point
  *
- * The JSON name says where a component lives (see scenario_kind.h):
- *
- *  - no prefix — created in every kind and every form, so the same blueprint entry serves a
- *    tutorial, a dungeon and a world: `door_control`, `scenario_complete`, `item_condition`,
- *    `pick_item_task`, `shootmarkers`, `activate_point` and the actions;
- *  - `group_` — the type owns state of a group (`SceneForms`, `SCENARIOFORM_GROUP`) and is not
- *    created in a scenario of one participant: `group_set_flags`, `group_set_lives`,
- *    `group_set_spawn`;
- *  - `dungeon_` — the type belongs to the dungeon (`SceneKinds`): `dungeon_complete`;
- *  - `world_` — reserved for the world types; the world currently keeps none of its own, because
- *    `world_group_lives` and `world_complete` turned out to be group state and the plain
- *    completion.
- *
- * The registry refuses a type outside its mask and logs it, so a dungeon finish can never be the
- * accidental end of a tutorial and group state can never be set in a single-player scene.
+ * All components support both forms. set_variable and random_variable write run-local counters;
+ * branch_variable and optional component routes compare them when the step ends.
+ * Historical group_ and dungeon_ names are retained for stored blueprints.
  *
  * The names the older blueprints use are aliases of the current types (ComponentRegistry::Aliases()),
  * so an old file keeps its steps without a second implementation:

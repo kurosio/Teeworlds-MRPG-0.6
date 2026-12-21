@@ -7,19 +7,19 @@
 /**
  * @brief Single-participant scenario built from a JSON blueprint (tutorial, quest scene).
  *
- * Registers its blueprint and the stop rule only. Everything a step does (messages, doors,
- * objectives, conditions, mobs) is a component registered from components/, and the doors and
- * objective entities are owned by the scenario base, so this class has no per-kind state to
- * maintain.
+ * A configured extra life keeps the run paused until respawn.
  */
 class CUniversalScenario final : public PlayerScenarioBase
 {
+	bool m_WaitingForRespawn {};
+
 public:
 	explicit CUniversalScenario(const nlohmann::json& Blueprint) { SetBlueprint(Blueprint); }
 
 	int GetSceneKind() const override { return SCENEKIND_UNIVERSAL; }
 
 protected:
+	void OnScenarioStart() override { m_WaitingForRespawn = false; }
 	bool OnStopConditions() override;
 };
 

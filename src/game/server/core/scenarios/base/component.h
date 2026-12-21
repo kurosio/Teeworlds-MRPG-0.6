@@ -5,6 +5,7 @@
 
 #include <scenarios/base/scenario_kind.h>
 
+#include <memory>
 #include <optional>
 #include <string_view>
 
@@ -51,18 +52,16 @@ class IServer;
  * Two masks say where a component may be created, and the registry checks both before the
  * constructor runs:
  *
- *  - `SceneKinds` — the precise kind (`SCENEKIND_ALL` by default, `dungeon_complete` is a
- *    dungeon type);
- *  - `SceneForms` — one participant or a group (`SCENARIOFORM_ANY` by default, `group_set_lives`
- *    is a group type).
- *
- * A universal component declares neither and is created everywhere. A targeted or group one names
- * its mask, and the registry refuses it anywhere else with a log line, so a dungeon finish can
- * never end a tutorial and group state can never be set in a scene of one player.
+ * SceneKinds and SceneForms default to all kinds and both forms. The built-in
+ * components share these defaults, including those with historical prefixes.
  */
 class IStepComponent
 {
+protected:
+	bool m_ImmediateBranch {};
+
 public:
+	bool HasImmediateBranch() const { return m_ImmediateBranch; }
 	virtual ~IStepComponent() = default;
 
 	/**
@@ -88,8 +87,7 @@ public:
 	 * @brief Scenario forms the component may be created in, as a mask of ScenarioForm.
 	 *
 	 * Default is both: a component that works for a participant works for one player and for a
-	 * group alike. A component that owns state of a group (`group_set_lives`) redefines it
-	 * with `SCENARIOFORM_GROUP`.
+	 * group alike.
 	 */
 	static constexpr int SceneForms = SCENARIOFORM_ANY;
 
@@ -146,6 +144,19 @@ class StepComponent : public IStepComponent
 	//! The optional `execution_time`: the component keeps its step open at least this many ticks.
 	int m_StartExecutionTimeTick {};
 	std::optional<StepId> m_ConfiguredNextStepId {};
+	struct VariableOptions
+	{
+		std::string m_Time;
+		std::string m_Route;
+		std::string m_Source;
+		int m_Value {};
+		StepId m_Less, m_Equal, m_Greater;
+		bool m_CompareOnStart {};
+	};
+	std::unique_ptr<VariableOptions> m_pVariables;
+	void InitVariables(const nlohmann::json& j);
+	int VariableTime() const;
+	std::optional<StepId> VariableTarget() const;
 
 protected:
 	ScenarioBase* m_pScenario {};
@@ -156,6 +167,8 @@ protected:
 	bool m_EntireGroup {};
 
 	// Out of line: this header only forward declares ScenarioBase (component.cpp defines them).
+	static std::string VariableName(const nlohmann::json& j, const char* pField, bool Required = false);
+	static int VariableValue(const nlohmann::json& j, const char* pField);
 	ScenarioBase* Scenario() const;
 	CGS* GS() const;
 	IServer* Server() const;
@@ -166,6 +179,18 @@ protected:
 
 	//! Marks the component as done: the step runner may end it (and the step) from now on.
 	void Finish() { m_Finished = true; }
+
+	void FinishVariableBranch();
+
+	void FinishBranch(const StepId& Target)
+	{
+		if(!Target.empty())
+		{
+			m_NextStepId = Target;
+			m_ImmediateBranch = true;
+		}
+		Finish();
+	}
 
 	/**
 	 * @brief Reads the fields every component shares.
@@ -178,6 +203,8 @@ protected:
 	 */
 	void InitCommonFields(const nlohmann::json& j)
 	{
+		if(j.contains("route_variable") || j.contains("execution_time_variable"))
+			InitVariables(j);
 		m_StartExecutionTimeTick = j.value("execution_time", 0);
 
 		m_ExecutionTimeTick = m_StartExecutionTimeTick;
@@ -196,8 +223,9 @@ public:
 
 	void OnStart() final
 	{
-		m_ExecutionTimeTick = m_StartExecutionTimeTick;
+		m_ExecutionTimeTick = m_pVariables && !m_pVariables->m_Time.empty() ? VariableTime() : m_StartExecutionTimeTick;
 		m_NextStepId = m_ConfiguredNextStepId;
+		m_ImmediateBranch = false;
 		m_Finished = false;
 		OnStartImpl();
 	}
@@ -229,10 +257,7 @@ public:
 		return m_ExecutionTimeTick <= 0 && m_Finished;
 	}
 
-	std::optional<StepId> GetNextStepId() const override
-	{
-		return IsFinished() ? m_NextStepId : std::nullopt;
-	}
+	std::optional<StepId> GetNextStepId() const override;
 };
 
 #endif

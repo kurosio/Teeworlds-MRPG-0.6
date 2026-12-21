@@ -5,20 +5,8 @@
  * @file scenario_kind.h
  * @brief The kinds of scenario a blueprint runs in, and the mask that says who may use them.
  *
- * The kind belongs to the run, not to a component: the scenario class answers it
- * (ScenarioBase::GetSceneKind), and a step component declares the kinds it is written for
- * (IStepComponent::SceneKinds). A universal component names every kind, a targeted one names its
- * own — `dungeon_complete` is a dungeon finish, `scenario_complete` is the completion of every
- * kind.
- *
- * The three kinds are the three blueprint modes of the editor (`scenario_mode`): `universal`
- * (a tutorial or a quest scene), `dungeon` and `world`.
- *
- * A second, coarser axis is who the run is edited for: ScenarioForm. `universal` is a scenario of
- * one participant, `dungeon` and `world` are scenarios of a group, so a component that sets group
- * state exists only in the group forms and a component that works for any participant exists in
- * both. The registry checks the form next to the kind, and the editor offers the palette of the
- * form that is being edited.
+ * Universal scenarios have one participant. Dungeons and world events have a group.
+ * Component masks can restrict extensions, but all built-in components support both forms.
  */
 enum SceneKind
 {

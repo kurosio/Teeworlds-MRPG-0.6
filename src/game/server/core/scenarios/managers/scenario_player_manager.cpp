@@ -6,33 +6,36 @@ void CScenarioPlayerManager::UpdateClientScenarios(int ClientID)
 	if(clientIt == m_ClientScenarios.end())
 		return;
 
-	auto& scenarioIDs = clientIt->second;
-	std::erase_if(scenarioIDs, [&](int scenarioID)
+	// An item or quest callback can register scenarios and rehash both maps during Tick().
+	const auto Update = [this, ClientID](int ScenarioID)
 	{
-		const ScenarioKey key = { ClientID, scenarioID };
-		auto scenarioIt = m_vScenarios.find(key);
-		bool shouldRemove = false;
-
-		if(scenarioIt == m_vScenarios.end() || !scenarioIt->second)
+		auto* pScenario = GetScenario(ClientID, ScenarioID);
+		if(pScenario)
 		{
-			shouldRemove = true;
-		}
-		else
-		{
-			ScenarioBase* ptr = scenarioIt->second.get();
-			ptr->Tick();
-			if(!ptr->IsRunning())
-			{
-				m_vScenarios.erase(scenarioIt);
-				shouldRemove = true;
-			}
+			pScenario->Tick();
+			if(pScenario->IsRunning())
+				return;
+			m_vScenarios.erase({ ClientID, ScenarioID });
 		}
 
-		return shouldRemove;
-	});
+		auto Client = m_ClientScenarios.find(ClientID);
+		if(Client != m_ClientScenarios.end())
+		{
+			Client->second.erase(ScenarioID);
+			if(Client->second.empty())
+				m_ClientScenarios.erase(Client);
+		}
+	};
 
-	if(scenarioIDs.empty())
-		m_ClientScenarios.erase(clientIt);
+	const auto& IDs = clientIt->second;
+	if(IDs.size() == 1)
+		Update(*IDs.begin());
+	else
+	{
+		const std::vector<int> Snapshot(IDs.begin(), IDs.end());
+		for(int ScenarioID : Snapshot)
+			Update(ScenarioID);
+	}
 }
 
 void CScenarioPlayerManager::StopAll(int ClientID)
