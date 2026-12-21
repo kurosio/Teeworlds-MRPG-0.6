@@ -6,8 +6,16 @@
 #include <scenarios/base/scenario_kind.h>
 
 #include <memory>
+#include "scenario_expr.h"
+
 #include <optional>
+#include <variant>
 #include <string_view>
+
+using ScenarioNumberField = std::variant<int, CScenarioExpr>;
+
+ScenarioNumberField ParseScenarioNumberField(const nlohmann::json& j, const char* pKey, int Default, bool AllowEventValue = false);
+int EvalScenarioNumberField(const ScenarioNumberField& Field, IScenarioExprContext& Context);
 
 class ScenarioBase;
 class CGS;
@@ -61,6 +69,7 @@ protected:
 	bool m_ImmediateBranch {};
 
 public:
+	virtual bool ChainImmediateBranch() const { return false; }
 	bool HasImmediateBranch() const { return m_ImmediateBranch; }
 	virtual ~IStepComponent() = default;
 
@@ -169,6 +178,8 @@ protected:
 	// Out of line: this header only forward declares ScenarioBase (component.cpp defines them).
 	static std::string VariableName(const nlohmann::json& j, const char* pField, bool Required = false);
 	static int VariableValue(const nlohmann::json& j, const char* pField);
+	static ScenarioNumberField ParseNumberField(const nlohmann::json& j, const char* pKey, int Default);
+	int EvalNumberField(const ScenarioNumberField& Field) const;
 	ScenarioBase* Scenario() const;
 	CGS* GS() const;
 	IServer* Server() const;

@@ -221,7 +221,7 @@ protected:
 class TimedObjectiveComponent : public PlayerAwareComponent
 {
 	StepId m_Success, m_Expired;
-	int m_Seconds {};
+	ScenarioNumberField m_Timeout {};
 	int64_t m_Deadline {};
 
 protected:
@@ -230,7 +230,7 @@ protected:
 		InitCommonFields(j);
 		m_Success = j.value("pass_step_id", "");
 		m_Expired = j.value("fail_step_id", "");
-		m_Seconds = std::max(0, j.value("timeout", 0));
+		m_Timeout = ParseNumberField(j, "timeout", 0);
 	}
 
 	void FinishObjective() { FinishBranch(m_Success); }
@@ -240,8 +240,9 @@ protected:
 private:
 	void OnStartImpl() final
 	{
-		m_Deadline = m_Seconds > 0 && !m_Expired.empty() && Server() ?
-			Deadline(Server()->Tick(), Server()->TickSpeed(), m_Seconds) : 0;
+		const int Seconds = EvalNumberField(m_Timeout);
+		m_Deadline = Seconds > 0 && !m_Expired.empty() && Server() ?
+			Deadline(Server()->Tick(), Server()->TickSpeed(), Seconds) : 0;
 		StartObjective();
 	}
 
@@ -288,6 +289,7 @@ protected:
 	bool m_CheckOnce {};
 	StepId m_PassStepId {};
 	StepId m_FailStepId {};
+	ScenarioNumberField m_Timeout {};
 	int m_TimeoutSeconds { 0 };
 	int64_t m_TimeoutTick { 0 };
 
@@ -295,7 +297,7 @@ protected:
 	{
 		m_PassStepId = j.value("pass_step_id", StepId {});
 		m_FailStepId = j.value("fail_step_id", StepId {});
-		m_TimeoutSeconds = std::max(0, j.value("timeout", 0));
+		m_Timeout = ParseNumberField(j, "timeout", 0);
 		m_CheckOnce = j.value("check_once", false);
 	}
 
@@ -303,6 +305,7 @@ protected:
 	void StartBranchTimer()
 	{
 		const IServer* pServer = Server();
+		m_TimeoutSeconds = std::max(0, EvalNumberField(m_Timeout));
 		m_TimeoutTick = (m_TimeoutSeconds > 0 && pServer)
 			? Deadline(pServer->Tick(), pServer->TickSpeed(), m_TimeoutSeconds)
 			: 0;
@@ -368,6 +371,7 @@ protected:
 	}
 
 	virtual void OnPassed(const ScenarioParticipants&) { }
+	virtual void OnBranchStarted() { }
 
 	//! The condition itself, evaluated for the given participants.
 	virtual bool EvaluateCondition(const ScenarioParticipants& Participants) const = 0;
@@ -393,7 +397,11 @@ protected:
 
 private:
 	//! Being a gate means having a timer: the base arms it, so no gate can forget it.
-	void OnStartImpl() final { StartBranchTimer(); }
+	void OnStartImpl() final
+	{
+		StartBranchTimer();
+		OnBranchStarted();
+	}
 };
 
 #endif

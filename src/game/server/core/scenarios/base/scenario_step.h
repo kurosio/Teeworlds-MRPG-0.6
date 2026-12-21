@@ -105,6 +105,10 @@ private:
 	//! `delay` of the blueprint in ticks, -1 when the step has no timer.
 	int m_DelayTicks { -1 };
 	int m_StartTick {};
+	ScenarioNumberField m_Timeout {};
+	StepId m_TimeoutStepId {};
+	int64_t m_TimeoutTick {};
+	bool m_ChainImmediate {};
 	std::optional<StepId> m_ImmediateTarget;
 	size_t m_ActiveComponentIndex { 0 };
 };

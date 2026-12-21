@@ -1,10 +1,13 @@
 #include "scenario_base.h"
+#include "scenario_events.h"
 
 #include <game/server/gamecontext.h>
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <optional>
+#include <random>
 #include <utility>
 
 namespace
@@ -18,6 +21,8 @@ namespace
 		return std::max(1, TickSpeed / Rate);
 	}
 }
+
+ScenarioBase::ScenarioBase() noexcept = default;
 
 ScenarioBase::~ScenarioBase()
 {
@@ -82,6 +87,62 @@ int ScenarioBase::GetVariable(std::string_view Name) const
 {
 	const auto It = m_Variables.find(Name);
 	return It == m_Variables.end() ? 0 : It->second;
+}
+
+int ScenarioBase::Name(std::string_view Name) const
+{
+	if(Name == "step_time")
+	{
+		const auto* pStep = GetCurrentStep();
+		const auto* pServer = Server();
+		return pStep && pServer ? (pServer->Tick() - pStep->m_StartTick) / std::max(1, pServer->TickSpeed()) : 0;
+	}
+
+	if(Name == "players")
+	{
+		int Count = 0;
+		ForEachClientID([&](int) { ++Count; });
+		return Count;
+	}
+
+	const auto Players = GetPlayers();
+	if(Name == "alive")
+		return std::ranges::count_if(Players, [](const CPlayer* pPlayer)
+		{
+			const auto* pCharacter = pPlayer->GetCharacter();
+			return pCharacter && pCharacter->IsAlive();
+		});
+
+	int64_t Total = 0;
+	int Max = 0;
+	for(auto* pPlayer : Players)
+	{
+		const int Level = pPlayer->Account()->GetLevel();
+		Total += Level;
+		Max = std::max(Max, Level);
+	}
+	return Name == "max_level" ? Max : Players.empty() ? 0 : static_cast<int>(Total / static_cast<int64_t>(Players.size()));
+}
+
+int ScenarioBase::Random(int Min, int Max)
+{
+	static thread_local std::mt19937 Generator(std::random_device{}());
+	return std::uniform_int_distribution<int>(Min, Max)(Generator);
+}
+
+void ScenarioBase::UpdateVariable(const std::string& Name, std::string_view Operation, int Value)
+{
+	const int64_t Current = GetVariable(Name);
+	int64_t Result = Value;
+	if(Operation == "add")
+		Result = Current + Value;
+	else if(Operation == "sub")
+		Result = Current - Value;
+	else if(Operation == "min")
+		Result = std::min<int64_t>(Current, Value);
+	else if(Operation == "max")
+		Result = std::max<int64_t>(Current, Value);
+	SetVariable(Name, static_cast<int>(std::clamp<int64_t>(Result, INT32_MIN, INT32_MAX)));
 }
 
 std::string ScenarioBase::ExpandVariables(std::string_view Text) const
@@ -197,6 +258,9 @@ void ScenarioBase::SetupFromBlueprint(const nlohmann::json& Blueprint)
 	// the first step of the blueprint starts the scenario
 	if(!m_vStepOrder.empty())
 		m_StartStepId = m_vStepOrder.front();
+	const auto Triggers = Blueprint.find("triggers");
+	if(Triggers != Blueprint.end() && Triggers->is_array() && !Triggers->empty())
+		m_pEvents = std::make_unique<ScenarioEvents>(*this, *Triggers);
 }
 
 bool ScenarioBase::IsTickOf(int Rate) const
@@ -218,6 +282,8 @@ void ScenarioBase::Start()
 		return;
 
 	m_Variables.clear();
+	m_pEvents.reset();
+	m_QueuedStep.reset();
 	OnSetupScenario();
 
 	if(m_StartStepId.empty() && !m_vStepOrder.empty())
@@ -229,16 +295,121 @@ void ScenarioBase::Start()
 	m_CompleteRequested = false;
 	m_Running = true;
 	m_CurrentStepId = m_StartStepId;
+	if(m_pEvents)
+		m_pEvents->Start();
 	OnScenarioStart();
 
 	if(ScenarioStep* pStep = GetCurrentStep())
 		pStep->Start();
 }
 
+CPlayerBot* ScenarioBase::FindScenarioMob(int ClientID, int MobID) const
+{
+	auto* pBot = GS() ? dynamic_cast<CPlayerBot*>(GS()->GetPlayer(ClientID)) : nullptr;
+	return pBot && pBot->GetBotType() == TYPE_BOT_MOB && pBot->GetBotMobID() == MobID ? pBot : nullptr;
+}
+
+void ScenarioBase::DespawnScenarioMob(int ClientID, int MobID, bool KillCharacter) const
+{
+	auto* pBot = FindScenarioMob(ClientID, MobID);
+	if(!pBot || pBot->IsMarkedForDestroy())
+		return;
+	pBot->m_WantSpawn = false;
+	if(KillCharacter && pBot->GetCharacter() && pBot->GetCharacter()->IsAlive())
+		pBot->KillCharacter(WEAPON_WORLD);
+	pBot->m_WantSpawn = false;
+	pBot->MarkForDestroy();
+}
+
+void ScenarioBase::AddTagged(const std::string& Tag, const CPlayerBot& Bot, bool KeepScenario)
+{
+	m_TaggedMobs[Tag].insert_or_assign(Bot.GetCID(), TaggedMob{Bot.GetBotMobID(), KeepScenario});
+}
+
+void ScenarioBase::ForEachTagged(std::string_view Tag, const std::function<void(CPlayerBot&)>& Func)
+{
+	const auto It = m_TaggedMobs.find(Tag);
+	if(It == m_TaggedMobs.end())
+		return;
+	std::erase_if(It->second, [this, &Func](const auto& Entry)
+	{
+		auto* pBot = FindScenarioMob(Entry.first, Entry.second.m_MobID);
+		if(!pBot || pBot->IsMarkedForDestroy())
+			return true;
+		if(const auto* pCharacter = pBot->GetCharacter())
+		{
+			if(!pCharacter->IsAlive())
+				return true;
+			Func(*pBot);
+		}
+		return false;
+	});
+	if(It->second.empty())
+		m_TaggedMobs.erase(It);
+}
+
+int ScenarioBase::CountTagged(std::string_view Tag)
+{
+	int Count = 0;
+	ForEachTagged(Tag, [&](CPlayerBot&) { ++Count; });
+	return Count;
+}
+
+bool ScenarioBase::HasPendingTagged(std::string_view Tag) const
+{
+	const auto It = m_TaggedMobs.find(Tag);
+	return It != m_TaggedMobs.end() && std::ranges::any_of(It->second, [this](const auto& Entry)
+	{
+		const auto* pBot = FindScenarioMob(Entry.first, Entry.second.m_MobID);
+		return pBot && !pBot->IsMarkedForDestroy() && !pBot->GetCharacter() && pBot->m_WantSpawn;
+	});
+}
+
+bool ScenarioBase::IsTagged(std::string_view Tag, const CPlayer& Player) const
+{
+	const auto It = m_TaggedMobs.find(Tag);
+	if(It == m_TaggedMobs.end())
+		return false;
+	const auto Mob = It->second.find(Player.GetCID());
+	return Mob != It->second.end() && FindScenarioMob(Player.GetCID(), Mob->second.m_MobID) == &Player;
+}
+
+void ScenarioBase::DespawnTagged(std::string_view Tag)
+{
+	const auto It = m_TaggedMobs.find(Tag);
+	if(It == m_TaggedMobs.end())
+		return;
+	auto Mobs = std::move(It->second);
+	m_TaggedMobs.erase(It);
+	for(const auto& [ClientID, Mob] : Mobs)
+		DespawnScenarioMob(ClientID, Mob.m_MobID, true);
+}
+
+void ScenarioBase::ClearTagged(bool KeepScenario)
+{
+	std::vector<std::pair<int, int>> vCleanup;
+	for(auto& [Tag, Mobs] : m_TaggedMobs)
+	{
+		std::erase_if(Mobs, [&](const auto& Entry)
+		{
+			if(KeepScenario && Entry.second.m_KeepScenario)
+				return false;
+			vCleanup.emplace_back(Entry.first, Entry.second.m_MobID);
+			return true;
+		});
+	}
+	std::erase_if(m_TaggedMobs, [](const auto& Entry) { return Entry.second.empty(); });
+	for(const auto& [ClientID, MobID] : vCleanup)
+		DespawnScenarioMob(ClientID, MobID, true);
+}
+
 void ScenarioBase::Stop()
 {
 	if(!m_Running)
 		return;
+
+	m_pEvents.reset();
+	m_QueuedStep.reset();
 
 	if(!IsFinished())
 	{
@@ -248,6 +419,7 @@ void ScenarioBase::Stop()
 
 	// the doors belong to the scenario, not to a step: they disappear with it
 	m_Doors.Clear();
+	ClearTagged(false);
 
 	m_Running = false;
 	m_CurrentStepId = END_SCENARIO_STEP_ID;
@@ -271,33 +443,77 @@ void ScenarioBase::Tick()
 		return;
 	}
 
+	constexpr size_t MAX_IMMEDIATE_TRANSITIONS = 64;
+	std::array<std::string_view, 8> aRecentSteps {};
+	size_t ImmediateTransitions = 0;
+	const auto RecordTransition = [&](const StepId& ID)
+	{
+		aRecentSteps[ImmediateTransitions % aRecentSteps.size()] = ID;
+		++ImmediateTransitions;
+	};
+	if(m_QueuedStep)
+	{
+		if(const auto* pStep = GetCurrentStep())
+			RecordTransition(pStep->GetID());
+		AdvanceStep(std::exchange(m_QueuedStep, std::nullopt));
+		if(!m_Running)
+			return;
+	}
+
+	if(auto* pStep = GetCurrentStep(); pStep && pStep->m_TimeoutTick && Server()->Tick() >= pStep->m_TimeoutTick)
+	{
+		AdvanceStep(pStep->m_TimeoutStepId.empty() ? std::nullopt : std::optional<StepId>(pStep->m_TimeoutStepId));
+		return;
+	}
+
 	if(OnPauseConditions())
 		return;
 
-	ScenarioStep* pStep = GetCurrentStep();
-	if(!pStep)
+	while(m_Running)
 	{
-		// the blueprint points at a step that does not exist
-		Stop();
-		return;
-	}
+		ScenarioStep* pStep = GetCurrentStep();
+		if(!pStep)
+		{
+			Stop();
+			return;
+		}
 
-	pStep->Tick();
+		pStep->Tick();
+		if(m_CompleteRequested)
+		{
+			m_CompleteRequested = false;
+			OnScenarioComplete();
+			Stop();
+			return;
+		}
+		if(!pStep->IsCompleted())
+			return;
 
-	// a completion component ended the scenario: the kind reacts, then the step is closed
-	if(m_CompleteRequested)
-	{
-		m_CompleteRequested = false;
-		OnScenarioComplete();
-		Stop();
-		return;
-	}
-
-	if(pStep->IsCompleted())
+		const bool ChainImmediate = pStep->m_ChainImmediate;
+		if(ChainImmediate)
+		{
+			if(ImmediateTransitions == MAX_IMMEDIATE_TRANSITIONS)
+			{
+				std::string Chain;
+				for(size_t Index = ImmediateTransitions - aRecentSteps.size(); Index < ImmediateTransitions; ++Index)
+				{
+					Chain += aRecentSteps[Index % aRecentSteps.size()];
+					Chain += " -> ";
+				}
+				dbg_msg("scenario", "scenario %d exceeded 64 immediate transitions: %s%s",
+					m_ScenarioID, Chain.c_str(), m_CurrentStepId.c_str());
+				Stop();
+				return;
+			}
+			RecordTransition(pStep->GetID());
+		}
 		AdvanceStep();
+		if(!ChainImmediate)
+			return;
+	}
 }
 
-void ScenarioBase::AdvanceStep()
+void ScenarioBase::AdvanceStep(std::optional<StepId> Target)
 {
 	if(IsFinished())
 		return;
@@ -310,9 +526,10 @@ void ScenarioBase::AdvanceStep()
 	}
 
 	pStep->End();
+	ClearTagged(true);
 
 	// a component of the step may redirect the scenario (branch_random, condition gates)
-	std::optional<StepId> NextStepId = pStep->GetBranchTarget();
+	std::optional<StepId> NextStepId = Target ? std::move(Target) : pStep->GetBranchTarget();
 
 	if(!NextStepId)
 	{

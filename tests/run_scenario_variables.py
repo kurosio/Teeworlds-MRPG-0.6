@@ -25,4 +25,5 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
     link[link.index(main)] = obj
     link[link.index('-o') + 1] = exe
     subprocess.run(link, cwd=build, check=True)
-    subprocess.run([exe], cwd=temp, check=True)
+    blueprint = source.parents[1] / "web-tools/editor-studio/scenarios/dynamic_boss.json"
+    subprocess.run([exe, blueprint], cwd=temp, check=True)

@@ -26,6 +26,18 @@ void ScenarioStep::Setup(const nlohmann::json& StepJson)
 	if(!StepJson.is_object())
 		return;
 
+	try
+	{
+		m_Timeout = ParseScenarioNumberField(StepJson, "timeout", 0);
+		m_TimeoutStepId = StepJson.value("timeout_step_id", StepId {});
+	}
+	catch(const std::exception& Error)
+	{
+		dbg_msg("scenario", "step '%s' ignores timeout: %s", m_ID.c_str(), Error.what());
+		m_Timeout = 0;
+		m_TimeoutStepId.clear();
+	}
+
 	// completion_logic: "all_of" (default), "any_of", "sequential"
 	const auto LogicIt = StepJson.find("completion_logic");
 	const auto Logic = LogicIt != StepJson.end() && LogicIt->is_string() ? LogicIt->get<std::string>() : "all_of";
@@ -59,6 +71,9 @@ void ScenarioStep::Start()
 	const IServer* pServer = m_pScenario ? m_pScenario->Server() : nullptr;
 	m_StartTick = pServer ? pServer->Tick() : 0;
 	m_ImmediateTarget.reset();
+	m_ChainImmediate = false;
+	const int Seconds = pServer ? EvalScenarioNumberField(m_Timeout, *m_pScenario) : 0;
+	m_TimeoutTick = Seconds > 0 ? m_StartTick + int64_t{Seconds} * pServer->TickSpeed() : 0;
 	m_ActiveComponentIndex = 0;
 
 	// "sequential": only the first component runs, the next one starts when it finishes
@@ -74,7 +89,10 @@ void ScenarioStep::Tick()
 			return;
 		pComponent->OnActive();
 		if(pComponent->HasImmediateBranch())
+		{
 			m_ImmediateTarget = pComponent->GetNextStepId();
+			m_ChainImmediate = pComponent->ChainImmediateBranch();
+		}
 	});
 	if(m_ImmediateTarget)
 		return;

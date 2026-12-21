@@ -36,14 +36,14 @@
  */
 class ScenarioWaitComponent final : public PlayerAwareComponent
 {
-	int m_Duration {};
+	ScenarioNumberField m_Duration {};
 	int64_t m_TargetTick {};
 
 public:
 	explicit ScenarioWaitComponent(const nlohmann::json& j)
 	{
 		InitCommonFields(j);
-		m_Duration = j.value("duration", 0);
+		m_Duration = ParseNumberField(j, "duration", 0);
 	}
 
 	//! JSON `type` of this component in a scenario blueprint.
@@ -52,12 +52,13 @@ public:
 private:
 	void OnStartImpl() override
 	{
-		m_TargetTick = Deadline(Server()->Tick(), Server()->TickSpeed(), m_Duration);
+		const int Duration = EvalNumberField(m_Duration);
+		m_TargetTick = Duration > 0 && Server() ? Deadline(Server()->Tick(), Server()->TickSpeed(), Duration) : 0;
 	}
 
 	void OnActiveImpl() override
 	{
-		if(m_Duration <= 0 || Server()->Tick() >= m_TargetTick)
+		if(!m_TargetTick || !Server() || Server()->Tick() >= m_TargetTick)
 			Finish();
 	}
 };
@@ -612,6 +613,82 @@ private:
 			});
 		}
 	}
+};
+
+class ScenarioCheckComponent final : public ConditionBranchComponent
+{
+	CScenarioExpr m_Expression;
+
+	static CScenarioExpr Parse(const nlohmann::json& j)
+	{
+		std::string Error;
+		auto Expression = CScenarioExpr::Parse(j.at("expr").get_ref<const std::string&>(), &Error);
+		if(!Expression)
+			throw std::invalid_argument("expr: " + Error);
+		return std::move(*Expression);
+	}
+
+public:
+	static constexpr std::string_view Name = "check";
+
+	explicit ScenarioCheckComponent(const nlohmann::json& j) : m_Expression(Parse(j))
+	{
+		InitCommonFields(j);
+		InitBranchFields(j);
+	}
+
+private:
+	bool ChainImmediateBranch() const override { return true; }
+	bool EvaluateCondition(const ScenarioParticipants&) const override { return m_Expression.Eval(*Scenario()) != 0; }
+	void OnBranchStarted() override
+	{
+		m_CheckOnce = m_TimeoutSeconds <= 0;
+		if(m_CheckOnce)
+			TickBranch({});
+	}
+	void OnActiveImpl() override { TickBranch({}); }
+};
+
+class ScenarioMobCondition final : public ConditionBranchComponent
+{
+	std::string m_Tag;
+	std::optional<int> m_HpBelow;
+
+public:
+	static constexpr std::string_view Name = "mob_condition";
+
+	explicit ScenarioMobCondition(const nlohmann::json& j)
+		: m_Tag(j.value("tag", ""))
+	{
+		InitCommonFields(j);
+		InitBranchFields(j);
+		if(m_Tag.empty())
+			throw std::invalid_argument("tag is required");
+		if(j.contains("hp_below_percent"))
+		{
+			const int Percent = VariableValue(j, "hp_below_percent");
+			if(Percent < 0 || Percent > 100)
+				throw std::invalid_argument("hp_below_percent must be between 0 and 100");
+			m_HpBelow = Percent;
+		}
+		if(j.value("all_dead", false) == m_HpBelow.has_value())
+			throw std::invalid_argument("choose hp_below_percent or all_dead");
+	}
+
+private:
+	bool ChainImmediateBranch() const override { return true; }
+	bool EvaluateCondition(const ScenarioParticipants&) const override
+	{
+		if(!m_HpBelow)
+			return Scenario()->CountTagged(m_Tag) == 0 && !Scenario()->HasPendingTagged(m_Tag);
+		bool Below = false;
+		Scenario()->ForEachTagged(m_Tag, [&](CPlayerBot& Bot)
+		{
+			Below |= int64_t{Bot.GetCharacter()->Health()} * 100 < int64_t{Bot.GetMaxHealth()} * *m_HpBelow;
+		});
+		return Below;
+	}
+	void OnActiveImpl() override { TickBranch({}); }
 };
 
 #endif
