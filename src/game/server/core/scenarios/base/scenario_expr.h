@@ -13,13 +13,17 @@ struct IScenarioExprContext
 	virtual int Name(std::string_view Name) const = 0;
 	virtual int Variable(std::string_view Name) const = 0;
 	virtual int Random(int Min, int Max) = 0;
+	//! `@tag` (Health = false): mobs of the tag that are alive or about to spawn.
+	//! `hp(@tag)` (Health = true): the lowest health of its living mobs in percent; 0 once the
+	//! spawned group is gone, 100 before it ever spawned.
+	virtual int Tag(std::string_view Tag, bool Health) const { return Health ? 100 : 0; }
 };
 
 class CScenarioExpr
 {
 	enum class Op
 	{
-		NUMBER, NAME, VARIABLE, OR, AND, EQ, NE, LT, LE, GT, GE,
+		NUMBER, NAME, VARIABLE, TAG_ALIVE, TAG_HP, OR, AND, EQ, NE, LT, LE, GT, GE,
 		ADD, SUB, MUL, DIV, MOD, NEG, NOT, MIN, MAX, CLAMP, RAND
 	};
 

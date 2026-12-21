@@ -89,6 +89,17 @@ class CScenarioExpr::Parser
 		return true;
 	}
 
+	//! Tag of a mob group after '@': letters, digits and '_'.
+	std::string TagName()
+	{
+		const size_t Start = m_Pos;
+		while(m_Pos < m_Text.size() && (Letter(m_Text[m_Pos]) || Digit(m_Text[m_Pos])))
+			++m_Pos;
+		if(m_Pos == Start)
+			Error("Invalid tag");
+		return std::string(m_Text.substr(Start, m_Pos - Start));
+	}
+
 	size_t Push(Node N)
 	{
 		m_Expr.m_Nodes.push_back(std::move(N));
@@ -152,6 +163,9 @@ class CScenarioExpr::Parser
 			return Push({Op::VARIABLE, {}, 0, std::string(Name)});
 		}
 
+		if(Consume("@"))
+			return Push({Op::TAG_ALIVE, {}, 0, TagName()});
+
 		if(m_Pos < m_Text.size() && Digit(m_Text[m_Pos]))
 		{
 			int64_t Value = 0;
@@ -176,6 +190,17 @@ class CScenarioExpr::Parser
 				Error("Unknown name");
 			}
 			return Push({Op::NAME, {}, 0, std::string(Name)});
+		}
+
+		if(Name == "hp")
+		{
+			// hp() reads one group of tagged mobs: hp(@boss)
+			if(!Consume("@"))
+				Error("Expected @tag");
+			auto Tag = TagName();
+			if(!Consume(")"))
+				Error("Expected ')'");
+			return Push({Op::TAG_HP, {}, 0, std::move(Tag)});
 		}
 
 		Node Function {Op::MIN};
@@ -249,6 +274,8 @@ int64_t CScenarioExpr::EvalNode(size_t Index, IScenarioExprContext& Context) con
 	case Op::NUMBER: return N.m_Value;
 	case Op::NAME: return Context.Name(N.m_Name);
 	case Op::VARIABLE: return Context.Variable(N.m_Name);
+	case Op::TAG_ALIVE: return Context.Tag(N.m_Name, false);
+	case Op::TAG_HP: return Context.Tag(N.m_Name, true);
 	default: break;
 	}
 

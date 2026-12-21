@@ -11,6 +11,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -89,6 +90,8 @@ private:
 		bool m_KeepScenario;
 	};
 	std::map<std::string, std::map<int, TaggedMob>, std::less<>> m_TaggedMobs;
+	//! Tags that spawned at least once in this run: "all dead" needs a group that existed.
+	std::set<std::string, std::less<>> m_SpawnedTags;
 	void ClearTagged(bool KeepScenario);
 
 	// --- state every scenario kind shares (a step component may read/write all of it) ---
@@ -192,6 +195,13 @@ public:
 	void ForEachTagged(std::string_view Tag, const std::function<void(CPlayerBot&)>& Func);
 	int CountTagged(std::string_view Tag);
 	bool HasPendingTagged(std::string_view Tag) const;
+	//! Read-only views of a tagged group (they never change the registry, unlike ForEachTagged).
+	bool WasTagSpawned(std::string_view Tag) const { return m_SpawnedTags.contains(Tag); }
+	//! Living mobs of the tag plus the ones waiting to spawn.
+	int TagAlive(std::string_view Tag) const;
+	//! Lowest health of the living mobs in percent: 0 once the spawned group is gone, 100 before
+	//! it ever spawned.
+	int TagHealth(std::string_view Tag) const;
 	bool IsTagged(std::string_view Tag, const CPlayer& Player) const;
 	void DespawnTagged(std::string_view Tag);
 
@@ -201,9 +211,12 @@ public:
 	int Name(std::string_view Name) const override;
 	int Variable(std::string_view Name) const override { return GetVariable(Name); }
 	int Random(int Min, int Max) override;
+	int Tag(std::string_view Tag, bool Health) const override { return Health ? TagHealth(Tag) : TagAlive(Tag); }
 	void UpdateVariable(const std::string& Name, std::string_view Operation, int Value);
 	void SetVariable(const std::string& Name, int Value) { m_Variables.insert_or_assign(Name, Value); }
-	std::string ExpandVariables(std::string_view Text) const;
+	//! Replaces `${name}` with the variable and any other `${formula}` (`${@wave}`,
+	//! `${hp(@boss)}`, `${${kills} * 10}`) with its value; what does not resolve stays as typed.
+	std::string ExpandVariables(std::string_view Text);
 
 	//! Lives left to the participants; the owning mode spends one per death.
 	int GetLives() const { return m_Lives; }

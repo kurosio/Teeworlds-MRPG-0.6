@@ -91,6 +91,9 @@ public:
 		if(Keep != "step" && Keep != "scenario")
 			throw std::invalid_argument("keep must be step or scenario");
 		m_KeepScenario = Keep == "scenario" && !m_Tag.empty();
+		// Untagged mobs are not tracked, so they cannot outlive the step: say so instead of silently ignoring keep
+		if(Keep == "scenario" && m_Tag.empty())
+			dbg_msg("scenario", "keep \"scenario\" needs a tag; the mobs stay for the step only");
 		if(RequireTag && m_Tag.empty())
 			throw std::invalid_argument("tag is required");
 
@@ -146,8 +149,9 @@ public:
 			for(int Index = 0, Count = EvalScenarioNumberField(Entry.m_Count, Scenario); Index < Count; ++Index)
 			{
 				auto* pBot = pGS->CreateBot(TYPE_BOT_MOB, Info.m_BotID, SpawnMobID);
+				// no free slot for this entry: the next entries may still fit
 				if(!pBot)
-					return;
+					break;
 				pBot->InitBotMobInfo(Info);
 				if(IsTagged())
 					Scenario.AddTagged(m_Tag, *pBot, m_KeepScenario);

@@ -22,6 +22,14 @@ struct ExprContext final : IScenarioExprContext
 
 	int Name(std::string_view Name) const override { return Lookup("names", Name); }
 	int Variable(std::string_view Name) const override { return Lookup("vars", Name); }
+	//! "tags": {"wave": 3} — alive mobs of `@wave`; "hp": {"boss": 40} — `hp(@boss)` (100 when absent)
+	int Tag(std::string_view Tag, bool Health) const override
+	{
+		if(!Health)
+			return Lookup("tags", Tag);
+		auto Group = m_Case.find("hp");
+		return Group == m_Case.end() ? 100 : Group->value(std::string(Tag), 100);
+	}
 	int Random(int Min, int Max) override
 	{
 		const auto Values = m_Case.find("rand");
@@ -62,5 +70,32 @@ TEST(ScenarioExpr, SharedCases)
 			EXPECT_EQ(Expr->Eval(Context), Case.at("result").get<int>());
 			EXPECT_EQ(Context.m_RandomIndex, Case.value("rand", nlohmann::json::array()).size());
 		}
+	}
+}
+
+TEST(ScenarioExpr, TaggedGroups)
+{
+	const auto Case = nlohmann::json::parse(R"({"tags":{"wave":3,"boss":1},"hp":{"boss":40},"vars":{"phase":2}})");
+	const auto Eval = [&](const char* pText)
+	{
+		std::string Error;
+		const auto Expr = CScenarioExpr::Parse(pText, &Error);
+		EXPECT_TRUE(Expr) << pText << ": " << Error;
+		ExprContext Context(Case);
+		return Expr ? Expr->Eval(Context) : -1;
+	};
+	EXPECT_EQ(Eval("@wave"), 3);
+	EXPECT_EQ(Eval("@wave + @boss * 10"), 13);
+	EXPECT_EQ(Eval("@ghost == 0"), 1);
+	EXPECT_EQ(Eval("hp(@boss)"), 40);
+	EXPECT_EQ(Eval("hp( @boss ) < 50 && ${phase} == 2"), 1);
+	EXPECT_EQ(Eval("hp(@ghost)"), 100);
+	EXPECT_EQ(Eval("max(hp(@boss), 60)"), 60);
+
+	for(const char* pBad : {"@", "@-wave", "hp()", "hp(boss)", "hp(@boss, 1)", "hp(1)", "hp", "@wave@boss"})
+	{
+		std::string Error;
+		EXPECT_FALSE(CScenarioExpr::Parse(pBad, &Error)) << pBad;
+		EXPECT_NE(Error.find(" at "), std::string::npos) << pBad;
 	}
 }

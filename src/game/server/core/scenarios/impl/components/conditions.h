@@ -618,6 +618,8 @@ private:
 class ScenarioCheckComponent final : public ConditionBranchComponent
 {
 	CScenarioExpr m_Expression;
+	//! `check_once` of the blueprint; without a timeout the check is single-shot anyway.
+	bool m_AuthorCheckOnce {};
 
 	static CScenarioExpr Parse(const nlohmann::json& j)
 	{
@@ -635,6 +637,7 @@ public:
 	{
 		InitCommonFields(j);
 		InitBranchFields(j);
+		m_AuthorCheckOnce = m_CheckOnce;
 	}
 
 private:
@@ -642,7 +645,7 @@ private:
 	bool EvaluateCondition(const ScenarioParticipants&) const override { return m_Expression.Eval(*Scenario()) != 0; }
 	void OnBranchStarted() override
 	{
-		m_CheckOnce = m_TimeoutSeconds <= 0;
+		m_CheckOnce = m_AuthorCheckOnce || m_TimeoutSeconds <= 0;
 		if(m_CheckOnce)
 			TickBranch({});
 	}
@@ -677,16 +680,13 @@ public:
 
 private:
 	bool ChainImmediateBranch() const override { return true; }
+	// Same reading as the formulas `@tag == 0` and `hp(@tag) < N`: a group that never spawned
+	// is neither dead nor wounded, a group killed outright counts as 0 % health.
 	bool EvaluateCondition(const ScenarioParticipants&) const override
 	{
 		if(!m_HpBelow)
-			return Scenario()->CountTagged(m_Tag) == 0 && !Scenario()->HasPendingTagged(m_Tag);
-		bool Below = false;
-		Scenario()->ForEachTagged(m_Tag, [&](CPlayerBot& Bot)
-		{
-			Below |= int64_t{Bot.GetCharacter()->Health()} * 100 < int64_t{Bot.GetMaxHealth()} * *m_HpBelow;
-		});
-		return Below;
+			return Scenario()->WasTagSpawned(m_Tag) && Scenario()->TagAlive(m_Tag) == 0;
+		return Scenario()->TagHealth(m_Tag) < *m_HpBelow;
 	}
 	void OnActiveImpl() override { TickBranch({}); }
 };

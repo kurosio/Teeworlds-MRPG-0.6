@@ -24,6 +24,7 @@ public:
 	int Name(std::string_view Name) const override { return Name == "event_value" ? m_Value : m_Scenario.Name(Name); }
 	int Variable(std::string_view Name) const override { return m_Scenario.Variable(Name); }
 	int Random(int Min, int Max) override { return m_Scenario.Random(Min, Max); }
+	int Tag(std::string_view Tag, bool Health) const override { return m_Scenario.Tag(Tag, Health); }
 };
 }
 

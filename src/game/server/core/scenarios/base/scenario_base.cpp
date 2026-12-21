@@ -117,7 +117,8 @@ int ScenarioBase::Name(std::string_view Name) const
 	int Max = 0;
 	for(auto* pPlayer : Players)
 	{
-		const int Level = pPlayer->Account()->GetLevel();
+		const auto* pAccount = pPlayer->Account();
+		const int Level = pAccount ? pAccount->GetLevel() : 0;
 		Total += Level;
 		Max = std::max(Max, Level);
 	}
@@ -145,24 +146,42 @@ void ScenarioBase::UpdateVariable(const std::string& Name, std::string_view Oper
 	SetVariable(Name, static_cast<int>(std::clamp<int64_t>(Result, INT32_MIN, INT32_MAX)));
 }
 
-std::string ScenarioBase::ExpandVariables(std::string_view Text) const
+std::string ScenarioBase::ExpandVariables(std::string_view Text)
 {
+	// closing brace of the `${` at Start, nested `${name}` included
+	const auto FindEnd = [&Text](size_t Start)
+	{
+		int Depth = 0;
+		for(size_t Pos = Start + 2; Pos < Text.size(); ++Pos)
+		{
+			if(Text.compare(Pos, 2, "${") == 0)
+			{
+				++Depth;
+				++Pos;
+			}
+			else if(Text[Pos] == '}' && Depth-- == 0)
+				return Pos;
+		}
+		return Text.npos;
+	};
+
 	std::string Result;
 	while(!Text.empty())
 	{
 		const auto Start = Text.find("${");
 		if(Start == Text.npos)
 			break;
-		const auto End = Text.find('}', Start + 2);
+		const auto End = FindEnd(Start);
 		if(End == Text.npos)
 			break;
 		Result += Text.substr(0, Start);
 		const auto Key = Text.substr(Start + 2, End - Start - 2);
-		const auto It = m_Variables.find(Key);
-		if(It == m_Variables.end())
-			Result += Text.substr(Start, End - Start + 1);
-		else
+		if(const auto It = m_Variables.find(Key); It != m_Variables.end())
 			Result += std::to_string(It->second);
+		else if(const auto Formula = CScenarioExpr::Parse(Key))
+			Result += std::to_string(Formula->Eval(*this));
+		else
+			Result += Text.substr(Start, End - Start + 1);
 		Text.remove_prefix(End + 1);
 	}
 	Result += Text;
@@ -282,6 +301,7 @@ void ScenarioBase::Start()
 		return;
 
 	m_Variables.clear();
+	m_SpawnedTags.clear();
 	m_pEvents.reset();
 	m_QueuedStep.reset();
 	OnSetupScenario();
@@ -317,6 +337,7 @@ void ScenarioBase::DespawnScenarioMob(int ClientID, int MobID, bool KillCharacte
 	pBot->m_WantSpawn = false;
 	if(KillCharacter && pBot->GetCharacter() && pBot->GetCharacter()->IsAlive())
 		pBot->KillCharacter(WEAPON_WORLD);
+	// the death prepares a respawn (PrepareRespawnTick): cancel it again
 	pBot->m_WantSpawn = false;
 	pBot->MarkForDestroy();
 }
@@ -324,6 +345,52 @@ void ScenarioBase::DespawnScenarioMob(int ClientID, int MobID, bool KillCharacte
 void ScenarioBase::AddTagged(const std::string& Tag, const CPlayerBot& Bot, bool KeepScenario)
 {
 	m_TaggedMobs[Tag].insert_or_assign(Bot.GetCID(), TaggedMob{Bot.GetBotMobID(), KeepScenario});
+	m_SpawnedTags.emplace(Tag);
+}
+
+int ScenarioBase::TagAlive(std::string_view Tag) const
+{
+	const auto It = m_TaggedMobs.find(Tag);
+	if(It == m_TaggedMobs.end())
+		return 0;
+	return static_cast<int>(std::ranges::count_if(It->second, [this](const auto& Entry)
+	{
+		const auto* pBot = FindScenarioMob(Entry.first, Entry.second.m_MobID);
+		if(!pBot || pBot->IsMarkedForDestroy())
+			return false;
+		const auto* pCharacter = pBot->GetCharacter();
+		return pCharacter ? pCharacter->IsAlive() : pBot->m_WantSpawn;
+	}));
+}
+
+int ScenarioBase::TagHealth(std::string_view Tag) const
+{
+	if(!WasTagSpawned(Tag))
+		return 100;
+	const auto It = m_TaggedMobs.find(Tag);
+	if(It == m_TaggedMobs.end())
+		return 0;
+	std::optional<int> Lowest;
+	bool Pending = false;
+	for(const auto& [ClientID, Mob] : It->second)
+	{
+		const auto* pBot = FindScenarioMob(ClientID, Mob.m_MobID);
+		if(!pBot || pBot->IsMarkedForDestroy())
+			continue;
+		const auto* pCharacter = pBot->GetCharacter();
+		if(!pCharacter)
+		{
+			Pending |= pBot->m_WantSpawn;
+			continue;
+		}
+		if(!pCharacter->IsAlive())
+			continue;
+		const int64_t MaxHealth = std::max(1, pBot->GetMaxHealth());
+		const int Percent = static_cast<int>(std::clamp<int64_t>(int64_t{pCharacter->Health()} * 100 / MaxHealth, 0, 100));
+		Lowest = Lowest ? std::min(*Lowest, Percent) : Percent;
+	}
+	// a group still waiting to spawn is untouched
+	return Lowest.value_or(Pending ? 100 : 0);
 }
 
 void ScenarioBase::ForEachTagged(std::string_view Tag, const std::function<void(CPlayerBot&)>& Func)
@@ -420,6 +487,7 @@ void ScenarioBase::Stop()
 	// the doors belong to the scenario, not to a step: they disappear with it
 	m_Doors.Clear();
 	ClearTagged(false);
+	m_SpawnedTags.clear();
 
 	m_Running = false;
 	m_CurrentStepId = END_SCENARIO_STEP_ID;

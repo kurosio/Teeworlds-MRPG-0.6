@@ -281,6 +281,8 @@ class ScenarioDefeatMobsComponent final : public TimedObjectiveComponent, public
 	ScopedEventListener m_ListenerScope {};
 	EMode m_Mode { EMode::Annihilation };
 	int m_TargetKills {};
+	//! `kill_target` of the blueprint; 0 or less = every spawned mob, counted on each start.
+	int m_KillTarget {};
 	int m_Duration {};
 	int m_KillsMade {};
 	int64_t m_TargetTick{};
@@ -327,7 +329,7 @@ public:
 	{
 		InitObjectiveFields(j);
 		m_Mode = ParseMode(j.value("mode", ""));
-		m_TargetKills = j.value("kill_target", (int)NOPE);
+		m_KillTarget = j.value("kill_target", (int)NOPE);
 		m_Duration = j.value("duration", 0);
 		m_ListenerScope.Init(this, IEventListener::CharacterDeath);
 	}
@@ -340,10 +342,12 @@ private:
 	{
 		m_ListenerScope.Register();
 		Reset();
+		m_TargetKills = m_KillTarget;
 		m_Spawn.SpawnMobs(*Scenario(), [this](const CPlayerBot& Bot)
 		{
 			m_SpawnedBotIds.insert(Bot.GetCID());
-			m_AllSpawnedBotIds.emplace(Bot.GetCID(), Bot.GetBotMobID());
+			// a client id can come back with another mob: keep the newest
+			m_AllSpawnedBotIds.insert_or_assign(Bot.GetCID(), Bot.GetBotMobID());
 		});
 		if(m_Mode == EMode::Wave && m_TargetKills <= 0)
 			m_TargetKills = static_cast<int>(m_SpawnedBotIds.size());
