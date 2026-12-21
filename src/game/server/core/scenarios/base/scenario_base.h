@@ -17,6 +17,8 @@
 class CGS;
 class IServer;
 class CPlayer;
+class CPlayerBot;
+class ScenarioEvents;
 
 /**
  * @file scenario_base.h
@@ -42,8 +44,9 @@ class CPlayer;
  * Scenario kinds (see scenario_base_player.h, scenario_base_group.h, scenario_base_world.h)
  * usually only add their state, they do not touch the step machinery.
  */
-class ScenarioBase
+class ScenarioBase : public IScenarioExprContext
 {
+	friend class ScenarioEvents;
 public:
 	//! Interaction rules the participants have to follow while the scenario runs.
 	enum ScenarioFlags
@@ -77,6 +80,16 @@ private:
 	nlohmann::json m_Blueprint {};
 	//! Doors of the scenario, keyed by the blueprint key; they outlive the step that created them.
 	ScenarioDoors m_Doors;
+	std::unique_ptr<ScenarioEvents> m_pEvents;
+	std::optional<StepId> m_QueuedStep;
+
+	struct TaggedMob
+	{
+		int m_MobID;
+		bool m_KeepScenario;
+	};
+	std::map<std::string, std::map<int, TaggedMob>, std::less<>> m_TaggedMobs;
+	void ClearTagged(bool KeepScenario);
 
 	// --- state every scenario kind shares (a step component may read/write all of it) ---
 	std::map<std::string, int, std::less<>> m_Variables;
@@ -133,14 +146,14 @@ protected:
 
 	ScenarioStep* GetCurrentStep();
 	const ScenarioStep* GetCurrentStep() const;
-	void AdvanceStep();
+	void AdvanceStep(std::optional<StepId> Target = std::nullopt);
 	bool IsFinished() const noexcept { return m_CurrentStepId == END_SCENARIO_STEP_ID; }
 
 	//! Registers a step; the first registered step becomes the start step.
 	[[nodiscard]] ScenarioStep& AddStep(StepId ID, std::string Message = "", int DelayTicks = -1);
 
 public:
-	ScenarioBase() noexcept = default;
+	ScenarioBase() noexcept;
 	virtual ~ScenarioBase();
 
 	// --- runner API, called by the scenario managers (gamecontext) ----------------------
@@ -173,9 +186,22 @@ public:
 	bool RemoveDoor(std::string_view Key);
 	bool HasDoor(std::string_view Key) const { return m_Doors.Has(Key); }
 
+	CPlayerBot* FindScenarioMob(int ClientID, int MobID) const;
+	void DespawnScenarioMob(int ClientID, int MobID, bool KillCharacter) const;
+	void AddTagged(const std::string& Tag, const CPlayerBot& Bot, bool KeepScenario);
+	void ForEachTagged(std::string_view Tag, const std::function<void(CPlayerBot&)>& Func);
+	int CountTagged(std::string_view Tag);
+	bool HasPendingTagged(std::string_view Tag) const;
+	bool IsTagged(std::string_view Tag, const CPlayer& Player) const;
+	void DespawnTagged(std::string_view Tag);
+
 	// --- scenario state: the same for a single player, a group and a world ---------------
 
 	int GetVariable(std::string_view Name) const;
+	int Name(std::string_view Name) const override;
+	int Variable(std::string_view Name) const override { return GetVariable(Name); }
+	int Random(int Min, int Max) override;
+	void UpdateVariable(const std::string& Name, std::string_view Operation, int Value);
 	void SetVariable(const std::string& Name, int Value) { m_Variables.insert_or_assign(Name, Value); }
 	std::string ExpandVariables(std::string_view Text) const;
 

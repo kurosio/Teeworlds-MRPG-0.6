@@ -88,3 +88,40 @@ std::optional<StepId> StepComponent::GetNextStepId() const
 	}
 	return m_NextStepId;
 }
+
+ScenarioNumberField ParseScenarioNumberField(const nlohmann::json& j, const char* pKey, int Default, bool AllowEventValue)
+{
+	const auto It = j.find(pKey);
+	if(It == j.end())
+		return Default;
+
+	if(It->is_number_integer() && (It->is_number_unsigned() ? std::in_range<int>(It->get<uint64_t>()) :
+		std::in_range<int>(It->get<int64_t>())))
+		return It->get<int>();
+
+	std::string Error = "expected an integer or expression";
+	if(It->is_string())
+	{
+		auto Expression = CScenarioExpr::Parse(It->get_ref<const std::string&>(), &Error, AllowEventValue);
+		if(Expression)
+			return std::move(*Expression);
+	}
+	throw std::invalid_argument(std::string(pKey) + ": " + Error);
+}
+
+int EvalScenarioNumberField(const ScenarioNumberField& Field, IScenarioExprContext& Context)
+{
+	if(const auto* pNumber = std::get_if<int>(&Field))
+		return *pNumber;
+	return std::get<CScenarioExpr>(Field).Eval(Context);
+}
+
+ScenarioNumberField StepComponent::ParseNumberField(const nlohmann::json& j, const char* pKey, int Default)
+{
+	return ParseScenarioNumberField(j, pKey, Default);
+}
+
+int StepComponent::EvalNumberField(const ScenarioNumberField& Field) const
+{
+	return EvalScenarioNumberField(Field, *Scenario());
+}

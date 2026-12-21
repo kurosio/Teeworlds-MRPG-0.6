@@ -961,6 +961,7 @@ if(GTEST_FOUND OR DOWNLOAD_GTEST)
   # The background runtime of the server (files, background jobs) is part of the
   # tested surface as well; it does not need the database client.
   set(TESTS_RUNTIME_SRC
+    src/game/server/core/scenarios/base/scenario_expr.cpp
     src/engine/server/async.cpp
     src/engine/server/async_file.cpp
     src/game/server/core/components/accounts/account_load_plan.cpp

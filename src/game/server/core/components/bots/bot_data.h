@@ -198,6 +198,8 @@ class MobBotInfo
 
 public:
 	bool m_Boss {};
+	bool m_Respawn {true};
+	bool m_Invulnerable {};
 	int m_Power {};
 	vec2 m_Position;
 	int m_Level {};

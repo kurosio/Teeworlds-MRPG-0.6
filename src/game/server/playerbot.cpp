@@ -151,6 +151,9 @@ void CPlayerBot::PrepareRespawnTick()
 	if(m_BotType == TYPE_BOT_MOB)
 	{
 		m_DisabledBotDamage = false;
+		m_WantSpawn = m_MobInfo.m_Respawn;
+		if(!m_WantSpawn)
+			MarkForDestroy();
 		m_aPlayerTick[Respawn] = Server()->Tick() + Server()->TickSpeed() * m_MobInfo.m_RespawnTick;
 	}
 	else if(m_BotType == TYPE_BOT_QUEST_MOB)

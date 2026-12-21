@@ -2,6 +2,13 @@
 #undef NDEBUG
 #endif
 #include <cassert>
+#include <fstream>
+#include <base/logger.h>
+#include <engine/server/server.h>
+#include <engine/map.h>
+#include <game/mapitems.h>
+#include <game/server/gamecontext.h>
+#include <game/server/entities/character_bot.h>
 #include <scenarios/base/scenario_base.h>
 #include <scenarios/base/component_registry.h>
 #include <scenarios/managers/scenario_player_manager.h>
@@ -9,6 +16,8 @@
 class TestScenario final : public ScenarioBase
 {
 	int m_Kind;
+	int m_Participants = 0;
+	int m_Completions = 0;
 
 public:
 	explicit TestScenario(int Kind) : m_Kind(Kind) { }
@@ -16,6 +25,15 @@ public:
 	bool IsGroupScenario() const override { return m_Kind != SCENEKIND_UNIVERSAL; }
 	using ScenarioBase::SetBlueprint;
 	using ScenarioBase::GetCurrentStep;
+	void OnScenarioComplete() override { ++m_Completions; }
+	int Completions() const { return m_Completions; }
+	void SetParticipants(int Count) { m_Participants = Count; }
+	bool IsParticipant(int ClientID) const override { return ClientID >= 0 && ClientID < m_Participants; }
+	void ForEachClientID(const std::function<void(int)>& Func) const override
+	{
+		for(int ClientID = 0; ClientID < m_Participants; ++ClientID)
+			Func(ClientID);
+	}
 };
 
 class NestedScenario final : public PlayerScenarioBase
@@ -46,8 +64,350 @@ public:
 	}
 };
 
-int main()
+class TestClockServer final : public CServer
 {
+	CWorldDetail m_World {"dungeon", DBSet("no_prepare_map"), 0, 0, 0};
+
+public:
+	bool m_MapClients {};
+	CWorldDetail* GetWorldDetail(int) override { return &m_World; }
+	bool ClientIngame(int ClientID) const override { return m_MapClients && (ClientID == 0 || ClientID >= MAX_PLAYERS); }
+	void Advance(int Seconds) { m_CurrentGameTick += Seconds * TickSpeed(); }
+	int GetClientWorldID(int ClientID) const override { return ClientID == 9 ? 1 : 0; }
+	int SendMsg(CMsgPacker*, int, int, int64_t, int) override { return 0; }
+	void InitClientBot(int) override { }
+};
+
+class TestArenaMap final : public IMap
+{
+	CMapItemGroup m_Group {};
+	CMapItemLayerTilemap m_Layer {};
+	CTile m_Tile {};
+
+public:
+	TestArenaMap()
+	{
+		m_Group.m_NumLayers = 1;
+		m_Layer.m_Layer.m_Type = LAYERTYPE_TILES;
+		m_Layer.m_Flags = TILESLAYERFLAG_GAME;
+		m_Layer.m_Width = m_Layer.m_Height = 1;
+	}
+	int GetDataSize(int Index) const override { return Index == 0 ? sizeof(m_Tile) : 0; }
+	void* GetData(int Index) override { return Index == 0 ? &m_Tile : nullptr; }
+	void* GetDataSwapped(int Index) override { return GetData(Index); }
+	const char* GetDataString(int) override { return nullptr; }
+	void UnloadData(int) override { }
+	int NumData() const override { return 1; }
+	int GetItemSize(int Index) override { return Index == 0 ? sizeof(m_Group) : sizeof(m_Layer); }
+	void* GetItem(int Index, int*, int*) override
+	{
+		return Index == 0 ? static_cast<void*>(&m_Group) : static_cast<void*>(&m_Layer);
+	}
+	void GetType(int Type, int* pStart, int* pNum) override
+	{
+		*pStart = Type == MAPITEMTYPE_LAYER ? 1 : 0;
+		*pNum = Type == MAPITEMTYPE_GROUP || Type == MAPITEMTYPE_LAYER ? 1 : 0;
+	}
+	int FindItemIndex(int, int) override { return -1; }
+	void* FindItem(int, int) override { return nullptr; }
+	int NumItems() const override { return 2; }
+};
+
+class TestCharacterHealth : public CCharacter
+{
+public:
+	static void Set(CCharacter& Character, int Health) { Character.*(&TestCharacterHealth::m_Health) = Health; }
+};
+
+class TestPlayerCharacter : public CPlayer
+{
+public:
+	static void Attach(CPlayer& Player, CCharacter* pCharacter) { Player.*(&TestPlayerCharacter::m_pCharacter) = pCharacter; }
+};
+
+class TestArenaController final : public IGameController
+{
+public:
+	explicit TestArenaController(CGS* pGame) : IGameController(pGame) {}
+
+	bool OnCharacterSpawn(CCharacter*) override { return false; }
+
+	bool OnCharacterBotSpawn(CCharacterBotAI* pCharacter) override
+	{
+		auto* pBot = static_cast<CPlayerBot*>(pCharacter->GetPlayer());
+		pBot->InitBasicStats(100, 0, 100, 0);
+		pCharacter->IncreaseHealth(100);
+		return true;
+	}
+
+	void OnCharacterDeath(CPlayer* pVictim, CPlayer* pKiller, int Weapon) override
+	{
+		g_EventListenerManager.Notify<IEventListener::CharacterDeath>(pVictim, pKiller, Weapon);
+	}
+};
+
+struct TestArena
+{
+	std::unique_ptr<IKernel> m_pKernel {IKernel::Create()};
+	std::unique_ptr<TestClockServer> m_pServer {std::make_unique<TestClockServer>()};
+	std::unique_ptr<IConsole> m_pConsole {CreateConsole(CFGFLAG_SERVER)};
+	TestArenaMap m_Map;
+	CGS m_Game;
+
+	TestArena()
+	{
+		assert(m_pKernel->RegisterInterface<IServer>(m_pServer.get(), false));
+		assert(m_pKernel->RegisterInterface(m_pConsole.get(), false));
+		assert(m_pKernel->RegisterInterface<IMap>(&m_Map, false));
+		assert(m_pKernel->RegisterInterface<IGameServer>(&m_Game, false));
+		Instance::Data::g_pServer = m_pServer.get();
+		m_Game.OnConsoleInit();
+		m_Game.m_World.SetGameServer(&m_Game);
+		m_Game.m_Events.SetGameServer(&m_Game);
+		m_Game.Collision()->Init(m_pKernel.get(), 0);
+		m_Game.m_pController = new TestArenaController(&m_Game);
+		Balance::Init();
+		CItemDescription::Data().try_emplace(itBreathingReed, itBreathingReed);
+		DataBotInfo::ms_aDataBot.try_emplace(51);
+		DataBotInfo::ms_aDataBot.try_emplace(52);
+	}
+
+	void SpawnPending()
+	{
+		for(int ClientID = MAX_PLAYERS; ClientID < MAX_CLIENTS; ++ClientID)
+		{
+			if(auto* pBot = m_Game.GetPlayer(ClientID); pBot && !pBot->IsMarkedForDestroy() && !pBot->GetCharacter())
+				pBot->Tick();
+		}
+	}
+
+	void AttackBoss(CPlayerBot& Boss, bool ExpectedInvulnerable)
+	{
+		auto* pCharacter = Boss.GetCharacter();
+		assert(pCharacter);
+		auto* pAttacker = m_Game.GetPlayer(0);
+		if(!pAttacker)
+		{
+			m_Game.OnClientConnected(0);
+			pAttacker = m_Game.GetPlayer(0);
+			auto* pAttackerCharacter = new(0) CCharacter(&m_Game.m_World);
+			// The mock controller aborts account setup after the character enters the world.
+			pAttackerCharacter->Spawn(pAttacker, pCharacter->GetPos() + vec2(16, 0));
+			TestPlayerCharacter::Attach(*pAttacker, pAttackerCharacter);
+		}
+		pAttacker->m_ViewPos = pCharacter->GetPos();
+		std::fill_n(m_pServer->GetIdMap(0), VANILLA_MAX_CLIENTS, -1);
+		const int PreviousUpdateRate = std::exchange(g_Config.m_SvMapUpdateRate, 1);
+		m_pServer->m_MapClients = true;
+		m_Game.m_World.UpdatePlayerMaps();
+		m_pServer->m_MapClients = false;
+		g_Config.m_SvMapUpdateRate = PreviousUpdateRate;
+
+		assert(Boss.IsActive() && pCharacter->IsAllowedPVP(0));
+		const int Before = pCharacter->Health();
+		pCharacter->TakeDamage({}, 1, 0, WEAPON_WORLD);
+		assert(pCharacter->Health() == Before - (ExpectedInvulnerable ? 0 : 1));
+	}
+
+	void KillTag(TestScenario& Run, const char* pTag)
+	{
+		std::vector<int> vClients;
+		Run.ForEachTagged(pTag, [&](CPlayerBot& Bot) { vClients.push_back(Bot.GetCID()); });
+		for(int ClientID : vClients)
+			m_Game.GetPlayer(ClientID)->KillCharacter(WEAPON_WORLD);
+	}
+};
+
+static void TestDynamics(const char* pBlueprint)
+{
+	TestArena Arena;
+	TestScenario Run(SCENEKIND_DUNGEON);
+	Run.Bind(&Arena.m_Game, 72);
+	Run.SetParticipants(2);
+	CPlayer First(&Arena.m_Game, 0);
+	CPlayer Foreign(&Arena.m_Game, 9);
+	CPlayerItem Crystal(412, 0);
+	CPlayerItem Other(413, 0);
+	const auto RunBlueprint = [&](const char* pJson)
+	{
+		Run.SetBlueprint(nlohmann::json::parse(pJson));
+		Run.Start();
+	};
+	const auto IsAt = [&](std::string_view Step)
+	{
+		return Run.GetCurrentStep() && Run.GetCurrentStep()->GetID() == Step;
+	};
+
+	RunBlueprint(R"({"steps":[{"id":"a","completion_logic":"sequential","components":[
+		{"type":"set_variable","variable":"a","value":7},
+		{"type":"set_variable","variable":"b","value":"${a} * 2"},
+		{"type":"spawn_mobs","tag":"boss","keep":"scenario","mobs":[{"bot_id":51,"count":"1 + players"}]},
+		{"type":"spawn_mobs","tag":"temporary","mobs":[{"bot_id":52}]}]},
+		{"id":"b","components":[{"type":"wait","duration":100}]}]})");
+	for(int i = 0; i < 3; ++i)
+		Run.Tick();
+	Arena.SpawnPending();
+	assert(Run.GetVariable("b") == 14);
+	assert(Run.CountTagged("boss") == 3 && Run.CountTagged("temporary") == 1);
+	Run.Tick();
+	assert(IsAt("b") && Run.CountTagged("boss") == 3 && Run.CountTagged("temporary") == 0);
+	Run.Stop();
+	assert(Run.CountTagged("boss") == 0);
+
+	RunBlueprint(R"({"steps":[{"id":"hunt","components":[
+		{"type":"defeat_mobs","mobs":[{"bot_id":51}]}]},
+		{"id":"done","components":[{"type":"wait","duration":100}]}]})");
+	Arena.SpawnPending();
+	Run.Tick();
+	assert(IsAt("hunt"));
+	CPlayer* pUntagged = nullptr;
+	for(int CID = MAX_PLAYERS; CID < MAX_CLIENTS; ++CID)
+	{
+		if(auto* pPlayer = Arena.m_Game.GetPlayer(CID); pPlayer && pPlayer->GetCharacter())
+			pUntagged = pPlayer;
+	}
+	assert(pUntagged);
+	pUntagged->KillCharacter(WEAPON_WORLD);
+	Run.Tick();
+	assert(IsAt("done"));
+	Run.Stop();
+
+	RunBlueprint(R"({"steps":[{"id":"a","components":[
+		{"type":"check","expr":"players == 2","pass_step_id":"good","fail_step_id":"bad"}]},
+		{"id":"good","components":[{"type":"wait","duration":100}]},{"id":"bad"}]})");
+	Run.Tick();
+	assert(IsAt("good"));
+	Run.Stop();
+
+	RunBlueprint(R"({"steps":[{"id":"a","components":[
+		{"type":"check","expr":"0","fail_step_id":"bad"}]},
+		{"id":"bad","components":[{"type":"wait","duration":100}]}]})");
+	Run.Tick();
+	assert(IsAt("bad"));
+	Run.Stop();
+
+	RunBlueprint(R"({"steps":[{"id":"a","components":[
+		{"type":"check","expr":"0","timeout":"players","fail_step_id":"bad"}]},
+		{"id":"bad","components":[{"type":"wait","duration":100}]}]})");
+	Run.Tick();
+	assert(IsAt("a"));
+	Arena.m_pServer->Advance(2);
+	Run.Tick();
+	assert(IsAt("bad"));
+	Run.Stop();
+
+	RunBlueprint(R"({"steps":[{"id":"a","timeout":2,"timeout_step_id":"expired","components":[
+		{"type":"wait","duration":100}]},{"id":"wrong"},{"id":"expired"}]})");
+	Run.Tick();
+	assert(IsAt("a"));
+	Arena.m_pServer->Advance(2);
+	Run.Tick();
+	assert(IsAt("expired"));
+	Run.Stop();
+
+	RunBlueprint(R"({"steps":[{"id":"a","components":[{"type":"check","expr":"1","pass_step_id":"b"}]},
+		{"id":"b","components":[{"type":"check","expr":"1","pass_step_id":"a"}]}]})");
+	Run.Tick();
+	assert(!Run.IsRunning());
+
+	RunBlueprint(R"({"triggers":[
+		{"event":"CharacterDeath","filter":{"participant":true},"do":{"variable":"deaths","operation":"add","value":1}},
+		{"event":"CharacterDeath","filter":{"participant":true},"when":"${deaths} >= 3","once":true,"goto":"hint"},
+		{"event":"PlayerGotItem","filter":{"item_id":412},"do":{"variable":"crystals","operation":"add","value":"event_value"}}],
+		"steps":[{"id":"a","components":[{"type":"wait","duration":100}]},
+		{"id":"hint","components":[{"type":"check","expr":"${crystals} >= 3","timeout":20,"pass_step_id":"done"}]},
+		{"id":"done","components":[{"type":"wait","duration":100}]}]})");
+	g_EventListenerManager.Notify<IEventListener::CharacterDeath>(&Foreign, nullptr, WEAPON_WORLD);
+	for(int i = 0; i < 3; ++i)
+		g_EventListenerManager.Notify<IEventListener::CharacterDeath>(&First, nullptr, WEAPON_WORLD);
+	assert(Run.GetVariable("deaths") == 3 && IsAt("a"));
+	Run.Tick();
+	assert(IsAt("hint"));
+	g_EventListenerManager.Notify<IEventListener::PlayerGotItem>(&First, &Other, 5);
+	g_EventListenerManager.Notify<IEventListener::PlayerGotItem>(&Foreign, &Crystal, 5);
+	assert(Run.GetVariable("crystals") == 0);
+	for(int i = 0; i < 3; ++i)
+		g_EventListenerManager.Notify<IEventListener::PlayerGotItem>(&First, &Crystal, 1);
+	Run.Tick();
+	assert(IsAt("done"));
+	g_EventListenerManager.Notify<IEventListener::CharacterDeath>(&First, nullptr, WEAPON_WORLD);
+	Run.Tick();
+	assert(IsAt("done") && Run.GetVariable("deaths") == 4);
+	Run.Stop();
+
+	RunBlueprint(R"({"steps":[{"id":"a","components":[{"type":"wait","duration":100}]}]})");
+	g_EventListenerManager.Notify<IEventListener::CharacterDeath>(&First, nullptr, WEAPON_WORLD);
+	assert(Run.GetVariable("deaths") == 0);
+	Run.Stop();
+
+	std::ifstream File(pBlueprint);
+	assert(File.good());
+	const auto Blueprint = nlohmann::json::parse(File);
+	for(int Deaths : {0, 2, 3})
+	{
+		const int PreviousCompletions = Run.Completions();
+		Run.SetBlueprint(Blueprint);
+		Run.Start();
+		Arena.SpawnPending();
+		CPlayerBot* pBoss = nullptr;
+		Run.ForEachTagged("boss", [&](CPlayerBot& Bot) { pBoss = &Bot; });
+		assert(pBoss && pBoss->GetCharacter());
+		TestCharacterHealth::Set(*pBoss->GetCharacter(), 49);
+		Run.Tick();
+		assert(IsAt("phase2"));
+		for(int i = 0; i < 3; ++i)
+			Run.Tick();
+		assert(pBoss->GetMobInfo().m_Invulnerable && pBoss->GetMobInfo().HasBehaviorFlag(MOBFLAG_BEHAVIOR_POISONOUS));
+		if(Deaths == 0)
+			Arena.AttackBoss(*pBoss, true);
+		Arena.SpawnPending();
+		assert(Run.CountTagged("priests") == 3);
+		for(int i = 0; i < Deaths; ++i)
+			g_EventListenerManager.Notify<IEventListener::CharacterDeath>(&First, nullptr, WEAPON_WORLD);
+		if(Deaths == 0)
+			Arena.KillTag(Run, "priests");
+		else
+		{
+			Arena.m_pServer->Advance(240);
+			Run.Tick();
+			assert(IsAt("too_long"));
+			Run.Tick();
+			assert(IsAt(Deaths == 3 ? "mercy" : "enrage"));
+			if(Deaths == 2)
+			{
+				Run.Tick();
+				Arena.SpawnPending();
+				assert(Run.CountTagged("reinforcements") == 4);
+				Arena.KillTag(Run, "reinforcements");
+			}
+		}
+
+		for(int i = 0; i < 5 && pBoss->GetMobInfo().m_Invulnerable; ++i)
+			Run.Tick();
+		assert(!pBoss->GetMobInfo().m_Invulnerable);
+		if(Deaths == 0)
+			Arena.AttackBoss(*pBoss, false);
+		Arena.KillTag(Run, "boss");
+		for(int i = 0; i < 5 && Run.IsRunning(); ++i)
+			Run.Tick();
+		assert(!Run.IsRunning() && Run.GetVariable("deaths") == Deaths);
+		assert(Run.Completions() == PreviousCompletions + 1);
+		if(Deaths == 0)
+			Arena.m_Game.DestroyPlayer(0);
+		for(int CID = MAX_PLAYERS; CID < MAX_CLIENTS; ++CID)
+		{
+			if(auto* pPlayer = Arena.m_Game.GetPlayer(CID); pPlayer && pPlayer->IsMarkedForDestroy())
+				Arena.m_Game.DestroyPlayer(CID);
+		}
+	}
+}
+
+int main(int argc, const char** argv)
+{
+	assert(argc == 2);
+	log_set_global_logger_default();
+	TestDynamics(argv[1]);
+	Instance::Data::g_pServer = nullptr;
 	{
 		CScenarioPlayerManager Manager(nullptr);
 		const int Parent = Manager.RegisterScenario<NestedScenario>(0, &Manager, true);

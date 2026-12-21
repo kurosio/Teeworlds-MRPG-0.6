@@ -9,6 +9,7 @@
 #include <game/server/player.h>
 
 #include "base.h"
+#include "mobs_common.h"
 
 #include <random>
 
@@ -61,14 +62,14 @@ private:
 class ScenarioSetVariable final : public StepComponent
 {
 	std::string m_Name, m_Source, m_Operation;
-	int m_Value;
+	ScenarioNumberField m_Value;
 
 public:
 	static constexpr std::string_view Name = "set_variable";
 
 	explicit ScenarioSetVariable(const nlohmann::json& j)
 		: m_Name(VariableName(j, "variable", true)), m_Source(VariableName(j, "source_variable")),
-		  m_Operation(j.value("operation", "set")), m_Value(VariableValue(j, "value"))
+		  m_Operation(j.value("operation", "set")), m_Value(ParseNumberField(j, "value", 0))
 	{
 		InitCommonFields(j);
 		if(m_Operation != "set" && m_Operation != "add" && m_Operation != "sub" && m_Operation != "min" && m_Operation != "max")
@@ -78,18 +79,8 @@ public:
 private:
 	void OnStartImpl() override
 	{
-		const int64_t Current = Scenario()->GetVariable(m_Name);
-		int64_t Result = m_Source.empty() ? m_Value : Scenario()->GetVariable(m_Source);
-		if(m_Operation == "add")
-			Result = Current + Result;
-		else if(m_Operation == "sub")
-			Result = Current - Result;
-		else if(m_Operation == "min")
-			Result = std::min(Current, Result);
-		else if(m_Operation == "max")
-			Result = std::max(Current, Result);
-
-		Scenario()->SetVariable(m_Name, static_cast<int>(std::clamp<int64_t>(Result, INT32_MIN, INT32_MAX)));
+		const int Value = m_Source.empty() ? EvalNumberField(m_Value) : Scenario()->GetVariable(m_Source);
+		Scenario()->UpdateVariable(m_Name, m_Operation, Value);
 		Finish();
 	}
 };
@@ -666,6 +657,64 @@ public:
 
 	//! JSON `type` of this component in a scenario blueprint.
 	static constexpr std::string_view Name = "dungeon_complete";
+};
+
+class ScenarioSpawnMobs final : public StepComponent
+{
+	ScenarioMobSpawn m_Spawn;
+
+public:
+	static constexpr std::string_view Name = "spawn_mobs";
+	explicit ScenarioSpawnMobs(const nlohmann::json& j) : m_Spawn(j, true) { InitCommonFields(j); }
+
+private:
+	void OnStartImpl() override
+	{
+		m_Spawn.SpawnMobs(*Scenario(), [](const CPlayerBot&) {});
+		Finish();
+	}
+};
+
+class ScenarioMobControl final : public StepComponent
+{
+	std::string m_Tag, m_Behavior;
+	std::optional<bool> m_Invulnerable;
+	bool m_Despawn;
+
+public:
+	static constexpr std::string_view Name = "mob_control";
+
+	explicit ScenarioMobControl(const nlohmann::json& j)
+		: m_Tag(j.value("tag", "")), m_Despawn(j.value("despawn", false))
+	{
+		InitCommonFields(j);
+		if(m_Tag.empty())
+			throw std::invalid_argument("tag is required");
+		if(m_Despawn)
+			return;
+		m_Behavior = ScenarioMobSpawn::JoinStringValues(j.value("behavior", nlohmann::json::array()));
+		if(j.contains("invulnerable"))
+			m_Invulnerable = j.at("invulnerable").get<bool>();
+	}
+
+private:
+	void OnStartImpl() override
+	{
+		if(m_Despawn)
+			Scenario()->DespawnTagged(m_Tag);
+		else
+		{
+			Scenario()->ForEachTagged(m_Tag, [this](CPlayerBot& Bot)
+			{
+				auto& Info = Bot.GetMobInfo();
+				if(m_Invulnerable)
+					Info.m_Invulnerable = *m_Invulnerable;
+				if(!m_Behavior.empty())
+					Info.InitBehaviors(DBSet(m_Behavior));
+			});
+		}
+		Finish();
+	}
 };
 
 #endif

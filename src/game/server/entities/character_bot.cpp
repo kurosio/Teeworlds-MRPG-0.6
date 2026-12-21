@@ -88,7 +88,8 @@ void CCharacterBotAI::GiveRandomEffects(int ClientID)
 
 bool CCharacterBotAI::TakeDamage(vec2 Force, int Dmg, int From, int Weapon, int ForceFlag)
 {
-	if (!m_pBotPlayer->IsActive())
+	if (!m_pBotPlayer->IsActive() ||
+		(m_pBotPlayer->GetBotType() == TYPE_BOT_MOB && m_pBotPlayer->GetMobInfo().m_Invulnerable))
 		return false;
 
 	auto* pFrom = GS()->GetPlayer(From, false, true);

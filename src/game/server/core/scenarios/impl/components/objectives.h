@@ -11,6 +11,7 @@
 #include <game/server/player.h>
 
 #include "base.h"
+#include "mobs_common.h"
 
 /**
  * @file objectives.h
@@ -284,88 +285,8 @@ class ScenarioDefeatMobsComponent final : public TimedObjectiveComponent, public
 	int m_KillsMade {};
 	int64_t m_TargetTick{};
 	std::unordered_set<int> m_SpawnedBotIds {};
-	std::unordered_set<int> m_AllSpawnedBotIds {};
-	vec2 m_Position {};
-	float m_Radius {};
-	float m_ActiveRadius {};
-	float m_WanderRadius {};
-	nlohmann::json m_MobsData {};
-	static inline std::atomic<int> ms_NextReservedMobID { -1 };
-
-	static std::string JoinStringValues(const nlohmann::json& JsonValues)
-	{
-		if(!JsonValues.is_array())
-			return {};
-
-		std::string Joined {};
-		for(const auto& Value : JsonValues)
-		{
-			if(!Value.is_string())
-				continue;
-
-			if(!Joined.empty())
-				Joined.append(",");
-			Joined.append(Value.get<std::string>());
-		}
-
-		return Joined;
-	}
-
-	static void ApplyBehaviors(MobBotInfo& MobInfo, const nlohmann::json& MobsJson)
-	{
-		if(const auto Behavior = JoinStringValues(MobsJson.value("Behavior", nlohmann::json::array())); !Behavior.empty())
-			MobInfo.InitBehaviors(DBSet(Behavior));
-	}
-
-	static void ApplyDebuffs(MobBotInfo& MobInfo, const nlohmann::json& MobsJson)
-	{
-		if(const auto Debuffs = JoinStringValues(MobsJson.value("Debuffs", nlohmann::json::array())); !Debuffs.empty())
-			MobInfo.InitDebuffs(5, 5, 5.0f, DBSet(Debuffs));
-	}
-
-	static void ApplyDrops(MobBotInfo& MobInfo, const nlohmann::json& MobsJson)
-	{
-		const auto DropsJson = MobsJson.value("drops", nlohmann::json::array());
-		if(!DropsJson.is_array())
-			return;
-
-		for(int i = 0; i < MAX_DROPPED_FROM_MOBS; ++i)
-		{
-			MobInfo.m_aDropItem[i] = 0;
-			MobInfo.m_aValueItem[i] = 0;
-			MobInfo.m_aRandomItem[i] = 0.f;
-		}
-
-		int Slot = 0;
-		for(const auto& DropData : DropsJson)
-		{
-			if(Slot >= MAX_DROPPED_FROM_MOBS)
-				break;
-
-			const int ItemID = DropData.value("item_id", 0);
-			if(ItemID <= 0)
-				continue;
-
-			MobInfo.m_aDropItem[Slot] = ItemID;
-			MobInfo.m_aValueItem[Slot] = maximum(1, DropData.value("count", 1));
-			MobInfo.m_aRandomItem[Slot] = maximum(0.0f, DropData.value("chance", 0.0f));
-			++Slot;
-		}
-	}
-
-	void DestroyScenarioMob(int ClientID, bool KillCharacter) const
-	{
-		auto* pPlayer = GS()->GetPlayer(ClientID);
-		if(!pPlayer)
-			return;
-
-		// forbid a respawn before the character is killed, otherwise the bot comes back
-		pPlayer->m_WantSpawn = false;
-		if(KillCharacter && pPlayer->GetCharacter() && pPlayer->GetCharacter()->IsAlive())
-			pPlayer->KillCharacter(WEAPON_WORLD);
-		pPlayer->m_WantSpawn = false;
-		pPlayer->MarkForDestroy();
-	}
+	std::map<int, int> m_AllSpawnedBotIds {};
+	ScenarioMobSpawn m_Spawn;
 
 	template<typename... Args>
 	void BroadcastObjective(const char* pFormat, const Args&... args) const
@@ -376,7 +297,7 @@ class ScenarioDefeatMobsComponent final : public TimedObjectiveComponent, public
 	void Reset()
 	{
 		m_KillsMade = 0;
-		m_TargetTick = Deadline(Server()->Tick(), Server()->TickSpeed(), m_Duration);
+		m_TargetTick = Server() ? Deadline(Server()->Tick(), Server()->TickSpeed(), m_Duration) : 0;
 		m_SpawnedBotIds.clear();
 		m_AllSpawnedBotIds.clear();
 	}
@@ -395,69 +316,17 @@ class ScenarioDefeatMobsComponent final : public TimedObjectiveComponent, public
 		std::erase_if(m_SpawnedBotIds, [this](int ClientID)
 		{
 			const auto* pPlayer = GS()->GetPlayer(ClientID);
-			return !pPlayer || !pPlayer->IsBot()
-				|| static_cast<const CPlayerBot*>(pPlayer)->GetBotType() != TYPE_BOT_MOB;
+			return !pPlayer || pPlayer->IsMarkedForDestroy() || !pPlayer->IsBot()
+				|| static_cast<const CPlayerBot*>(pPlayer)->GetBotType() != TYPE_BOT_MOB
+				|| static_cast<const CPlayerBot*>(pPlayer)->GetBotMobID() != m_AllSpawnedBotIds.at(ClientID);
 		});
 	}
 
-	void SpawnMobs(const std::vector<CPlayer*>& vpPlayers)
-	{
-		const bool IsGroup = Scenario()->IsGroupScenario();
-		for(const auto& MobData : m_MobsData)
-		{
-			const int BotID = MobData.value("bot_id", (int)NOPE);
-			if(!DataBotInfo::IsDataBotValid(BotID))
-				continue;
-
-			const int SpawnMobID = ms_NextReservedMobID.fetch_sub(1);
-			MobBotInfo MobInfo {};
-			MobInfo.m_BotID = BotID;
-			MobInfo.m_Level = MobData.value("level", 1);
-			MobInfo.m_Power = Balance::Get().CalculateScenarioMobPower(vpPlayers, MobData.value("power", 1), IsGroup);
-			MobInfo.m_Boss = MobData.value("boss", false);
-			MobInfo.m_Position = m_Position;
-			MobInfo.m_Radius = m_Radius;
-			MobInfo.m_LimitMoving = true;
-			MobInfo.m_ActiveRadius = m_ActiveRadius;
-			MobInfo.m_WanderRadius = m_WanderRadius;
-			MobInfo.m_WorldID = GS()->GetWorldID();
-
-			ApplyBehaviors(MobInfo, MobData);
-			ApplyDebuffs(MobInfo, MobData);
-			ApplyDrops(MobInfo, MobData);
-
-			for(int i = 0, Count = MobData.value("count", 1); i < Count; ++i)
-			{
-				auto* pPlayerBot = GS()->CreateBot(TYPE_BOT_MOB, MobInfo.m_BotID, SpawnMobID);
-				if(!pPlayerBot)
-					continue;
-
-				pPlayerBot->InitBotMobInfo(MobInfo);
-				m_SpawnedBotIds.insert(pPlayerBot->GetCID());
-				m_AllSpawnedBotIds.insert(pPlayerBot->GetCID());
-			}
-		}
-
-		if(m_Mode == EMode::Wave && m_TargetKills <= 0)
-			m_TargetKills = static_cast<int>(m_SpawnedBotIds.size());
-	}
-
 public:
-	explicit ScenarioDefeatMobsComponent(const nlohmann::json& j)
+	explicit ScenarioDefeatMobsComponent(const nlohmann::json& j) : m_Spawn(j)
 	{
 		InitObjectiveFields(j);
 		m_Mode = ParseMode(j.value("mode", ""));
-		m_Radius = j.value("radius", 800.f);
-
-		// active radius: field of view in which the scenario mobs are active
-		const float ConfigActiveRadius = static_cast<float>(g_Config.m_SvMapDistanceActveBot);
-		m_ActiveRadius = j.value("activeradius", ConfigActiveRadius);
-		m_ActiveRadius = m_ActiveRadius > 1.f ? m_ActiveRadius : ConfigActiveRadius;
-
-		// wander radius: max distance from the spawn point, 0 disables the teleport back
-		m_WanderRadius = j.value("wanderradius", 0.f);
-		m_Position = j.value("position", vec2 {});
-		m_MobsData = j.value("mobs", nlohmann::json::array());
 		m_TargetKills = j.value("kill_target", (int)NOPE);
 		m_Duration = j.value("duration", 0);
 		m_ListenerScope.Init(this, IEventListener::CharacterDeath);
@@ -471,18 +340,25 @@ private:
 	{
 		m_ListenerScope.Register();
 		Reset();
-		SpawnMobs(GetPlayers());
+		m_Spawn.SpawnMobs(*Scenario(), [this](const CPlayerBot& Bot)
+		{
+			m_SpawnedBotIds.insert(Bot.GetCID());
+			m_AllSpawnedBotIds.emplace(Bot.GetCID(), Bot.GetBotMobID());
+		});
+		if(m_Mode == EMode::Wave && m_TargetKills <= 0)
+			m_TargetKills = static_cast<int>(m_SpawnedBotIds.size());
 	}
 
 	void OnCharacterDeath(CPlayer* pVictim, CPlayer* pKiller, int Weapon) override
 	{
-		if(!pVictim || !m_SpawnedBotIds.contains(pVictim->GetCID()))
+		if(!pVictim || !m_SpawnedBotIds.contains(pVictim->GetCID()) ||
+			Scenario()->FindScenarioMob(pVictim->GetCID(), m_AllSpawnedBotIds.at(pVictim->GetCID())) != pVictim)
 			return;
 
 		if(m_Mode == EMode::Annihilation)
 		{
 			m_SpawnedBotIds.erase(pVictim->GetCID());
-			DestroyScenarioMob(pVictim->GetCID(), false);
+			Scenario()->DespawnScenarioMob(pVictim->GetCID(), m_AllSpawnedBotIds.at(pVictim->GetCID()), false);
 			return;
 		}
 
@@ -516,11 +392,11 @@ private:
 
 			case EMode::Survival:
 			{
-				const auto TimeLeft = (m_TargetTick - Server()->Tick()) / Server()->TickSpeed();
+				const auto TimeLeft = Server() ? (m_TargetTick - Server()->Tick()) / Server()->TickSpeed() : 0;
 				if(ShouldBroadcast && TimeLeft >= 0)
 					BroadcastObjective("Objective: Survive! Time left: {}s", TimeLeft);
 
-				ShouldFinish = Server()->Tick() >= m_TargetTick;
+				ShouldFinish = !Server() || Server()->Tick() >= m_TargetTick;
 				break;
 			}
 		}
@@ -532,8 +408,11 @@ private:
 	void OnEndImpl() override
 	{
 		m_ListenerScope.Unregister();
-		for(const int ClientID : m_AllSpawnedBotIds)
-			DestroyScenarioMob(ClientID, true);
+		if(!m_Spawn.IsTagged())
+		{
+			for(const auto& [ClientID, MobID] : m_AllSpawnedBotIds)
+				Scenario()->DespawnScenarioMob(ClientID, MobID, true);
+		}
 
 		m_SpawnedBotIds.clear();
 		m_AllSpawnedBotIds.clear();

@@ -40,7 +40,7 @@
 #include "core/scenarios/managers/scenario_world_manager.h"
 #include <generated/server_data.h>
 
-CGS::CGS()
+CGS::CGS() : m_WorldID(0)
 {
 	m_pEntityManager = new CEntityManager(this);
 	m_pMmoController = new CMmoController(this);
