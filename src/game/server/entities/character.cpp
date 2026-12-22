@@ -652,12 +652,20 @@ void CCharacter::SetEmote(int Emote, int Sec, bool SendEmoticon)
 
 void CCharacter::OnPredictedInput(CNetObj_PlayerInput* pNewInput)
 {
+	CNetObj_PlayerInput NewInput = *pNewInput;
+	if(m_Core.m_MovingDisabled)
+	{
+		NewInput.m_Direction = 0;
+		NewInput.m_Jump = 0;
+		NewInput.m_Hook = 0;
+	}
+
 	// check for changes
-	if(mem_comp(&m_Input, pNewInput, sizeof(CNetObj_PlayerInput)) != 0)
+	if(mem_comp(&m_Input, &NewInput, sizeof(CNetObj_PlayerInput)) != 0)
 		m_LastAction = Server()->Tick();
 
 	// copy new input
-	mem_copy(&m_Input, pNewInput, sizeof(m_Input));
+	mem_copy(&m_Input, &NewInput, sizeof(m_Input));
 
 	// it is not allowed to aim in the center
 	if(m_Input.m_TargetX == 0 && m_Input.m_TargetY == 0)
@@ -1628,6 +1636,18 @@ void CCharacter::MovingDisable(bool State)
 	{
 		m_Core.m_Vel = {};
 		ResetHook();
+		const auto ClearMovementInput = [](CNetObj_PlayerInput& Input)
+		{
+			Input.m_Direction = 0;
+			Input.m_Jump = 0;
+			Input.m_Hook = 0;
+		};
+		ClearMovementInput(m_Input);
+		ClearMovementInput(m_LatestInput);
+		ClearMovementInput(m_LatestPrevInput);
+		ClearMovementInput(m_Core.m_Input);
+		m_Core.m_Direction = 0;
+		m_ReckoningTick = 0;
 	}
 	m_Core.m_MovingDisabled = State;
 }
@@ -1636,26 +1656,26 @@ void CCharacter::HandleIndependentTuning()
 {
 	CTuningParams* pTuningParams = &m_pPlayer->m_NextTuningParams;
 
-	// freeze moving
-	if(m_Core.m_MovingDisabled)
-	{
-		pTuningParams->m_GroundFriction = 1.0f;
-		pTuningParams->m_GroundControlSpeed = 0.0f;
-		pTuningParams->m_GroundControlAccel = 0.0f;
-		pTuningParams->m_GroundJumpImpulse = 0.0f;
-		pTuningParams->m_AirFriction = 1.0f;
-		pTuningParams->m_AirControlSpeed = 0.0f;
-		pTuningParams->m_AirControlAccel = 0.0f;
-		pTuningParams->m_AirJumpImpulse = 0.0f;
-		pTuningParams->m_HookLength = 0.0f;
-		pTuningParams->m_HookDragAccel = 0.f;
-	}
-
 	// handle water
 	HandleWater(pTuningParams);
 
 	// potions and buffs are different
 	HandleBuff(pTuningParams);
+
+	// freeze moving
+	if(m_Core.m_MovingDisabled)
+	{
+		pTuningParams->m_GroundFriction = 0.0f;
+		pTuningParams->m_GroundControlSpeed = 0.0f;
+		pTuningParams->m_GroundControlAccel = 0.0f;
+		pTuningParams->m_GroundJumpImpulse = 0.0f;
+		pTuningParams->m_AirFriction = 0.0f;
+		pTuningParams->m_AirControlSpeed = 0.0f;
+		pTuningParams->m_AirControlAccel = 0.0f;
+		pTuningParams->m_AirJumpImpulse = 0.0f;
+		pTuningParams->m_HookLength = 0.0f;
+		pTuningParams->m_HookDragAccel = 0.0f;
+	}
 }
 
 void CCharacter::HandleBuff(CTuningParams* TuningParams)
