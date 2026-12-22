@@ -8,6 +8,7 @@
 #include <game/server/gamecontext.h>
 #include <game/server/player.h>
 
+#include <optional>
 #include <set>
 #include <string>
 
@@ -558,7 +559,9 @@ private:
  *   `label` — chat text the participant types (or the 1-based number),
  *   `variable` — variable the option's `value` is stored into,
  *   `value` — integer stored into the variable,
- *   `step_id` — step to jump to when this option is picked.
+ *   `step_id` — step to jump to when this option is picked,
+ *   `when` — optional expression evaluated once per visit. Keep at least one option
+ *   unconditional. Unavailable options retain their numbers but cannot be selected.
  * @param entire_group (bool): false (default) — the first participant to type an option
  *   picks it; true — every participant has to type the same option.
  * @param hidden (bool): do not show the options in the broadcast (default false).
@@ -576,6 +579,8 @@ class ScenarioChoiceComponent final : public TimedObjectiveComponent, public IEv
 		std::string m_Variable;
 		int m_Value {};
 		StepId m_StepId {};
+		std::optional<CScenarioExpr> m_When;
+		bool m_Available {};
 	};
 	std::vector<Option> m_vOptions;
 	bool m_Hidden {};
@@ -594,6 +599,7 @@ public:
 		const auto Options = j.find("options");
 		if(Options == j.end() || !Options->is_array())
 			throw std::invalid_argument("options must be an array");
+		bool HasUnconditional = false;
 		for(const auto& OptionJson : *Options)
 		{
 			if(!OptionJson.is_object())
@@ -605,10 +611,23 @@ public:
 			Option.m_StepId = OptionJson.value("step_id", StepId {});
 			if(Option.m_Label.empty() || Option.m_Variable.empty() || Option.m_StepId.empty())
 				throw std::invalid_argument("each choice option needs label, variable and step_id");
+			const std::string When = OptionJson.value("when", "");
+			if(When.empty())
+				HasUnconditional = true;
+			else
+			{
+				std::string Error;
+				Option.m_When = CScenarioExpr::Parse(When, &Error);
+				if(!Option.m_When)
+					throw std::invalid_argument("choice option when: " + Error);
+			}
 			m_vOptions.push_back(std::move(Option));
 		}
 		if(m_vOptions.size() < 2 || m_vOptions.size() > 4)
 			throw std::invalid_argument("choice needs between 2 and 4 options");
+
+		if(!HasUnconditional)
+			throw std::invalid_argument("choice needs an unconditional option");
 
 		m_ListenerScope.Init(this, IEventListener::PlayerChat);
 	}
@@ -619,6 +638,8 @@ private:
 	{
 		for(size_t i = 0; i < m_vOptions.size(); ++i)
 		{
+			if(!m_vOptions[i].m_Available)
+				continue;
 			if(Message == std::to_string(i + 1) || Message == m_vOptions[i].m_Label)
 				return static_cast<int>(i);
 		}
@@ -627,6 +648,8 @@ private:
 
 	void StartObjective() override
 	{
+		for(auto& Item : m_vOptions)
+			Item.m_Available = !Item.m_When || Item.m_When->Eval(*Scenario()) != 0;
 		m_vTyped.assign(m_vOptions.size(), {});
 		m_ListenerScope.Register();
 	}
@@ -639,7 +662,9 @@ private:
 		std::string Options;
 		for(size_t i = 0; i < m_vOptions.size(); ++i)
 		{
-			if(i)
+			if(!m_vOptions[i].m_Available)
+				continue;
+			if(!Options.empty())
 				Options.append(" / ");
 			Options.append(std::to_string(i + 1));
 			Options.append(") ");
