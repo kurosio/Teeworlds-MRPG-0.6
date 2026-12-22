@@ -474,6 +474,55 @@ private:
 	void OnStartImpl() override { FinishVariableBranch(); }
 };
 
+//! Both chat objectives collect replies per answer for the current visit.
+class ChatObjectiveComponent : public TimedObjectiveComponent, public IEventListener
+{
+	ScopedEventListener m_ListenerScope {};
+	bool m_Hidden;
+
+protected:
+	ChatObjectiveComponent(const nlohmann::json& j, bool HiddenDefault)
+		: m_Hidden(j.value("hidden", HiddenDefault))
+	{
+		InitObjectiveFields(j);
+		m_ListenerScope.Init(this, IEventListener::PlayerChat);
+	}
+
+	bool RecordReply(std::set<int>& Replies, int ClientId)
+	{
+		Replies.insert(ClientId);
+		return MatchesParticipants([&Replies](CPlayer* pPlayer) { return Replies.contains(pPlayer->GetCID()); });
+	}
+
+private:
+	virtual void ResetReplies() = 0;
+	virtual void ShowPrompt() = 0;
+	virtual void HandleReply(int ClientId, std::string_view Message) = 0;
+
+	void StartObjective() final
+	{
+		ResetReplies();
+		m_ListenerScope.Register();
+	}
+
+	void TickObjective() final
+	{
+		if(!m_Hidden && Scenario()->IsSecondBoundary())
+			ShowPrompt();
+	}
+
+	void OnPlayerChat(CPlayer* pFrom, const char* pMessage) final
+	{
+		if(pFrom && pMessage && Scenario()->IsParticipant(pFrom->GetCID()))
+			HandleReply(pFrom->GetCID(), pMessage);
+	}
+
+	void OnEndImpl() final
+	{
+		m_ListenerScope.Unregister();
+	}
+};
+
 /**
  * @class ScenarioUseChatComponent
  * @brief A component that requires players to write a specific message in chat.
@@ -486,38 +535,30 @@ private:
  * @param hidden (bool): do not show the objective in the broadcast (default true).
  * @param entire_group (bool): one participant or all of them.
  */
-class ScenarioUseChatComponent final : public TimedObjectiveComponent, public IEventListener
+class ScenarioUseChatComponent final : public ChatObjectiveComponent
 {
-	ScopedEventListener m_ListenerScope {};
 	std::string m_ChatCode {};
-	bool m_Hidden {};
 	//! Participants that already wrote the code; only `entire_group` needs more than the first one.
 	std::set<int> m_vWritten {};
 
 public:
 	explicit ScenarioUseChatComponent(const nlohmann::json& j)
+		: ChatObjectiveComponent(j, true)
 	{
-		InitObjectiveFields(j);
 		m_ChatCode = j.value("code", "");
-		m_Hidden = j.value("hidden", true);
-		m_ListenerScope.Init(this, IEventListener::PlayerChat);
 	}
 
 	//! JSON `type` of this component in a scenario blueprint.
 	static constexpr std::string_view Name = "use_chat_code";
 
 private:
-	void StartObjective() override
+	void ResetReplies() override
 	{
 		m_vWritten.clear();
-		m_ListenerScope.Register();
 	}
 
-	void TickObjective() override
+	void ShowPrompt() override
 	{
-		if(m_Hidden || !Scenario()->IsSecondBoundary())
-			return;
-
 		if(m_EntireGroup)
 		{
 			const auto Participants = GetParticipants();
@@ -528,25 +569,10 @@ private:
 			BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "Type '{}' in chat.", m_ChatCode);
 	}
 
-	void OnPlayerChat(CPlayer* pFrom, const char* pMessage) override
+	void HandleReply(int ClientId, std::string_view Message) override
 	{
-		if(!pFrom || std::string_view(pMessage) != m_ChatCode)
-			return;
-
-		// the author has to be a participant: no player list is built for that check
-		if(!Scenario()->IsParticipant(pFrom->GetCID()))
-			return;
-
-		m_vWritten.insert(pFrom->GetCID());
-
-		// one writer is enough, or everybody has to write it (entire_group)
-		if(MatchesParticipants([this](CPlayer* pPlayer) { return m_vWritten.contains(pPlayer->GetCID()); }))
+		if(Message == m_ChatCode && RecordReply(m_vWritten, ClientId))
 			FinishObjective();
-	}
-
-	void OnEndImpl() override
-	{
-		m_ListenerScope.Unregister();
 	}
 };
 
@@ -575,9 +601,8 @@ private:
  * A `check` component in the same step (sequential mode) gates the choice: the step only
  * reaches the choice once the check passes.
  */
-class ScenarioChoiceComponent final : public TimedObjectiveComponent, public IEventListener
+class ScenarioChoiceComponent final : public ChatObjectiveComponent
 {
-	ScopedEventListener m_ListenerScope {};
 	struct Option
 	{
 		std::string m_Label;
@@ -588,7 +613,6 @@ class ScenarioChoiceComponent final : public TimedObjectiveComponent, public IEv
 		bool m_Available {};
 	};
 	std::vector<Option> m_vOptions;
-	bool m_Hidden {};
 	//! Participants that typed each option; only `entire_group` needs more than the first one.
 	std::vector<std::set<int>> m_vTyped;
 
@@ -597,10 +621,8 @@ public:
 	static constexpr std::string_view Name = "choice";
 
 	explicit ScenarioChoiceComponent(const nlohmann::json& j)
+		: ChatObjectiveComponent(j, false)
 	{
-		InitObjectiveFields(j);
-		m_Hidden = j.value("hidden", false);
-
 		const auto Options = j.find("options");
 		if(Options == j.end() || !Options->is_array())
 			throw std::invalid_argument("options must be an array");
@@ -633,8 +655,6 @@ public:
 
 		if(!HasUnconditional)
 			throw std::invalid_argument("choice needs an unconditional option");
-
-		m_ListenerScope.Init(this, IEventListener::PlayerChat);
 	}
 
 private:
@@ -651,19 +671,15 @@ private:
 		return -1;
 	}
 
-	void StartObjective() override
+	void ResetReplies() override
 	{
 		for(auto& Item : m_vOptions)
 			Item.m_Available = !Item.m_When || Item.m_When->Eval(*Scenario()) != 0;
 		m_vTyped.assign(m_vOptions.size(), {});
-		m_ListenerScope.Register();
 	}
 
-	void TickObjective() override
+	void ShowPrompt() override
 	{
-		if(m_Hidden || !Scenario()->IsSecondBoundary())
-			return;
-
 		std::string Options;
 		for(size_t i = 0; i < m_vOptions.size(); ++i)
 		{
@@ -678,27 +694,14 @@ private:
 		BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "Choose: %s", Options.c_str());
 	}
 
-	void OnPlayerChat(CPlayer* pFrom, const char* pMessage) override
+	void HandleReply(int ClientId, std::string_view Message) override
 	{
-		if(!pFrom || !Scenario()->IsParticipant(pFrom->GetCID()))
-			return;
-
-		const int Index = OptionIndexFor(pMessage ? pMessage : "");
-		if(Index < 0)
-			return;
-
-		m_vTyped[Index].insert(pFrom->GetCID());
-		// one picker is enough, or every participant has to type the same option
-		if(!MatchesParticipants([this, Index](CPlayer* pPlayer) { return m_vTyped[Index].contains(pPlayer->GetCID()); }))
+		const int Index = OptionIndexFor(Message);
+		if(Index < 0 || !RecordReply(m_vTyped[Index], ClientId))
 			return;
 
 		Scenario()->SetVariable(m_vOptions[Index].m_Variable, m_vOptions[Index].m_Value);
 		FinishBranch(m_vOptions[Index].m_StepId);
-	}
-
-	void OnEndImpl() override
-	{
-		m_ListenerScope.Unregister();
 	}
 };
 
