@@ -670,12 +670,50 @@ private:
 
 class ScenarioMobCondition final : public ConditionBranchComponent
 {
+	enum class ECondition
+	{
+		AllDead,
+		AnyAlive,
+		HpBelow,
+		HpAbove,
+		NotSpawned,
+	};
+
 	std::string m_Tag;
-	std::optional<int> m_HpBelow;
+	ECondition m_Condition { ECondition::AllDead };
+	int m_HpThreshold {};
+
+	//! Reads the condition fields; exactly one of them has to be present.
+	static ECondition ParseCondition(const nlohmann::json& j)
+	{
+		const bool AllDead = j.value("all_dead", false);
+		const bool AnyAlive = j.value("any_alive", false);
+		const bool NotSpawned = j.value("not_spawned", false);
+		const bool HasHpBelow = j.contains("hp_below_percent");
+		const bool HasHpAbove = j.contains("hp_above_percent");
+
+		const int Count = int(AllDead) + int(AnyAlive) + int(NotSpawned) + int(HasHpBelow) + int(HasHpAbove);
+		if(Count != 1)
+			throw std::invalid_argument("choose exactly one condition: all_dead, any_alive, not_spawned, hp_below_percent or hp_above_percent");
+
+		if(AllDead)
+			return ECondition::AllDead;
+		if(AnyAlive)
+			return ECondition::AnyAlive;
+		if(NotSpawned)
+			return ECondition::NotSpawned;
+		return HasHpBelow ? ECondition::HpBelow : ECondition::HpAbove;
+	}
 
 public:
 	static constexpr std::string_view Name = "mob_condition";
 
+	/**
+	 * @brief A step gate that waits for one condition of a tagged mob group.
+	 *
+	 * Exactly one condition is required: `all_dead`, `any_alive`, `not_spawned`,
+	 * `hp_below_percent` or `hp_above_percent` (0..100).
+	 */
 	explicit ScenarioMobCondition(const nlohmann::json& j)
 		: m_Tag(j.value("tag", ""))
 	{
@@ -683,26 +721,33 @@ public:
 		InitBranchFields(j);
 		if(m_Tag.empty())
 			throw std::invalid_argument("tag is required");
-		if(j.contains("hp_below_percent"))
-		{
-			const int Percent = VariableValue(j, "hp_below_percent");
-			if(Percent < 0 || Percent > 100)
-				throw std::invalid_argument("hp_below_percent must be between 0 and 100");
-			m_HpBelow = Percent;
-		}
-		if(j.value("all_dead", false) == m_HpBelow.has_value())
-			throw std::invalid_argument("choose hp_below_percent or all_dead");
+		m_Condition = ParseCondition(j);
+		if(m_Condition == ECondition::HpBelow)
+			m_HpThreshold = VariableValue(j, "hp_below_percent");
+		else if(m_Condition == ECondition::HpAbove)
+			m_HpThreshold = VariableValue(j, "hp_above_percent");
+		if((m_Condition == ECondition::HpBelow || m_Condition == ECondition::HpAbove) &&
+			(m_HpThreshold < 0 || m_HpThreshold > 100))
+			throw std::invalid_argument("hp percent must be between 0 and 100");
 	}
 
 private:
 	bool ChainImmediateBranch() const override { return true; }
-	// Same reading as the formulas `@tag == 0` and `hp(@tag) < N`: a group that never spawned
-	// is neither dead nor wounded, a group killed outright counts as 0 % health.
+	// Same reading as the formulas `@tag == 0`, `@tag > 0`, `hp(@tag) < N` and `hp(@tag) >= N`:
+	// a group that never spawned is neither dead nor wounded (its health reads 100), a group
+	// killed outright counts as 0 % health. The hp_above check also waits for the spawn, so a
+	// group that is not there yet never satisfies it outright.
 	bool EvaluateCondition(const ScenarioParticipants&) const override
 	{
-		if(!m_HpBelow)
-			return Scenario()->WasTagSpawned(m_Tag) && Scenario()->TagAlive(m_Tag) == 0;
-		return Scenario()->TagHealth(m_Tag) < *m_HpBelow;
+		switch(m_Condition)
+		{
+			case ECondition::AllDead: return Scenario()->WasTagSpawned(m_Tag) && Scenario()->TagAlive(m_Tag) == 0;
+			case ECondition::AnyAlive: return Scenario()->WasTagSpawned(m_Tag) && Scenario()->TagAlive(m_Tag) > 0;
+			case ECondition::NotSpawned: return !Scenario()->WasTagSpawned(m_Tag);
+			case ECondition::HpBelow: return Scenario()->TagHealth(m_Tag) < m_HpThreshold;
+			case ECondition::HpAbove: return Scenario()->WasTagSpawned(m_Tag) && Scenario()->TagHealth(m_Tag) >= m_HpThreshold;
+		}
+		return false;
 	}
 	void OnActiveImpl() override { TickBranch({}); }
 };
