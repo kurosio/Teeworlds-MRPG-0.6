@@ -289,13 +289,6 @@ class ScenarioDefeatMobsComponent final : public TimedObjectiveComponent, public
 	std::map<int, int> m_SpawnedBotIds {};
 	ScenarioMobSpawn m_Spawn;
 
-	void Reset()
-	{
-		m_KillsMade = 0;
-		m_TargetTick = Server() ? Deadline(Server()->Tick(), Server()->TickSpeed(), m_Duration) : 0;
-		m_SpawnedBotIds.clear();
-	}
-
 	/**
 	 * @brief Drops the mobs that no longer exist from the kill count.
 	 *
@@ -330,8 +323,16 @@ public:
 private:
 	void StartObjective() override
 	{
+		if(m_Mode == EMode::Survival)
+		{
+			m_TargetTick = Server() ? Deadline(Server()->Tick(), Server()->TickSpeed(), m_Duration) : 0;
+			m_Spawn.SpawnMobs(*Scenario());
+			return;
+		}
+
 		m_ListenerScope.Register();
-		Reset();
+		m_SpawnedBotIds.clear();
+		m_KillsMade = 0;
 		m_TargetKills = m_KillTarget;
 		m_Spawn.SpawnMobs(*Scenario(), [this](const CPlayerBot& Bot)
 		{
@@ -363,9 +364,8 @@ private:
 
 	void TickObjective() override
 	{
-		// the kill count has to follow the world: a mob that vanished is not a mob to kill
-		PruneVanishedMobs();
-
+		if(m_Mode != EMode::Survival)
+			PruneVanishedMobs();
 		const bool ShouldBroadcast = Scenario()->IsSecondBoundary();
 		bool ShouldFinish = false;
 

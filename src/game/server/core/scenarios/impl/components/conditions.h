@@ -843,32 +843,48 @@ class ScenarioMobCondition final : public ConditionBranchComponent
 
 	std::string m_Tag;
 	ECondition m_Condition { ECondition::AllDead };
-	int m_HpThreshold {};
-	int m_AliveThreshold {};
+	int m_Threshold {};
 
-	//! Reads the condition fields; exactly one of them has to be present.
-	static ECondition ParseCondition(const nlohmann::json& j)
+	void ParseCondition(const nlohmann::json& j)
 	{
-		const bool AllDead = j.value("all_dead", false);
-		const bool AnyAlive = j.value("any_alive", false);
-		const bool NotSpawned = j.value("not_spawned", false);
-		const bool HasHpBelow = j.contains("hp_below_percent");
-		const bool HasHpAbove = j.contains("hp_above_percent");
-		const bool HasCountBelow = j.contains("count_alive_below");
+		struct Condition
+		{
+			const char* m_pKey;
+			ECondition m_Type;
+			bool m_Numeric;
+		};
+		static constexpr Condition Conditions[] = {
+			{"all_dead", ECondition::AllDead, false},
+			{"any_alive", ECondition::AnyAlive, false},
+			{"not_spawned", ECondition::NotSpawned, false},
+			{"hp_below_percent", ECondition::HpBelow, true},
+			{"hp_above_percent", ECondition::HpAbove, true},
+			{"count_alive_below", ECondition::CountAliveBelow, true},
+		};
 
-		const int Count = int(AllDead) + int(AnyAlive) + int(NotSpawned) + int(HasHpBelow) + int(HasHpAbove) + int(HasCountBelow);
-		if(Count != 1)
-			throw std::invalid_argument("choose exactly one condition: all_dead, any_alive, not_spawned, hp_below_percent, hp_above_percent or count_alive_below");
+		const Condition* pSelected = nullptr;
+		for(const auto& Entry : Conditions)
+		{
+			if(!(Entry.m_Numeric ? j.contains(Entry.m_pKey) : j.value(Entry.m_pKey, false)))
+				continue;
+			if(pSelected)
+				throw std::invalid_argument("choose exactly one mob condition");
+			pSelected = &Entry;
+		}
+		if(!pSelected)
+			throw std::invalid_argument("choose exactly one mob condition");
 
-		if(AllDead)
-			return ECondition::AllDead;
-		if(AnyAlive)
-			return ECondition::AnyAlive;
-		if(NotSpawned)
-			return ECondition::NotSpawned;
-		if(HasCountBelow)
-			return ECondition::CountAliveBelow;
-		return HasHpBelow ? ECondition::HpBelow : ECondition::HpAbove;
+		m_Condition = pSelected->m_Type;
+		if(!pSelected->m_Numeric)
+			return;
+		m_Threshold = VariableValue(j, pSelected->m_pKey);
+		if(m_Condition == ECondition::CountAliveBelow)
+		{
+			if(m_Threshold < 1)
+				throw std::invalid_argument("count_alive_below must be at least 1");
+		}
+		else if(m_Threshold < 0 || m_Threshold > 100)
+			throw std::invalid_argument("hp percent must be between 0 and 100");
 	}
 
 public:
@@ -888,18 +904,7 @@ public:
 		InitBranchFields(j);
 		if(m_Tag.empty())
 			throw std::invalid_argument("tag is required");
-		m_Condition = ParseCondition(j);
-		if(m_Condition == ECondition::HpBelow)
-			m_HpThreshold = VariableValue(j, "hp_below_percent");
-		else if(m_Condition == ECondition::HpAbove)
-			m_HpThreshold = VariableValue(j, "hp_above_percent");
-		else if(m_Condition == ECondition::CountAliveBelow)
-			m_AliveThreshold = VariableValue(j, "count_alive_below");
-		if((m_Condition == ECondition::HpBelow || m_Condition == ECondition::HpAbove) &&
-			(m_HpThreshold < 0 || m_HpThreshold > 100))
-			throw std::invalid_argument("hp percent must be between 0 and 100");
-		if(m_Condition == ECondition::CountAliveBelow && m_AliveThreshold < 1)
-			throw std::invalid_argument("count_alive_below must be at least 1");
+		ParseCondition(j);
 	}
 
 private:
@@ -915,10 +920,10 @@ private:
 			case ECondition::AllDead: return Scenario()->WasTagSpawned(m_Tag) && Scenario()->TagAlive(m_Tag) == 0;
 			case ECondition::AnyAlive: return Scenario()->WasTagSpawned(m_Tag) && Scenario()->TagAlive(m_Tag) > 0;
 			case ECondition::NotSpawned: return !Scenario()->WasTagSpawned(m_Tag);
-			case ECondition::HpBelow: return Scenario()->TagHealth(m_Tag) < m_HpThreshold;
-			case ECondition::HpAbove: return Scenario()->WasTagSpawned(m_Tag) && Scenario()->TagHealth(m_Tag) >= m_HpThreshold;
+			case ECondition::HpBelow: return Scenario()->TagHealth(m_Tag) < m_Threshold;
+			case ECondition::HpAbove: return Scenario()->WasTagSpawned(m_Tag) && Scenario()->TagHealth(m_Tag) >= m_Threshold;
 			// kill-mobs variant: the group spawned and fewer than N mobs are still alive
-			case ECondition::CountAliveBelow: return Scenario()->WasTagSpawned(m_Tag) && Scenario()->TagAlive(m_Tag) < m_AliveThreshold;
+			case ECondition::CountAliveBelow: return Scenario()->WasTagSpawned(m_Tag) && Scenario()->TagAlive(m_Tag) < m_Threshold;
 		}
 		return false;
 	}

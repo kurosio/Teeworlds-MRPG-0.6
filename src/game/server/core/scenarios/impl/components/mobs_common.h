@@ -125,6 +125,10 @@ public:
 		}
 	}
 
+	void SpawnMobs(ScenarioBase& Scenario) const
+	{
+		SpawnMobs(Scenario, [](const CPlayerBot&) {});
+	}
 
 	template<typename F>
 	void SpawnMobs(ScenarioBase& Scenario, F&& OnSpawn) const
