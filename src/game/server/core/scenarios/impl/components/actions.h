@@ -678,7 +678,7 @@ public:
 private:
 	void OnStartImpl() override
 	{
-		m_Spawn.SpawnMobs(*Scenario(), [](const CPlayerBot&) {});
+		m_Spawn.SpawnMobs(*Scenario());
 		Finish();
 	}
 };
