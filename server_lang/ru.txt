@@ -10427,3 +10427,45 @@ Registration is still in progress. Please wait...
 Login is still in progress. Please wait...
 == Авторизация всё ещё выполняется. Пожалуйста, подождите...
 
+Time left: {}s
+== Осталось {} с
+
+Move to the marked area.
+== Доберитесь до отмеченной зоны.
+
+Move to the marked area ({}/{}).
+== Соберитесь в отмеченной зоне ({}/{}).
+
+Type '{}' in chat.
+== Напишите «{}» в чат.
+
+Type '{}' in chat ({}/{}).
+== Напишите «{}» в чат ({}/{}).
+
+Collect {} ({}/{}).
+== Соберите {} ({}/{}).
+
+Destroy the targets ({}/{}). Hits {}/{}.
+== Уничтожьте мишени ({}/{}). Попадания {}/{}.
+
+Defeat the remaining enemies ({} left).
+== Победите оставшихся противников (осталось {}).
+
+Defeat the wave ({}/{}).
+== Отбейте волну ({}/{}).
+
+Survive for {} more seconds.
+== Продержитесь ещё {} с.
+
+Activating Point
+== Захват точки
+
+Capture interrupted. Return to the marked point.
+== Захват прерван. Вернитесь к отмеченной точке.
+
+Gather at the marked point.
+== Соберитесь у отмеченной точки.
+
+Reach the marked point.
+== Доберитесь до отмеченной точки.
+

@@ -229,6 +229,12 @@ const ScenarioStep* ScenarioBase::GetCurrentStep() const
 	return it == m_mSteps.end() ? nullptr : &it->second;
 }
 
+std::string ScenarioBase::ExpandCurrentObjective()
+{
+	const auto* pStep = GetCurrentStep();
+	return pStep ? ExpandVariables(pStep->GetMessage()) : std::string {};
+}
+
 ScenarioStep& ScenarioBase::AddStep(StepId ID, std::string Message, int DelayTicks)
 {
 	// insert_or_assign would need a default-constructible step; try_emplace keeps the

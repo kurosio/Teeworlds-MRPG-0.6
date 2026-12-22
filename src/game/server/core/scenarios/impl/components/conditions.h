@@ -357,12 +357,18 @@ class ScenarioMovementConditionComponent final : public ConditionBranchComponent
 	//! "1 of 3 in the zone" line; the time left is appended by the gate base.
 	void AnnounceProgress(const ScenarioParticipants& Participants) const
 	{
+		if(!m_EntireGroup)
+		{
+			BroadcastObjective("Move to the marked area.");
+			return;
+		}
+
 		const int InZone = Participants.CountIf([this](CPlayer* pPlayer)
 		{
-			return IsCharacterNear(pPlayer, m_Position, ENTIRE_GROUP_RADIUS);
+			return IsCharacterNear(pPlayer, m_Position, GetZoneRadius());
 		});
 
-		BroadcastObjective("Move to the designated area! ({}/{})", InZone, Participants.Count());
+		BroadcastObjective("Move to the marked area ({}/{}).", InZone, Participants.Count());
 	}
 
 public:
@@ -393,14 +399,15 @@ private:
 		if(Participants.Empty())
 			return;
 
+		if(TickBranch(Participants))
+			return;
+
 		// the marker and the progress text are cosmetic, one update per half second is enough
 		if(Scenario()->IsHalfSecondBoundary())
 			GS()->CreateHammerHit(m_Position, Scenario()->GetClientsMask());
 
-		if(m_EntireGroup && Scenario()->IsSecondBoundary())
+		if(Scenario()->IsSecondBoundary())
 			AnnounceProgress(Participants);
-
-		TickBranch(Participants);
 	}
 };
 
@@ -505,7 +512,14 @@ private:
 		if(m_Hidden || !Scenario()->IsSecondBoundary())
 			return;
 
-		BroadcastToParticipants(BroadcastPriority::GameAlert, "Objective: Write in the chat '{}'", m_ChatCode);
+		if(m_EntireGroup)
+		{
+			const auto Participants = GetParticipants();
+			const auto Written = Participants.CountIf([this](CPlayer* pPlayer) { return m_vWritten.contains(pPlayer->GetCID()); });
+			BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "Type '{}' in chat ({}/{}).", m_ChatCode, Written, Participants.Count());
+		}
+		else
+			BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "Type '{}' in chat.", m_ChatCode);
 	}
 
 	void OnPlayerChat(CPlayer* pFrom, const char* pMessage) override
@@ -602,13 +616,15 @@ private:
 		// the progress line is cosmetic and per participant, so it runs for everybody at once
 		if(m_ShowProgress && Scenario()->IsSecondBoundary())
 		{
-			ForEachScenarioPlayer([this](CPlayer* pPlayer)
+			const auto Objective = Scenario()->ExpandCurrentObjective();
+			const int SecondsLeft = GetTimeoutSecondsLeft();
+			ForEachScenarioPlayer([this, &Objective, SecondsLeft](CPlayer* pPlayer)
 			{
 				const auto* pItem = pPlayer->GetItem(m_ItemID);
 				if(pItem)
 				{
-					GS()->Broadcast(pPlayer->GetCID(), BroadcastPriority::GameBasicStats, Server()->TickSpeed(),
-						"Objective: to get {} ({} of {}).", pItem->Info()->GetName(), pItem->GetValue(), m_Required);
+					BroadcastObjectiveProgressTo(pPlayer, Objective, SecondsLeft, "Collect {} ({}/{}).",
+						pItem->Info()->GetName(), std::min(pItem->GetValue(), m_Required), m_Required);
 				}
 			});
 		}

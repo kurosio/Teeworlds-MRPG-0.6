@@ -13,7 +13,7 @@ template struct ComponentRegistrar<ScenarioMessageComponent>;
 template struct ComponentRegistrar<ScenarioEmoteComponent>;
 template struct ComponentRegistrar<ScenarioFollowCameraComponent>;
 template struct ComponentRegistrar<ScenarioTeleportComponent>;
-template struct ComponentRegistrar<ScenarioMovingDisableComponent>;
+template struct ComponentRegistrar<ScenarioCharacterRestrictionsComponent>;
 template struct ComponentRegistrar<ScenarioRestoreResourcesComponent>;
 template struct ComponentRegistrar<ScenarioQuestActionComponent>;
 template struct ComponentRegistrar<ScenarioDoorComponent>;

@@ -8,7 +8,7 @@
  * Five headers, organised by *kind* of component — not one file per component:
  *
  *  - base.h        the bases a component derives from (no JSON types)
- *  - actions.h     acts and is done: message, emote, follow_camera, teleport, moving_disable,
+ *  - actions.h     acts and is done: message, emote, follow_camera, teleport, character_restrictions,
  *                  restore_resources, quest_action, door_control, scenario_complete,
  *                  group_set_flags, group_set_lives, group_set_spawn, dungeon_complete
  *  - conditions.h  waits and decides: wait, dynamic_condition, condition_movement,

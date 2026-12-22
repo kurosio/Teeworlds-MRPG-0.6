@@ -242,6 +242,7 @@ public:
 	//! Replaces `${name}` with the variable and any other `${formula}` (`${@wave}`,
 	//! `${hp(@boss)}`, `${${kills} * 10}`) with its value; what does not resolve stays as typed.
 	std::string ExpandVariables(std::string_view Text);
+	std::string ExpandCurrentObjective();
 
 	//! Lives left to the participants; the owning mode spends one per death.
 	int GetLives() const { return m_Lives; }

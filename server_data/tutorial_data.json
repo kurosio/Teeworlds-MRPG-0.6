@@ -292,8 +292,8 @@
           "text": "Let's start by learning double jumps."
         },
         {
-          "type": "moving_disable",
-          "state": true
+          "type": "character_restrictions",
+          "movement_disabled": true
         },
         {
           "type": "follow_camera",
@@ -305,8 +305,8 @@
           "execution_time": 150
         },
         {
-          "type": "moving_disable",
-          "state": false
+          "type": "character_restrictions",
+          "movement_disabled": false
         },
         {
           "type": "condition_movement",
@@ -342,8 +342,8 @@
           "action": "create"
         },
         {
-          "type": "moving_disable",
-          "state": true
+          "type": "character_restrictions",
+          "movement_disabled": true
         },
         {
           "type": "follow_camera",
@@ -355,8 +355,8 @@
           "execution_time": 150
         },
         {
-          "type": "moving_disable",
-          "state": false
+          "type": "character_restrictions",
+          "movement_disabled": false
         },
         {
           "type": "condition_movement",
@@ -449,8 +449,8 @@
       "id": "part_2_5",
       "components": [
         {
-          "type": "moving_disable",
-          "state": true
+          "type": "character_restrictions",
+          "movement_disabled": true
         },
         {
           "type": "follow_camera",
@@ -462,8 +462,8 @@
           "execution_time": 150
         },
         {
-          "type": "moving_disable",
-          "state": false
+          "type": "character_restrictions",
+          "movement_disabled": false
         },
         {
           "type": "condition_movement",
@@ -647,8 +647,8 @@
           "text": "Take them to the house and process them by clicking the appropriate buttons in the voting menu. Click on 'Craft'."
         },
         {
-          "type": "moving_disable",
-          "state": true
+          "type": "character_restrictions",
+          "movement_disabled": true
         },
         {
           "type": "follow_camera",
@@ -660,8 +660,8 @@
           "execution_time": 150
         },
         {
-          "type": "moving_disable",
-          "state": false
+          "type": "character_restrictions",
+          "movement_disabled": false
         },
         {
           "type": "condition_movement",
