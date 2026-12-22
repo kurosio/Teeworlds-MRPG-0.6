@@ -11,6 +11,7 @@
 #include "base.h"
 #include "mobs_common.h"
 
+#include <algorithm>
 #include <random>
 
 /**
@@ -37,15 +38,15 @@
 class ScenarioRandomVariable final : public StepComponent
 {
 	std::string m_Name;
-	int m_Min, m_Max;
+	ScenarioNumberField m_Min, m_Max;
 
 public:
 	static constexpr std::string_view Name = "random_variable";
 	explicit ScenarioRandomVariable(const nlohmann::json& j)
-		: m_Name(VariableName(j, "variable", true)), m_Min(VariableValue(j, "minimum")), m_Max(VariableValue(j, "maximum"))
+		: m_Name(VariableName(j, "variable", true)), m_Min(ParseNumberField(j, "minimum", 0)), m_Max(ParseNumberField(j, "maximum", 0))
 	{
 		InitCommonFields(j);
-		if(m_Min > m_Max)
+		if(std::holds_alternative<int>(m_Min) && std::holds_alternative<int>(m_Max) && std::get<int>(m_Min) > std::get<int>(m_Max))
 			throw std::invalid_argument("minimum > maximum");
 	}
 
@@ -53,7 +54,10 @@ private:
 	void OnStartImpl() override
 	{
 		static thread_local std::mt19937 Generator(static_cast<unsigned>(std::rand()));
-		Scenario()->SetVariable(m_Name, std::uniform_int_distribution<int>(m_Min, m_Max)(Generator));
+		const int Minimum = EvalNumberField(m_Min);
+		const int Maximum = EvalNumberField(m_Max);
+		const auto Bounds = std::minmax(Minimum, Maximum);
+		Scenario()->SetVariable(m_Name, std::uniform_int_distribution<int>(Bounds.first, Bounds.second)(Generator));
 		Finish();
 	}
 };
