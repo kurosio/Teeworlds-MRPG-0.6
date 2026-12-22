@@ -76,8 +76,7 @@ private:
 	void AnnounceObjective() const
 	{
 		const int Total = m_Objective.GetTotal();
-		BroadcastToParticipants(BroadcastPriority::GameAlert,
-			"Objective: shoot the targets. Targets: {}/{} | Hits: {}/{}",
+		BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "Destroy the targets ({}/{}). Hits {}/{}.",
 			Total - m_Objective.GetRemaining(), Total, m_Objective.GetHits(), m_Objective.GetTotalHits());
 	}
 
@@ -101,11 +100,10 @@ private:
 		// brings them into the objective, and the counter line below shows them where it stands
 		m_Objective.SetMask(Scenario()->GetClientsMask());
 
-		if(Scenario()->IsSecondBoundary())
-			AnnounceObjective();
-
 		if(m_Objective.IsCompleted())
 			FinishObjective();
+		else if(Scenario()->IsSecondBoundary())
+			AnnounceObjective();
 	}
 
 	void OnEndImpl() override
@@ -192,9 +190,10 @@ private:
 		GS()->CreatePlayerSpawn(m_Pos, Scenario()->GetClientsMask());
 		if(!m_Chat.empty())
 		{
-			ForEachScenarioPlayer([this](CPlayer* pPlayer)
+			const auto Text = Scenario()->ExpandVariables(m_Chat);
+			ForEachScenarioPlayer([this, &Text](CPlayer* pPlayer)
 			{
-				GS()->Chat(pPlayer->GetCID(), m_Chat.c_str());
+				GS()->Chat(pPlayer->GetCID(), Text.c_str());
 			});
 		}
 
@@ -206,10 +205,11 @@ private:
 		if(m_Broadcast.empty())
 			return;
 
-		ForEachScenarioPlayer([this](CPlayer* pPlayer)
-		{
-			GS()->Broadcast(pPlayer->GetCID(), BroadcastPriority::GameAlert, Server()->TickSpeed(), m_Broadcast.c_str());
-		});
+		const auto Text = Scenario()->ExpandVariables(m_Broadcast);
+		if(m_EntireGroup)
+			BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "{} ({}/{}).", Text, m_InitialDrops - m_Objective.GetRemaining(), m_InitialDrops);
+		else
+			BroadcastObjectiveProgress(ObjectiveSecondsLeft(), Text.c_str());
 	}
 
 	void StartObjective() override
@@ -228,13 +228,11 @@ private:
 			return;
 		}
 
-		if(!m_ObjectiveStarted && !TryStartObjective())
+		const bool Starting = !m_ObjectiveStarted;
+		if(Starting && !TryStartObjective())
 			return;
 
 		m_Objective.RefreshLifetime(Server()->TickSpeed() * g_Config.m_SvDroppedItemLifetime);
-
-		if(Scenario()->IsSecondBoundary())
-			AnnounceObjective();
 
 		// everybody collected, or — for entire_group: false — the first one did
 		const bool Collected = m_EntireGroup
@@ -242,6 +240,8 @@ private:
 			: m_Objective.GetRemaining() < m_InitialDrops;
 		if(Collected)
 			FinishObjective();
+		else if(Starting || Scenario()->IsSecondBoundary())
+			AnnounceObjective();
 	}
 
 	void OnEndImpl() override
@@ -288,12 +288,6 @@ class ScenarioDefeatMobsComponent final : public TimedObjectiveComponent, public
 	int64_t m_TargetTick{};
 	std::map<int, int> m_SpawnedBotIds {};
 	ScenarioMobSpawn m_Spawn;
-
-	template<typename... Args>
-	void BroadcastObjective(const char* pFormat, const Args&... args) const
-	{
-		BroadcastToParticipants(BroadcastPriority::GameWarning, pFormat, args...);
-	}
 
 	void Reset()
 	{
@@ -378,26 +372,22 @@ private:
 		switch(m_Mode)
 		{
 			case EMode::Annihilation:
-				if(ShouldBroadcast)
-					BroadcastObjective("Objective: Defeat all the mobs. Remaining: {} mobs.", m_SpawnedBotIds.size());
-
 				ShouldFinish = m_SpawnedBotIds.empty();
+				if(ShouldBroadcast && !ShouldFinish)
+					BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "Defeat the remaining enemies ({} left).", m_SpawnedBotIds.size());
 				break;
 
 			case EMode::Wave:
-				if(ShouldBroadcast)
-					BroadcastObjective("Objective: Defeat wave mobs '{} of {}'", m_KillsMade, m_TargetKills);
-
 				ShouldFinish = (m_TargetKills <= 0) || (m_KillsMade >= m_TargetKills);
+				if(ShouldBroadcast && !ShouldFinish)
+					BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "Defeat the wave ({}/{}).", m_KillsMade, m_TargetKills);
 				break;
 
 			case EMode::Survival:
 			{
-				const auto TimeLeft = Server() ? (m_TargetTick - Server()->Tick()) / Server()->TickSpeed() : 0;
-				if(ShouldBroadcast && TimeLeft >= 0)
-					BroadcastObjective("Objective: Survive! Time left: {}s", TimeLeft);
-
 				ShouldFinish = !Server() || Server()->Tick() >= m_TargetTick;
+				if(ShouldBroadcast && !ShouldFinish)
+					BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "Survive for {} more seconds.", SecondsUntil(m_TargetTick));
 				break;
 			}
 		}
@@ -438,12 +428,6 @@ class ActivatePointComponent final : public TimedObjectiveComponent
 	int m_ActivationTick{ -1 };
 	std::string m_ActionText {};
 
-	template<typename... Args>
-	void Broadcast(const char* pFormat, const Args&... args) const
-	{
-		BroadcastToParticipants(BroadcastPriority::TitleInformation, pFormat, args...);
-	}
-
 	void AnnounceCaptureProgress() const
 	{
 		const int TickSpeed = Server()->TickSpeed();
@@ -457,7 +441,8 @@ class ActivatePointComponent final : public TimedObjectiveComponent
 		char aTimeFormat[32] {};
 		str_format(aTimeFormat, sizeof(aTimeFormat), "%d.%.2ds", SecLeft, CentiSecLeft);
 		const std::string ProgressBar = mystd::string::progressBar(100, static_cast<int>(Progress), 10, "\u25B0", "\u25B1");
-		Broadcast("{}\n< {~} > {~} - Action", m_ActionText, aTimeFormat, ProgressBar);
+		const auto ActionText = Scenario()->ExpandVariables(m_ActionText);
+		BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "{}\n{~}  {~}", ActionText, aTimeFormat, ProgressBar);
 	}
 
 	bool IsConditionMet(const ScenarioParticipants& Participants) const
@@ -499,8 +484,10 @@ private:
 			if (m_ActivationTick >= 0)
 			{
 				m_ActivationTick = -1;
-				Broadcast("< Capture interrupted! >");
+				BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "Capture interrupted. Return to the marked point.");
 			}
+			else if(Scenario()->IsSecondBoundary())
+				BroadcastObjectiveProgress(ObjectiveSecondsLeft(), m_EntireGroup ? "Gather at the marked point." : "Reach the marked point.");
 
 			return;
 		}
@@ -511,7 +498,8 @@ private:
 			return;
 		}
 
-		if (m_ActivationTick < 0)
+		const bool Starting = m_ActivationTick < 0;
+		if(Starting)
 		{
 			m_ActivationTick = Server()->Tick();
 			m_TargetTick = Deadline(m_ActivationTick, TickSpeed, m_Duration);
@@ -523,7 +511,7 @@ private:
 			return;
 		}
 
-		if(Scenario()->IsTickOf(PROGRESS_UPDATES_PER_SECOND))
+		if(Starting || Scenario()->IsTickOf(PROGRESS_UPDATES_PER_SECOND))
 			AnnounceCaptureProgress();
 	}
 };

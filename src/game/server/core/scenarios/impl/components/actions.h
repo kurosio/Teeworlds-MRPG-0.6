@@ -259,22 +259,26 @@ private:
 };
 
 /**
- * @class ScenarioMovingDisableComponent
- * @brief A component that enables or disables movement for all participants.
+ * @class ScenarioCharacterRestrictionsComponent
+ * @brief Sets movement and damage restrictions for participants with a character.
  */
-class ScenarioMovingDisableComponent final : public PlayerAwareComponent
+class ScenarioCharacterRestrictionsComponent final : public PlayerAwareComponent
 {
-	bool m_State {};
+	bool m_MovementDisabled {};
+	bool m_IncomingDamageDisabled {};
+	bool m_OutgoingDamageDisabled {};
 
 public:
-	explicit ScenarioMovingDisableComponent(const nlohmann::json& j)
+	explicit ScenarioCharacterRestrictionsComponent(const nlohmann::json& j)
 	{
 		InitCommonFields(j);
-		m_State = j.value("state", true);
+		m_MovementDisabled = j.contains("movement_disabled") ? j.at("movement_disabled").get<bool>() : j.value("state", true);
+		m_IncomingDamageDisabled = j.value("incoming_damage_disabled", false);
+		m_OutgoingDamageDisabled = j.value("outgoing_damage_disabled", false);
 	}
 
 	//! JSON `type` of this component in a scenario blueprint.
-	static constexpr std::string_view Name = "moving_disable";
+	static constexpr std::string_view Name = "character_restrictions";
 
 private:
 	void OnActiveImpl() override
@@ -282,7 +286,7 @@ private:
 		ForEachScenarioPlayer([this](CPlayer* pPlayer)
 		{
 			if(auto* pChr = pPlayer->GetCharacter(); pChr)
-				pChr->MovingDisable(m_State);
+				pChr->SetScenarioRestrictions(m_MovementDisabled, m_IncomingDamageDisabled, m_OutgoingDamageDisabled);
 		});
 		Finish();
 	}

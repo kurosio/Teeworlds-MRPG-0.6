@@ -77,6 +77,7 @@ class ComponentRegistry
 			{"set_group_lives", "group_set_lives"},
 			{"world_group_lives", "group_set_lives"},
 			{"set_group_spawn", "group_set_spawn"},
+			{"moving_disable", "character_restrictions"},
 			{"quest_condition", "dynamic_condition",
 				{{"condition_type", "quest_state"}, {"step", -1}, {"show_progress", false}}},
 		};

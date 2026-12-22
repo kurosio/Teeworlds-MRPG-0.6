@@ -234,7 +234,7 @@ JSON шага остаётся прежним:
 | `wait` | `conditions.h` | `ScenarioWaitComponent` | `PlayerAwareComponent` |
 | `emote` | `actions.h` | `ScenarioEmoteComponent` | `PlayerAwareComponent` |
 | `teleport` | `actions.h` | `ScenarioTeleportComponent` | `PlayerAwareComponent` |
-| `moving_disable` | `actions.h` | `ScenarioMovingDisableComponent` | `PlayerAwareComponent` |
+| `character_restrictions` | `actions.h` | `ScenarioCharacterRestrictionsComponent` | `PlayerAwareComponent` |
 | `restore_resources` | `actions.h` | `ScenarioRestoreResourcesComponent` | `PlayerAwareComponent` |
 | `dynamic_condition` | `conditions.h` | `ScenarioDynamicConditionComponent` | `ConditionBranchComponent` |
 | `condition_movement` | `conditions.h` | `ScenarioMovementConditionComponent` | `ConditionBranchComponent` |
@@ -1296,7 +1296,7 @@ all_players`), а `use_chat_code` завершался на первом нап�
   (по умолчанию) и `total` (сумма по группе), а `all_players` принимается ради старых
   blueprint-ов и означает «на каждого игрока, но для всей группы» (`entire_group: true`).
 
-Действия (`message`, `emote`, `follow_camera`, `teleport`, `moving_disable`,
+Действия (`message`, `emote`, `follow_camera`, `teleport`, `character_restrictions`,
 `restore_resources`) переключателя не имеют по смыслу: они применяются ко всем участникам.
 Единственное исключение — `teleport` ждёт, пока у всех участников появится персонаж, иначе
 группа разделилась бы; это не «любой/все», а готовность группы.
@@ -1321,7 +1321,7 @@ grep -rn "Participants.All(\|Participants.Any(" src/game/server/core/scenarios/i
 
 | префикс | где создаётся | типы |
 | --- | --- | --- |
-| нет | любой вид, любая форма | `message`, `emote`, `follow_camera`, `teleport`, `moving_disable`, `restore_resources`, `quest_action`, `door_control`, `scenario_complete`, `wait`, `dynamic_condition`, `condition_movement`, `branch_random`, `use_chat_code`, `item_condition`, `shootmarkers`, `pick_item_task`, `defeat_mobs` |
+| нет | любой вид, любая форма | `message`, `emote`, `follow_camera`, `teleport`, `character_restrictions`, `restore_resources`, `quest_action`, `door_control`, `scenario_complete`, `wait`, `dynamic_condition`, `condition_movement`, `branch_random`, `use_chat_code`, `item_condition`, `shootmarkers`, `pick_item_task`, `defeat_mobs` |
 | `group_` | только групповой сценарий | `group_set_flags`, `group_set_lives`, `group_set_spawn` |
 | `dungeon_` | только подземелье | `dungeon_complete` (точка захвата стала `activate_point`, §17) |
 

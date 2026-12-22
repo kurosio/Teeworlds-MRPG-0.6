@@ -183,26 +183,35 @@ protected:
 		return MatchesParticipants(GetParticipants(), Pred);
 	}
 
-	/**
-	 * @brief One broadcast line per participant.
-	 *
-	 * The arguments keep the usual `{}` syntax of the server, so a component writes the same
-	 * format string for one player and for a group. The priority decides where the line shows
-	 * up (objective text, alert, title); it lasts one second, which is exactly the refresh
-	 * rate of a per-second objective.
-	 */
-	template<typename... Args>
-	void BroadcastToParticipants(BroadcastPriority Priority, const char* pText, const Args&... args) const
+	int SecondsUntil(int64_t DeadlineTick) const
 	{
-		CGS* pGS = GS();
-		const IServer* pServer = Server();
-		if(!pGS || !pServer)
-			return;
+		const int TickSpeed = std::max(1, Server()->TickSpeed());
+		const int64_t TicksLeft = std::max<int64_t>(0, DeadlineTick - Server()->Tick());
+		return static_cast<int>((TicksLeft + TickSpeed - 1) / TickSpeed);
+	}
 
-		const int Time = pServer->TickSpeed();
-		ForEachScenarioPlayer([pGS, Time, Priority, pText, &args...](CPlayer* pPlayer)
+	template<typename... Args>
+	void BroadcastObjectiveProgressTo(CPlayer* pPlayer, const std::string& Objective, int SecondsLeft, const char* pText, const Args&... args) const
+	{
+		const int ClientID = pPlayer->GetCID();
+		std::string Message = fmt_localize(ClientID, pText, args...);
+		const auto Heading = Objective.empty() ? std::string {} : fmt_localize(ClientID, Objective.c_str());
+		if(!Heading.empty() && Heading != Message)
+			Message = Heading + "\n" + Message;
+		if(SecondsLeft >= 0)
+			Message += "  " + fmt_localize(ClientID, "Time left: {}s", SecondsLeft);
+		GS()->AddBroadcast(ClientID, Message.c_str(), BroadcastPriority::GameHighlight, Server()->TickSpeed());
+	}
+
+	template<typename... Args>
+	void BroadcastObjectiveProgress(int SecondsLeft, const char* pText, const Args&... args) const
+	{
+		if(!GS() || !Server())
+			return;
+		const auto Objective = Scenario()->ExpandCurrentObjective();
+		ForEachScenarioPlayer([this, &Objective, SecondsLeft, pText, &args...](CPlayer* pPlayer)
 		{
-			pGS->Broadcast(pPlayer->GetCID(), Priority, Time, pText, args...);
+			BroadcastObjectiveProgressTo(pPlayer, Objective, SecondsLeft, pText, args...);
 		});
 	}
 
@@ -234,6 +243,7 @@ protected:
 	}
 
 	void FinishObjective() { FinishBranch(m_Success); }
+	int ObjectiveSecondsLeft() const { return m_Deadline ? SecondsUntil(m_Deadline) : -1; }
 	virtual void StartObjective() = 0;
 	virtual void TickObjective() = 0;
 
@@ -314,13 +324,7 @@ protected:
 	//! Seconds left before the gate gives up; -1 when no timeout is configured.
 	int GetTimeoutSecondsLeft() const
 	{
-		if(m_TimeoutSeconds <= 0)
-			return -1;
-
-		const IServer* pServer = Server();
-		const int64_t Tick = pServer ? pServer->Tick() : 0;
-		const int TickSpeed = pServer ? std::max(1, pServer->TickSpeed()) : 1;
-		return static_cast<int>(std::max<int64_t>(0, (m_TimeoutTick - Tick) / TickSpeed));
+		return m_TimeoutSeconds > 0 && Server() ? SecondsUntil(m_TimeoutTick) : -1;
 	}
 
 	bool IsTimedOut() const
@@ -341,16 +345,7 @@ protected:
 	template<typename... Args>
 	void BroadcastObjective(const char* pFormat, const Args&... args) const
 	{
-		const int SecondsLeft = GetTimeoutSecondsLeft();
-		if(SecondsLeft < 0)
-		{
-			BroadcastToParticipants(BroadcastPriority::GameWarning, pFormat, args...);
-			return;
-		}
-
-		// one formatting pass: the suffix is appended to the format, not to its result
-		const std::string TextFormat = std::string(pFormat) + " Time left: {}s";
-		BroadcastToParticipants(BroadcastPriority::GameWarning, TextFormat.c_str(), args..., SecondsLeft);
+		BroadcastObjectiveProgress(GetTimeoutSecondsLeft(), pFormat, args...);
 	}
 
 	//! Ends the gate as passed, optionally jumping to `pass_step_id`.

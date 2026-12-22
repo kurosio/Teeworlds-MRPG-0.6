@@ -2,14 +2,30 @@
 
 #include "scenario_base.h"
 
+#include <game/server/core/components/crafting/craft_data.h>
 #include <game/server/gamecontext.h>
 
 namespace
 {
-constexpr std::pair<std::string_view, IEventListener::Type> EVENTS[] = {
+struct SEventSpec
+{
+	std::string_view m_Name;
+	IEventListener::Type m_Type;
+	std::string_view m_IDFilter {};
+};
+
+constexpr SEventSpec EVENTS[] = {
 	{"CharacterDeath", IEventListener::CharacterDeath},
 	{"CharacterDamage", IEventListener::CharacterDamage},
-	{"PlayerGotItem", IEventListener::PlayerGotItem},
+	{"CharacterSpawn", IEventListener::CharacterSpawn},
+	{"PlayerGotItem", IEventListener::PlayerGotItem, "item_id"},
+	{"PlayerLostItem", IEventListener::PlayerLostItem, "item_id"},
+	{"PlayerCraftItem", IEventListener::PlayerCraftItem, "item_id"},
+	{"PlayerEquipItem", IEventListener::PlayerEquipItem, "item_id"},
+	{"PlayerUnequipItem", IEventListener::PlayerUnequipItem, "item_id"},
+	{"PlayerEnchantItem", IEventListener::PlayerEnchantItem, "item_id"},
+	{"PlayerQuestChangeState", IEventListener::PlayerQuestChangeState, "quest_id"},
+	{"PlayerProfessionLevelUp", IEventListener::PlayerProfessionLevelUp},
 	{"BossSpawn", IEventListener::BossSpawn},
 	{"BossDeath", IEventListener::BossDeath},
 };
@@ -37,21 +53,26 @@ ScenarioEvents::ScenarioEvents(ScenarioBase& Scenario, const nlohmann::json& Tri
 		{
 			Trigger Entry;
 			const auto Name = Json.at("event").get<std::string>();
-			const auto Event = std::ranges::find_if(EVENTS, [&](const auto& Pair) { return Pair.first == Name; });
+			const auto Event = std::ranges::find(EVENTS, Name, &SEventSpec::m_Name);
 			if(Event == std::end(EVENTS))
 				throw std::invalid_argument("unknown event");
-			Entry.m_Event = Event->second;
+			Entry.m_Event = Event->m_Type;
 			Entry.m_Once = Json.value("once", false);
 
 			if(const auto Filter = Json.find("filter"); Filter != Json.end())
 			{
 				Entry.m_Participant = Filter->value("participant", false);
 				Entry.m_Tag = Filter->value("tag", "");
-				if(Filter->contains("item_id"))
+				for(std::string_view Key : {"item_id", "quest_id"})
 				{
-					if(Entry.m_Event != PlayerGotItem || !Filter->at("item_id").is_number_integer())
-						throw std::invalid_argument("item_id requires PlayerGotItem and an integer ID");
-					Entry.m_ItemID = Filter->at("item_id").get<int>();
+					const auto ID = Filter->find(Key);
+					if(ID == Filter->end())
+						continue;
+					if(Event->m_IDFilter != Key)
+						throw std::invalid_argument(std::string(Key) + " is not supported by this event");
+					if(!ID->is_number_integer() || ID->get<int64_t>() < 1 || ID->get<int64_t>() > std::numeric_limits<int>::max())
+						throw std::invalid_argument(std::string(Key) + " must be a positive integer ID");
+					Entry.m_EventID = ID->get<int>();
 				}
 				if(Filter->contains("bot_id"))
 				{
@@ -103,7 +124,7 @@ ScenarioEvents::ScenarioEvents(ScenarioBase& Scenario, const nlohmann::json& Tri
 	m_Listener.Init(this, vEvents);
 }
 
-void ScenarioEvents::Dispatch(Type Event, CPlayer* pSubject, int Value, std::optional<int> ItemID)
+void ScenarioEvents::Dispatch(Type Event, CPlayer* pSubject, int Value, std::optional<int> EventID)
 {
 	if(!m_Scenario.IsRunning() || !pSubject || !m_Scenario.GS() ||
 		pSubject->GetCurrentWorldID() != m_Scenario.GS()->GetWorldID())
@@ -112,7 +133,7 @@ void ScenarioEvents::Dispatch(Type Event, CPlayer* pSubject, int Value, std::opt
 	EventExprContext Context(m_Scenario, Value);
 	for(auto& Entry : m_vTriggers)
 	{
-		if(Entry.m_Event != Event || Entry.m_Fired || (Entry.m_ItemID && Entry.m_ItemID != ItemID) ||
+		if(Entry.m_Event != Event || Entry.m_Fired || (Entry.m_EventID && Entry.m_EventID != EventID) ||
 			(Entry.m_Participant && (pSubject->IsBot() || !m_Scenario.IsParticipant(pSubject->GetCID()))) ||
 			(!Entry.m_Tag.empty() && !m_Scenario.IsTagged(Entry.m_Tag, *pSubject)))
 			continue;
@@ -147,10 +168,56 @@ void ScenarioEvents::OnCharacterDamage(CPlayer*, CPlayer* pTo, int Damage)
 	Dispatch(CharacterDamage, pTo, Damage);
 }
 
+void ScenarioEvents::OnCharacterSpawn(CPlayer* pPlayer)
+{
+	Dispatch(CharacterSpawn, pPlayer, 1);
+}
+
 void ScenarioEvents::OnPlayerGotItem(CPlayer* pPlayer, CPlayerItem* pItem, int Got)
 {
 	if(pItem)
 		Dispatch(PlayerGotItem, pPlayer, Got, pItem->GetID());
+}
+
+void ScenarioEvents::OnPlayerLostItem(CPlayer* pPlayer, CPlayerItem* pItem, int Lost)
+{
+	if(pItem)
+		Dispatch(PlayerLostItem, pPlayer, Lost, pItem->GetID());
+}
+
+void ScenarioEvents::OnPlayerCraftItem(CPlayer* pPlayer, CCraftItem* pCraft, int Amount, int)
+{
+	if(pCraft)
+		Dispatch(PlayerCraftItem, pPlayer, Amount, pCraft->GetItem()->GetID());
+}
+
+void ScenarioEvents::OnPlayerEquipItem(CPlayer* pPlayer, CPlayerItem* pItem)
+{
+	if(pItem)
+		Dispatch(PlayerEquipItem, pPlayer, 1, pItem->GetID());
+}
+
+void ScenarioEvents::OnPlayerUnequipItem(CPlayer* pPlayer, CPlayerItem* pItem)
+{
+	if(pItem)
+		Dispatch(PlayerUnequipItem, pPlayer, 1, pItem->GetID());
+}
+
+void ScenarioEvents::OnPlayerEnchantItem(CPlayer* pPlayer, CPlayerItem* pItem)
+{
+	if(pItem)
+		Dispatch(PlayerEnchantItem, pPlayer, pItem->GetEnchant(), pItem->GetID());
+}
+
+void ScenarioEvents::OnPlayerQuestChangeState(CPlayer* pPlayer, CPlayerQuest* pQuest, QuestState NewState)
+{
+	if(pQuest)
+		Dispatch(PlayerQuestChangeState, pPlayer, static_cast<int>(NewState), pQuest->GetID());
+}
+
+void ScenarioEvents::OnPlayerProfessionLevelUp(CPlayer* pPlayer, CProfession*, int, int NewLevel)
+{
+	Dispatch(PlayerProfessionLevelUp, pPlayer, NewLevel);
 }
 
 void ScenarioEvents::OnBossSpawn(CPlayerBot* pBoss)

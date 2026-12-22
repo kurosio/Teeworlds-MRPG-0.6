@@ -7,6 +7,7 @@
 #include <engine/server/server.h>
 #include <engine/map.h>
 #include <game/mapitems.h>
+#include <game/server/core/components/crafting/craft_data.h>
 #include <game/server/gamecontext.h>
 #include <game/server/entities/character_bot.h>
 #include <scenarios/base/scenario_base.h>
@@ -243,7 +244,7 @@ static void TestDynamics(const char* pBlueprint)
 		{"type":"set_variable","variable":"b","value":"${a} * 2"},
 		{"type":"spawn_mobs","tag":"boss","keep":"scenario","mobs":[{"bot_id":51,"count":"1 + players"}]},
 		{"type":"spawn_mobs","tag":"temporary","mobs":[{"bot_id":52}]}]},
-		{"id":"b","components":[{"type":"wait","duration":100}]}]})");
+		{"id":"b","msg_info":"Shards ${b}/20","components":[{"type":"wait","duration":100}]}]})");
 	for(int i = 0; i < 3; ++i)
 		Run.Tick();
 	Arena.SpawnPending();
@@ -251,6 +252,9 @@ static void TestDynamics(const char* pBlueprint)
 	assert(Run.CountTagged("boss") == 3 && Run.CountTagged("temporary") == 1);
 	Run.Tick();
 	assert(IsAt("b") && Run.CountTagged("boss") == 3 && Run.CountTagged("temporary") == 0);
+	assert(Run.ExpandCurrentObjective() == "Shards 14/20");
+	Run.SetVariable("b", 15);
+	assert(Run.ExpandCurrentObjective() == "Shards 15/20");
 	Run.Stop();
 	assert(Run.CountTagged("boss") == 0);
 
@@ -354,6 +358,48 @@ static void TestDynamics(const char* pBlueprint)
 	assert(Run.GetVariable("deaths") == 0);
 	Run.Stop();
 
+	RunBlueprint(R"({"triggers":[
+		{"event":"CharacterSpawn","filter":{"participant":true},"do":{"variable":"spawns","operation":"add","value":"event_value"}},
+		{"event":"PlayerLostItem","filter":{"participant":true,"item_id":412},"do":{"variable":"lost","operation":"add","value":"event_value"}},
+		{"event":"PlayerCraftItem","filter":{"item_id":412},"do":{"variable":"crafted","value":"event_value"}},
+		{"event":"PlayerEquipItem","filter":{"item_id":412},"do":{"variable":"equipped","value":"event_value"}},
+		{"event":"PlayerUnequipItem","filter":{"item_id":412},"do":{"variable":"unequipped","value":"event_value"}},
+		{"event":"PlayerEnchantItem","filter":{"item_id":412},"do":{"variable":"enchant","value":"event_value"}},
+		{"event":"PlayerProfessionLevelUp","filter":{"participant":true},"do":{"variable":"level","value":"event_value"}},
+		{"event":"PlayerQuestChangeState","filter":{"quest_id":7},"when":"event_value == 2","once":true,"goto":"done"},
+		{"event":"PlayerEquipItem","filter":{"quest_id":7},"do":{"variable":"invalid","value":1}}],
+		"steps":[{"id":"a","components":[{"type":"wait","duration":100}]},
+		         {"id":"done","components":[{"type":"wait","duration":100}]}]})");
+	g_EventListenerManager.Notify<IEventListener::CharacterSpawn>(&Foreign);
+	g_EventListenerManager.Notify<IEventListener::CharacterSpawn>(&First);
+	g_EventListenerManager.Notify<IEventListener::PlayerLostItem>(&Foreign, &Crystal, 9);
+	g_EventListenerManager.Notify<IEventListener::PlayerLostItem>(&First, &Other, 9);
+	g_EventListenerManager.Notify<IEventListener::PlayerLostItem>(&First, &Crystal, 3);
+	CCraftItem Craft;
+	Craft.Init({}, CItem(412, 1), 0, 0);
+	g_EventListenerManager.Notify<IEventListener::PlayerCraftItem>(&First, &Craft, 2, 1);
+	g_EventListenerManager.Notify<IEventListener::PlayerEquipItem>(&First, &Crystal);
+	g_EventListenerManager.Notify<IEventListener::PlayerUnequipItem>(&First, &Crystal);
+	Crystal.CItem::SetEnchant(4);
+	g_EventListenerManager.Notify<IEventListener::PlayerEnchantItem>(&First, &Crystal);
+	g_EventListenerManager.Notify<IEventListener::PlayerProfessionLevelUp>(&First, nullptr, 5, 6);
+	assert(Run.GetVariable("spawns") == 1 && Run.GetVariable("lost") == 3 && Run.GetVariable("crafted") == 2);
+	assert(Run.GetVariable("equipped") == 1 && Run.GetVariable("unequipped") == 1 && Run.GetVariable("enchant") == 4);
+	assert(Run.GetVariable("level") == 6 && Run.GetVariable("invalid") == 0);
+	CQuestDescription QuestInfo;
+	assert(CQuestDescription::Data().try_emplace(7, &QuestInfo).second);
+	{
+		CPlayerQuest Quest(7, 0);
+		g_EventListenerManager.Notify<IEventListener::PlayerQuestChangeState>(&First, &Quest, QuestState::Accepted);
+		Run.Tick();
+		assert(IsAt("a"));
+		g_EventListenerManager.Notify<IEventListener::PlayerQuestChangeState>(&First, &Quest, QuestState::Finished);
+		Run.Tick();
+		assert(IsAt("done"));
+	}
+	CQuestDescription::Data().erase(7);
+	Run.Stop();
+
 	std::ifstream File(pBlueprint);
 	assert(File.good());
 	const auto Blueprint = nlohmann::json::parse(File);
@@ -400,7 +446,44 @@ static void TestDynamics(const char* pBlueprint)
 			Run.Tick();
 		assert(!pBoss->GetMobInfo().m_Invulnerable);
 		if(Deaths == 0)
+		{
 			Arena.AttackBoss(*pBoss, false);
+			auto* pPlayer = Arena.m_Game.GetPlayerChar(0);
+			auto* pTarget = pBoss->GetCharacter();
+			TestScenario Restrictions(SCENEKIND_UNIVERSAL);
+			Restrictions.Bind(&Arena.m_Game, 73);
+			Restrictions.SetParticipants(1);
+			const auto Apply = [&](const char* pComponent)
+			{
+				Restrictions.SetBlueprint({{"steps", {{{"id", "apply"}, {"components", {nlohmann::json::parse(pComponent)}}}}}});
+				Restrictions.Start();
+				Restrictions.Tick();
+			};
+
+			Apply(R"({"type":"moving_disable"})");
+			assert(pPlayer->m_Core.m_MovingDisabled);
+			Apply(R"({"type":"moving_disable","state":false})");
+			assert(!pPlayer->m_Core.m_MovingDisabled);
+
+			Apply(R"({"type":"character_restrictions","movement_disabled":false,"incoming_damage_disabled":true})");
+			assert(!pPlayer->m_Core.m_MovingDisabled);
+			TestCharacterHealth::Set(*pPlayer, 50);
+			assert(!pPlayer->TakeDamage({}, 1, -1, WEAPON_WORLD));
+			assert(pPlayer->Health() == 50);
+			int TargetHealth = pTarget->Health();
+			pTarget->TakeDamage({}, 1, 0, WEAPON_GAME);
+			assert(pTarget->Health() == TargetHealth - 1);
+
+			Apply(R"({"type":"character_restrictions","movement_disabled":false,"outgoing_damage_disabled":true})");
+			TargetHealth = pTarget->Health();
+			pTarget->TakeDamage({}, 1, 0, WEAPON_GAME);
+			pTarget->TakeDamage({}, 1, 0, WEAPON_HAMMER);
+			assert(pTarget->Health() == TargetHealth);
+
+			Apply(R"({"type":"character_restrictions","movement_disabled":false})");
+			pTarget->TakeDamage({}, 1, 0, WEAPON_GAME);
+			assert(pTarget->Health() == TargetHealth - 1);
+		}
 		Arena.KillTag(Run, "boss");
 		for(int i = 0; i < 5 && Run.IsRunning(); ++i)
 			Run.Tick();

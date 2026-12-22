@@ -32,6 +32,8 @@ class CCharacter : public CEntity
 
 	int m_LastWeapon {};
 	int m_QueuedWeapon {};
+	bool m_ScenarioIncomingDamageDisabled {};
+	bool m_ScenarioOutgoingDamageDisabled {};
 
 	// ninja
 	struct
@@ -141,7 +143,7 @@ public:
 	void SetVelocity(vec2 NewVelocity) override;
 	void AddVelocity(vec2 Addition);
 	void ApplyMoveRestrictions();
-	void MovingDisable(bool State);
+	void SetScenarioRestrictions(bool MovementDisabled, bool IncomingDamageDisabled, bool OutgoingDamageDisabled);
 	void SetAttackSpeedReloadTimer(int Weapon, float WeaponDelayFactor = 1.0f);
 
 	void OnPredictedInput(CNetObj_PlayerInput *pNewInput);

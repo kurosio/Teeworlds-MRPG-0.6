@@ -76,13 +76,15 @@ void ScenarioStep::Start()
 	m_TimeoutTick = Seconds > 0 ? m_StartTick + int64_t{Seconds} * pServer->TickSpeed() : 0;
 	m_ActiveComponentIndex = 0;
 
+	BroadcastMessage();
 	// "sequential": only the first component runs, the next one starts when it finishes
 	ForEachRunningComponent([](const auto& pComponent) { pComponent->OnStart(); });
 }
 
 void ScenarioStep::Tick()
 {
-	BroadcastMessage();
+	if(m_pScenario && m_pScenario->IsSecondBoundary() && m_pScenario->Server()->Tick() != m_StartTick)
+		BroadcastMessage();
 	ForEachRunningComponent([this](const auto& pComponent)
 	{
 		if(m_ImmediateTarget)
@@ -177,7 +179,7 @@ std::optional<StepId> ScenarioStep::GetBranchTarget() const
 
 void ScenarioStep::BroadcastMessage() const
 {
-	if(m_Message.empty() || !m_pScenario || !m_pScenario->IsSecondBoundary())
+	if(m_Message.empty() || !m_pScenario)
 		return;
 
 	CGS* pGS = m_pScenario->GS();

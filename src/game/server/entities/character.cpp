@@ -74,6 +74,8 @@ bool CCharacter::Spawn(CPlayer* pPlayer, vec2 Pos)
 	m_LastNoAmmoSound = -1;
 	m_LastWeapon = WEAPON_HAMMER;
 	m_QueuedWeapon = -1;
+	m_ScenarioIncomingDamageDisabled = false;
+	m_ScenarioOutgoingDamageDisabled = false;
 	m_WaterAir = GetMaxWaterAir();
 
 	m_Pos = Pos;
@@ -1135,13 +1137,16 @@ bool CCharacter::TakeDamage(vec2 Force, int Damage, int FromCID, int Weapon, int
 
 
 	// check allowed can damage
-	if(!IsAllowedPVP(FromCID))
+	if(m_ScenarioIncomingDamageDisabled || !IsAllowedPVP(FromCID))
+		return false;
+
+	auto* pFrom = GS()->GetPlayer(FromCID);
+	auto* pAttacker = pFrom ? pFrom->GetCharacter() : nullptr;
+	if(pAttacker && pAttacker->m_ScenarioOutgoingDamageDisabled)
 		return false;
 
 	// damage calculation
-	auto* pFrom = GS()->GetPlayer(FromCID);
-	if(pFrom && pFrom->GetCharacter() &&
-		Weapon != WEAPON_GAME && Weapon != WEAPON_WORLD)
+	if(pAttacker && Weapon != WEAPON_GAME && Weapon != WEAPON_WORLD)
 	{
 		Damage += pFrom->GetTotalAttributeValue(AttributeIdentifier::DMG);
 		Damage = (FromCID == m_pPlayer->GetCID() ? maximum(1, Damage / 2) : maximum(1, Damage));
@@ -1153,7 +1158,7 @@ bool CCharacter::TakeDamage(vec2 Force, int Damage, int FromCID, int Weapon, int
 
 	// chances of effects
 	int CritDamage = 0;
-	if(pFrom && pFrom->GetCharacter() && FromCID != m_pPlayer->GetCID())
+	if(pAttacker && FromCID != m_pPlayer->GetCID())
 	{
 		// try activate ring lightning
 		TryActivateChainLightning(itRingReturnLightning, Damage);
@@ -1630,9 +1635,9 @@ void CCharacter::HandleTuning()
 	HandleIndependentTuning();
 }
 
-void CCharacter::MovingDisable(bool State)
+void CCharacter::SetScenarioRestrictions(bool MovementDisabled, bool IncomingDamageDisabled, bool OutgoingDamageDisabled)
 {
-	if(State)
+	if(MovementDisabled)
 	{
 		m_Core.m_Vel = {};
 		ResetHook();
@@ -1649,7 +1654,9 @@ void CCharacter::MovingDisable(bool State)
 		m_Core.m_Direction = 0;
 		m_ReckoningTick = 0;
 	}
-	m_Core.m_MovingDisabled = State;
+	m_Core.m_MovingDisabled = MovementDisabled;
+	m_ScenarioIncomingDamageDisabled = IncomingDamageDisabled;
+	m_ScenarioOutgoingDamageDisabled = OutgoingDamageDisabled;
 }
 
 void CCharacter::HandleIndependentTuning()
