@@ -421,13 +421,13 @@ private:
  * @brief Random branch node (blueprint-style branch with chance).
  *
  * JSON fields:
- * @param chance_percent (int): chance [0..100] to take true_step_id.
+ * @param chance_percent (integer or expression): chance [0..100] to take true_step_id.
  * @param true_step_id (string): step id when random check passes.
  * @param false_step_id (string): step id when random check fails.
  */
 class ScenarioBranchRandomComponent final : public PlayerAwareComponent
 {
-	int m_ChancePercent {};
+	ScenarioNumberField m_ChancePercent {};
 	StepId m_TrueStepId {};
 	StepId m_FalseStepId {};
 
@@ -435,7 +435,11 @@ public:
 	explicit ScenarioBranchRandomComponent(const nlohmann::json& j)
 	{
 		InitCommonFields(j);
-		m_ChancePercent = clamp(j.value("chance_percent", 50), 0, 100);
+		// Preserve the original conversion for numeric JSON probabilities.
+		if(j.contains("chance_percent") && j.at("chance_percent").is_number())
+			m_ChancePercent = j.at("chance_percent").get<int>();
+		else
+			m_ChancePercent = ParseNumberField(j, "chance_percent", 50);
 		m_TrueStepId = j.value("true_step_id", StepId {});
 		m_FalseStepId = j.value("false_step_id", StepId {});
 	}
@@ -447,7 +451,8 @@ private:
 	void OnStartImpl() override
 	{
 		// one roll of the shared RNG instead of a modulo of rand()
-		const bool Passed = m_ChancePercent == 100 || random_float(100.0f) < static_cast<float>(m_ChancePercent);
+		const int Chance = clamp(EvalNumberField(m_ChancePercent), 0, 100);
+		const bool Passed = Chance == 100 || random_float(100.0f) < static_cast<float>(Chance);
 		const auto& Target = Passed ? m_TrueStepId : m_FalseStepId;
 		FinishBranch(Target);
 	}
