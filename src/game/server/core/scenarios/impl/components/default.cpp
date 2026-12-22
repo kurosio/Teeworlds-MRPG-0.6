@@ -29,12 +29,14 @@ template struct ComponentRegistrar<ScenarioDynamicConditionComponent>;
 template struct ComponentRegistrar<ScenarioMovementConditionComponent>;
 template struct ComponentRegistrar<ScenarioBranchRandomComponent>;
 template struct ComponentRegistrar<ScenarioUseChatComponent>;
+template struct ComponentRegistrar<ScenarioChoiceComponent>;
 template struct ComponentRegistrar<ItemConditionComponent>;
 
 // objectives.h
 template struct ComponentRegistrar<ScenarioShootmarkersComponent>;
 template struct ComponentRegistrar<ScenarioPickItemTaskComponent>;
 template struct ComponentRegistrar<ScenarioDefeatMobsComponent>;
+template struct ComponentRegistrar<ScenarioRankEndingComponent>;
 
 // actions.h
 template struct ComponentRegistrar<ScenarioGroupFlagsComponent>;

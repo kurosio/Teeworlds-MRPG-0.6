@@ -322,6 +322,7 @@ void ScenarioBase::Start()
 	m_SpawnedTags.clear();
 	m_pEvents.reset();
 	m_QueuedStep.reset();
+	m_vPhaseReturnStack.clear();
 	OnSetupScenario();
 
 	if(m_StartStepId.empty() && !m_vStepOrder.empty())
@@ -636,6 +637,7 @@ void ScenarioBase::Stop()
 
 	m_pEvents.reset();
 	m_QueuedStep.reset();
+	m_vPhaseReturnStack.clear();
 
 	if(!IsFinished())
 	{
@@ -773,6 +775,42 @@ void ScenarioBase::AdvanceStep(std::optional<StepId> Target)
 			NextStepId = m_vStepOrder[NextIndex];
 	}
 
+	// Phase subroutines: a step with `call_step_id` jumps into the called step and remembers
+	// its own successor on the return stack; a subroutine body returns to the caller's
+	// successor instead of continuing in order.
+	if(!pStep->GetCallStepId().empty() && m_mSteps.contains(pStep->GetCallStepId()))
+	{
+		m_vPhaseReturnStack.push_back(NextStepId.value_or(END_SCENARIO_STEP_ID));
+		m_CurrentStepId = pStep->GetCallStepId();
+		if(ScenarioStep* pNextStep = GetCurrentStep())
+		{
+			pNextStep->SetPhaseBody(true);
+			pNextStep->Start();
+		}
+		return;
+	}
+
+	// A subroutine body returns to the step its caller would have continued with.
+	if(pStep->IsPhaseBody() && !m_vPhaseReturnStack.empty())
+	{
+		const StepId ReturnStep = m_vPhaseReturnStack.back();
+		m_vPhaseReturnStack.pop_back();
+		if(ReturnStep != END_SCENARIO_STEP_ID && m_mSteps.contains(ReturnStep))
+		{
+			m_CurrentStepId = ReturnStep;
+			if(ScenarioStep* pNextStep = GetCurrentStep())
+			{
+				pNextStep->SetPhaseBody(false);
+				pNextStep->Start();
+			}
+			return;
+		}
+		// the caller had no successor: the subroutine ends the scenario
+		m_CurrentStepId = END_SCENARIO_STEP_ID;
+		Stop();
+		return;
+	}
+
 	if(!NextStepId || *NextStepId == END_SCENARIO_STEP_ID || !m_mSteps.contains(*NextStepId))
 	{
 		// The current step has already ended above.
@@ -783,5 +821,8 @@ void ScenarioBase::AdvanceStep(std::optional<StepId> Target)
 
 	m_CurrentStepId = *NextStepId;
 	if(ScenarioStep* pNextStep = GetCurrentStep())
+	{
+		pNextStep->SetPhaseBody(false);
 		pNextStep->Start();
+	}
 }

@@ -545,6 +545,134 @@ private:
 };
 
 /**
+ * @class ScenarioChoiceComponent
+ * @brief A step gate that asks the participants to pick one of 2–4 options in chat.
+ *
+ * The component broadcasts the options (numbered) and waits for a participant to type a
+ * label (or the option's number). On a match it stores the option's value into a variable
+ * and jumps to the option's step, so a choice replaces a chain of `check` + `branch_variable`
+ * steps with one component.
+ *
+ * JSON fields:
+ * @param options (array, 2..4): each option is `{label, variable, value, step_id}`:
+ *   `label` — chat text the participant types (or the 1-based number),
+ *   `variable` — variable the option's `value` is stored into,
+ *   `value` — integer stored into the variable,
+ *   `step_id` — step to jump to when this option is picked.
+ * @param entire_group (bool): false (default) — the first participant to type an option
+ *   picks it; true — every participant has to type the same option.
+ * @param hidden (bool): do not show the options in the broadcast (default false).
+ * @param timeout / fail_step_id: optional give-up timer (see TimedObjectiveComponent).
+ *
+ * A `check` component in the same step (sequential mode) gates the choice: the step only
+ * reaches the choice once the check passes.
+ */
+class ScenarioChoiceComponent final : public TimedObjectiveComponent, public IEventListener
+{
+	ScopedEventListener m_ListenerScope {};
+	struct Option
+	{
+		std::string m_Label;
+		std::string m_Variable;
+		int m_Value {};
+		StepId m_StepId {};
+	};
+	std::vector<Option> m_vOptions;
+	bool m_Hidden {};
+	//! Participants that typed each option; only `entire_group` needs more than the first one.
+	std::vector<std::set<int>> m_vTyped;
+
+public:
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "choice";
+
+	explicit ScenarioChoiceComponent(const nlohmann::json& j)
+	{
+		InitObjectiveFields(j);
+		m_Hidden = j.value("hidden", false);
+
+		const auto Options = j.find("options");
+		if(Options == j.end() || !Options->is_array())
+			throw std::invalid_argument("options must be an array");
+		for(const auto& OptionJson : *Options)
+		{
+			if(!OptionJson.is_object())
+				throw std::invalid_argument("each choice option must be an object");
+			Option Option {};
+			Option.m_Label = OptionJson.value("label", "");
+			Option.m_Variable = OptionJson.value("variable", "");
+			Option.m_Value = OptionJson.value("value", 0);
+			Option.m_StepId = OptionJson.value("step_id", StepId {});
+			if(Option.m_Label.empty() || Option.m_Variable.empty() || Option.m_StepId.empty())
+				throw std::invalid_argument("each choice option needs label, variable and step_id");
+			m_vOptions.push_back(std::move(Option));
+		}
+		if(m_vOptions.size() < 2 || m_vOptions.size() > 4)
+			throw std::invalid_argument("choice needs between 2 and 4 options");
+
+		m_ListenerScope.Init(this, IEventListener::PlayerChat);
+	}
+
+private:
+	//! Index of the option a message picks: its 1-based number or its exact label.
+	int OptionIndexFor(std::string_view Message) const
+	{
+		for(size_t i = 0; i < m_vOptions.size(); ++i)
+		{
+			if(Message == std::to_string(i + 1) || Message == m_vOptions[i].m_Label)
+				return static_cast<int>(i);
+		}
+		return -1;
+	}
+
+	void StartObjective() override
+	{
+		m_vTyped.assign(m_vOptions.size(), {});
+		m_ListenerScope.Register();
+	}
+
+	void TickObjective() override
+	{
+		if(m_Hidden || !Scenario()->IsSecondBoundary())
+			return;
+
+		std::string Options;
+		for(size_t i = 0; i < m_vOptions.size(); ++i)
+		{
+			if(i)
+				Options.append(" / ");
+			Options.append(std::to_string(i + 1));
+			Options.append(") ");
+			Options.append(m_vOptions[i].m_Label);
+		}
+		BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "Choose: %s", Options.c_str());
+	}
+
+	void OnPlayerChat(CPlayer* pFrom, const char* pMessage) override
+	{
+		if(!pFrom || !Scenario()->IsParticipant(pFrom->GetCID()))
+			return;
+
+		const int Index = OptionIndexFor(pMessage ? pMessage : "");
+		if(Index < 0)
+			return;
+
+		m_vTyped[Index].insert(pFrom->GetCID());
+		// one picker is enough, or every participant has to type the same option
+		if(!MatchesParticipants([this, Index](CPlayer* pPlayer) { return m_vTyped[Index].contains(pPlayer->GetCID()); }))
+			return;
+
+		Scenario()->SetVariable(m_vOptions[Index].m_Variable, m_vOptions[Index].m_Value);
+		FinishBranch(m_vOptions[Index].m_StepId);
+	}
+
+	void OnEndImpl() override
+	{
+		m_ListenerScope.Unregister();
+	}
+};
+
+/**
  * @class ItemConditionComponent
  * @brief Waits until the participants own a required amount of an item.
  *
@@ -677,11 +805,13 @@ class ScenarioMobCondition final : public ConditionBranchComponent
 		HpBelow,
 		HpAbove,
 		NotSpawned,
+		CountAliveBelow,
 	};
 
 	std::string m_Tag;
 	ECondition m_Condition { ECondition::AllDead };
 	int m_HpThreshold {};
+	int m_AliveThreshold {};
 
 	//! Reads the condition fields; exactly one of them has to be present.
 	static ECondition ParseCondition(const nlohmann::json& j)
@@ -691,10 +821,11 @@ class ScenarioMobCondition final : public ConditionBranchComponent
 		const bool NotSpawned = j.value("not_spawned", false);
 		const bool HasHpBelow = j.contains("hp_below_percent");
 		const bool HasHpAbove = j.contains("hp_above_percent");
+		const bool HasCountBelow = j.contains("count_alive_below");
 
-		const int Count = int(AllDead) + int(AnyAlive) + int(NotSpawned) + int(HasHpBelow) + int(HasHpAbove);
+		const int Count = int(AllDead) + int(AnyAlive) + int(NotSpawned) + int(HasHpBelow) + int(HasHpAbove) + int(HasCountBelow);
 		if(Count != 1)
-			throw std::invalid_argument("choose exactly one condition: all_dead, any_alive, not_spawned, hp_below_percent or hp_above_percent");
+			throw std::invalid_argument("choose exactly one condition: all_dead, any_alive, not_spawned, hp_below_percent, hp_above_percent or count_alive_below");
 
 		if(AllDead)
 			return ECondition::AllDead;
@@ -702,6 +833,8 @@ class ScenarioMobCondition final : public ConditionBranchComponent
 			return ECondition::AnyAlive;
 		if(NotSpawned)
 			return ECondition::NotSpawned;
+		if(HasCountBelow)
+			return ECondition::CountAliveBelow;
 		return HasHpBelow ? ECondition::HpBelow : ECondition::HpAbove;
 	}
 
@@ -712,7 +845,8 @@ public:
 	 * @brief A step gate that waits for one condition of a tagged mob group.
 	 *
 	 * Exactly one condition is required: `all_dead`, `any_alive`, `not_spawned`,
-	 * `hp_below_percent` or `hp_above_percent` (0..100).
+	 * `hp_below_percent`, `hp_above_percent` (0..100) or `count_alive_below`
+	 * (the group spawned and fewer than N mobs are alive).
 	 */
 	explicit ScenarioMobCondition(const nlohmann::json& j)
 		: m_Tag(j.value("tag", ""))
@@ -726,9 +860,13 @@ public:
 			m_HpThreshold = VariableValue(j, "hp_below_percent");
 		else if(m_Condition == ECondition::HpAbove)
 			m_HpThreshold = VariableValue(j, "hp_above_percent");
+		else if(m_Condition == ECondition::CountAliveBelow)
+			m_AliveThreshold = VariableValue(j, "count_alive_below");
 		if((m_Condition == ECondition::HpBelow || m_Condition == ECondition::HpAbove) &&
 			(m_HpThreshold < 0 || m_HpThreshold > 100))
 			throw std::invalid_argument("hp percent must be between 0 and 100");
+		if(m_Condition == ECondition::CountAliveBelow && m_AliveThreshold < 1)
+			throw std::invalid_argument("count_alive_below must be at least 1");
 	}
 
 private:
@@ -746,6 +884,8 @@ private:
 			case ECondition::NotSpawned: return !Scenario()->WasTagSpawned(m_Tag);
 			case ECondition::HpBelow: return Scenario()->TagHealth(m_Tag) < m_HpThreshold;
 			case ECondition::HpAbove: return Scenario()->WasTagSpawned(m_Tag) && Scenario()->TagHealth(m_Tag) >= m_HpThreshold;
+			// kill-mobs variant: the group spawned and fewer than N mobs are still alive
+			case ECondition::CountAliveBelow: return Scenario()->WasTagSpawned(m_Tag) && Scenario()->TagAlive(m_Tag) < m_AliveThreshold;
 		}
 		return false;
 	}

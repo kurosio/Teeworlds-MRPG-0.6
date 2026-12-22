@@ -404,6 +404,98 @@ private:
 };
 
 // -------------------------------------------------------
+// Ranked ending
+// -------------------------------------------------------
+
+/**
+ * @class ScenarioRankEndingComponent
+ * @brief Ends the scenario by score: reads a variable and jumps to the ending step its
+ * value meets.
+ *
+ * The component samples the score once, when the step starts (like `branch_random` and
+ * `branch_variable`): the scenario author has to make sure the score variable is final by
+ * then. The highest `min_score` the value meets wins; the rank index (0-based) is stored
+ * into `result_variable` and the scenario jumps to the rank's `step_id`.
+ *
+ * JSON fields:
+ * @param score_variable (string): variable holding the score (default "score").
+ * @param ranks (array, 1+): each rank is `{min_score, step_id, label}`:
+ *   `min_score` — the score has to be at least this value,
+ *   `step_id` — ending step to jump to when this rank wins,
+ *   `label` — optional name of the rank (for the editor and the guide).
+ * @param result_variable (string): optional variable the winning rank index is stored into.
+ * @param default_step_id (string): optional step to jump to when no rank matches.
+ */
+class ScenarioRankEndingComponent final : public StepComponent
+{
+	struct Rank
+	{
+		int m_MinScore {};
+		StepId m_StepId {};
+		std::string m_Label;
+	};
+	std::string m_ScoreVariable { "score" };
+	std::vector<Rank> m_vRanks;
+	std::string m_ResultVariable;
+	StepId m_DefaultStepId {};
+
+public:
+	//! JSON `type` of this component in a scenario blueprint.
+	static constexpr std::string_view Name = "rank_ending";
+
+	explicit ScenarioRankEndingComponent(const nlohmann::json& j)
+	{
+		InitCommonFields(j);
+		m_ScoreVariable = j.value("score_variable", std::string("score"));
+		m_ResultVariable = j.value("result_variable", std::string());
+		m_DefaultStepId = j.value("default_step_id", StepId {});
+
+		const auto Ranks = j.find("ranks");
+		if(Ranks == j.end() || !Ranks->is_array() || Ranks->empty())
+			throw std::invalid_argument("ranks must be a non-empty array");
+		for(const auto& RankJson : *Ranks)
+		{
+			if(!RankJson.is_object())
+				throw std::invalid_argument("each rank must be an object");
+			Rank Rank {};
+			Rank.m_MinScore = RankJson.value("min_score", 0);
+			Rank.m_StepId = RankJson.value("step_id", StepId {});
+			Rank.m_Label = RankJson.value("label", std::string());
+			if(Rank.m_StepId.empty())
+				throw std::invalid_argument("each rank needs a step_id");
+			m_vRanks.push_back(std::move(Rank));
+		}
+	}
+
+private:
+	void OnStartImpl() override
+	{
+		const int Score = Scenario()->GetVariable(m_ScoreVariable);
+
+		// the highest threshold the score meets wins; ties keep the blueprint order
+		int BestIndex = -1;
+		for(size_t i = 0; i < m_vRanks.size(); ++i)
+		{
+			if(Score >= m_vRanks[i].m_MinScore)
+				BestIndex = static_cast<int>(i);
+		}
+
+		if(BestIndex >= 0)
+		{
+			if(!m_ResultVariable.empty())
+				Scenario()->SetVariable(m_ResultVariable, BestIndex);
+			FinishBranch(m_vRanks[BestIndex].m_StepId);
+			return;
+		}
+
+		if(!m_DefaultStepId.empty())
+			FinishBranch(m_DefaultStepId);
+		else
+			Finish();
+	}
+};
+
+// -------------------------------------------------------
 // Capture point
 // -------------------------------------------------------
 

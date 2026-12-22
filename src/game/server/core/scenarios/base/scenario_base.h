@@ -78,6 +78,9 @@ private:
 	StepId m_StartStepId {};
 	StepId m_CurrentStepId {};
 	bool m_Running {};
+	//! Successors of the steps that called a phase subroutine, in call order: a subroutine
+	//! body pops its caller's successor when it completes (see AdvanceStep).
+	std::vector<StepId> m_vPhaseReturnStack {};
 	//! Blueprint the scenario is built from; the default OnSetupScenario() parses it.
 	nlohmann::json m_Blueprint {};
 	//! Doors of the scenario, keyed by the blueprint key; they outlive the step that created them.

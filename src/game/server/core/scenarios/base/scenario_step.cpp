@@ -38,6 +38,9 @@ void ScenarioStep::Setup(const nlohmann::json& StepJson)
 		m_TimeoutStepId.clear();
 	}
 
+	// call_step_id: the step runs as a subroutine call when this step completes
+	m_CallStepId = StepJson.value("call_step_id", StepId {});
+
 	// completion_logic: "all_of" (default), "any_of", "sequential"
 	const auto LogicIt = StepJson.find("completion_logic");
 	const auto Logic = LogicIt != StepJson.end() && LogicIt->is_string() ? LogicIt->get<std::string>() : "all_of";
