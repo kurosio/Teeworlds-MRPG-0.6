@@ -4,6 +4,7 @@
 #include <scenarios/base/scenario_base.h>
 #include <scenarios/entities/item_pickup_objective.h>
 #include <scenarios/entities/shootmarker_objective.h>
+#include <scenarios/entities/world_objective.h>
 
 #include <game/server/core/balance/balance.h>
 #include <game/server/core/tools/event_listener.h>
@@ -249,6 +250,133 @@ private:
 		// an aborted step must not leave the objective items on the ground
 		m_Objective.Reset();
 	}
+};
+
+class ScenarioWorldObjectiveComponent final : public TimedObjectiveComponent
+{
+	enum class EMode { Defend, Escort, Boss };
+	EMode m_Mode;
+	CWorldObjective m_Marker;
+	vec2 m_Start {}, m_End {};
+	std::string m_Tag;
+	int m_Radius {}, m_Duration {}, m_Threshold {};
+	int64_t m_ProgressTicks {}, m_GoalTicks {};
+	int m_InitialHealth {};
+
+	static vec2 Point(const nlohmann::json& j, const char* pKey)
+	{
+		const auto& PointJson = j.at(pKey);
+		const vec2 Pos(PointJson.at("x").get<float>(), PointJson.at("y").get<float>());
+		if(!(Pos.x >= -99999 && Pos.x <= 99999 && Pos.y >= -99999 && Pos.y <= 99999))
+			throw std::invalid_argument(pKey);
+		return Pos;
+	}
+
+public:
+	static constexpr std::string_view Name = "world_objective";
+
+	explicit ScenarioWorldObjectiveComponent(const nlohmann::json& j)
+	{
+		InitObjectiveFields(j);
+		m_Start = Point(j, "position");
+		const auto Mode = j.at("mode").get<std::string>();
+		if(Mode == "escort")
+		{
+			m_Mode = EMode::Escort;
+			m_End = Point(j, "destination");
+			if(distance(m_Start, m_End) == 0.f)
+				throw std::invalid_argument("destination must differ from position");
+		}
+		else if(Mode == "defend" || Mode == "boss")
+		{
+			m_Mode = Mode == "boss" ? EMode::Boss : EMode::Defend;
+			m_Tag = j.value("tag", "");
+			if(m_Tag.empty())
+				throw std::invalid_argument("tag is required");
+		}
+		else
+			throw std::invalid_argument("world_objective mode");
+
+		if(m_Mode == EMode::Boss)
+		{
+			m_Threshold = VariableValue(j, "hp_target");
+			if(m_Threshold < 0 || m_Threshold > 99)
+				throw std::invalid_argument("hp_target");
+		}
+		else
+		{
+			m_Radius = VariableValue(j, "radius");
+			m_Duration = VariableValue(j, "duration");
+			if(m_Radius < 1 || m_Radius > 99999 || m_Duration < 1 || m_Duration > 86400)
+				throw std::invalid_argument("world_objective radius or duration");
+		}
+	}
+
+private:
+	void StartObjective() override
+	{
+		m_ProgressTicks = 0;
+		m_GoalTicks = static_cast<int64_t>(m_Duration) * Server()->TickSpeed();
+		m_InitialHealth = -1;
+		m_Marker.Setup(GS(), Scenario()->GetObjectiveOwnerID(), Scenario()->GetClientsMask(),
+			m_Start, m_Mode == EMode::Escort ? &m_End : nullptr);
+	}
+
+	vec2 Position() const
+	{
+		if(m_Mode != EMode::Escort)
+			return m_Start;
+		return m_Start + (m_End - m_Start) * (static_cast<float>(m_ProgressTicks) / m_GoalTicks);
+	}
+
+	void TickObjective() override
+	{
+		bool Done = false;
+		float Progress = 0.f;
+		if(m_Mode == EMode::Boss)
+		{
+			if(Scenario()->WasTagSpawned(m_Tag))
+			{
+				const int Health = Scenario()->TagHealth(m_Tag);
+				if(m_InitialHealth < 0)
+					m_InitialHealth = Health;
+				Done = m_Threshold ? Health <= m_Threshold : Scenario()->TagAlive(m_Tag) == 0;
+				Progress = Done ? 1.f : clamp(static_cast<float>(m_InitialHealth - Health) /
+					std::max(1, m_InitialHealth - m_Threshold), 0.f, 1.f);
+				if(!Done && Scenario()->IsSecondBoundary())
+					BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "Boss health: {}%. Target: {}%.", Health, m_Threshold);
+			}
+		}
+		else
+		{
+			const auto Pos = Position();
+			const bool Near = MatchesParticipants([&](CPlayer* pPlayer) { return IsCharacterNear(pPlayer, Pos, m_Radius); });
+			bool Contested = false;
+			if(m_Mode == EMode::Defend)
+				Scenario()->ForEachTagged(m_Tag, [&](CPlayerBot& Bot) { Contested |= IsCharacterNear(&Bot, Pos, m_Radius); });
+			if(Contested && m_ProgressTicks > 0)
+				--m_ProgressTicks;
+			else if(Near && !Contested)
+				++m_ProgressTicks;
+			Done = m_ProgressTicks >= m_GoalTicks;
+			Progress = static_cast<float>(m_ProgressTicks) / m_GoalTicks;
+			if(!Done && Scenario()->IsSecondBoundary())
+			{
+				const int Percent = static_cast<int>(100 * m_ProgressTicks / m_GoalTicks);
+				if(m_Mode == EMode::Escort)
+					BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "Escort the cargo: {}%.", Percent);
+				else if(Contested)
+					BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "Clear the defense zone: {}%.", Percent);
+				else
+					BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "Defend the point: {}%.", Percent);
+			}
+		}
+		m_Marker.Update(Scenario()->GetClientsMask(), Position(), Progress);
+		if(Done)
+			FinishObjective();
+	}
+
+	void OnEndImpl() override { m_Marker.Reset(); }
 };
 
 // -------------------------------------------------------

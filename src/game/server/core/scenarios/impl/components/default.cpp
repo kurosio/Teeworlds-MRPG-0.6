@@ -34,6 +34,7 @@ template struct ComponentRegistrar<ItemConditionComponent>;
 
 // objectives.h
 template struct ComponentRegistrar<ScenarioShootmarkersComponent>;
+template struct ComponentRegistrar<ScenarioWorldObjectiveComponent>;
 template struct ComponentRegistrar<ScenarioPickItemTaskComponent>;
 template struct ComponentRegistrar<ScenarioDefeatMobsComponent>;
 template struct ComponentRegistrar<ScenarioRankEndingComponent>;
