@@ -16,6 +16,7 @@
  *  - objectives.h  owns a goal in the world: shootmarkers, pick_item_task, defeat_mobs,
  *                  activate_point
  *  - actors.h      scripted actors addressed by a tag: actor_create, actor_action, actor_remove
+ *  - attacks.h     tagged mob strikes: mob_attack
  *
  * All components support both forms. set_variable and random_variable write run-local counters;
  * branch_variable and optional component routes compare them when the step ends.
@@ -45,6 +46,7 @@
  */
 
 #include "actions.h"
+#include "attacks.h"
 #include "actors.h"
 #include "base.h"
 #include "conditions.h"

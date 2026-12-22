@@ -1,5 +1,7 @@
 #include "default.h"
 
+#include "attacks.h"
+
 #include <game/server/core/scenarios/base/component_registry.h>
 
 // One explicit instantiation per JSON `type`: the static member of ComponentRegistrar runs at
@@ -18,6 +20,9 @@ template struct ComponentRegistrar<ScenarioRestoreResourcesComponent>;
 template struct ComponentRegistrar<ScenarioQuestActionComponent>;
 template struct ComponentRegistrar<ScenarioDoorComponent>;
 template struct ComponentRegistrar<ScenarioCompleteComponent>;
+
+// attacks.h
+template struct ComponentRegistrar<ScenarioMobAttackComponent>;
 
 // conditions.h
 template struct ComponentRegistrar<ScenarioWaitComponent>;
