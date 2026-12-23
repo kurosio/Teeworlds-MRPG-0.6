@@ -930,6 +930,46 @@ list(APPEND TARGETS_LINK ${TARGET_SYNC_TEST})
 #list(APPEND TARGETS_LINK ${TARGETS_TOOLS})
 
 #add_custom_target(tools DEPENDS ${TARGETS_TOOLS})
+# Deterministic, read-only Balance Model. It compiles the same pure formulas
+# used by the live server and is intentionally excluded from normal packages.
+set(TARGET_BALANCE_MODEL balance_model)
+add_executable(${TARGET_BALANCE_MODEL} EXCLUDE_FROM_ALL
+  src/tools/balance_model.cpp
+)
+set_target_properties(${TARGET_BALANCE_MODEL} PROPERTIES
+  CXX_STANDARD 20
+  CXX_STANDARD_REQUIRED ON
+  CXX_EXTENSIONS OFF
+)
+target_include_directories(${TARGET_BALANCE_MODEL} PRIVATE
+  ${PROJECT_BINARY_DIR}/src
+  ${CMAKE_CURRENT_SOURCE_DIR}/src
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/game/server/core
+)
+target_precompile_headers(${TARGET_BALANCE_MODEL} PRIVATE
+  "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/src/teeother/stdafx_shared.h>"
+)
+if(OUR_FLAGS_OWN)
+  target_compile_options(${TARGET_BALANCE_MODEL} PRIVATE ${OUR_FLAGS_OWN})
+endif()
+set(MRPG_BALANCE_SOURCE_REVISION "unknown")
+if(GIT_FOUND)
+  execute_process(
+    COMMAND ${GIT_EXECUTABLE} rev-parse HEAD
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    OUTPUT_VARIABLE MRPG_BALANCE_SOURCE_REVISION
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET
+    RESULT_VARIABLE MRPG_BALANCE_GIT_RESULT
+  )
+  if(MRPG_BALANCE_GIT_RESULT)
+    set(MRPG_BALANCE_SOURCE_REVISION "unknown")
+  endif()
+endif()
+target_compile_definitions(${TARGET_BALANCE_MODEL} PRIVATE
+  MRPG_BALANCE_SOURCE_REVISION="${MRPG_BALANCE_SOURCE_REVISION}"
+)
+
 add_custom_target(everything DEPENDS ${TARGETS_OWN})
 
 ########################################################################
