@@ -74,6 +74,37 @@ TEST(ScenarioExpr, SharedCases)
 	}
 }
 
+TEST(ScenarioExpr, MobAttackDamageNames)
+{
+	struct TargetExprContext final : IScenarioExprContext
+	{
+		int Name(std::string_view Name) const override
+		{
+			if(Name == "target_hp") return 75;
+			if(Name == "target_max_hp") return 100;
+			if(Name == "target_hp_pct") return 75;
+			return 0;
+		}
+		int Variable(std::string_view) const override { return 0; }
+		int Random(int Min, int) override { return Min; }
+	} Context;
+
+	for(const auto* pName : {"target_hp", "target_max_hp", "target_hp_pct"})
+	{
+		std::string Error;
+		EXPECT_FALSE(CScenarioExpr::Parse(pName, &Error));
+		const auto Expr = CScenarioExpr::Parse(pName, &Error, false, true);
+		ASSERT_TRUE(Expr) << Error;
+		EXPECT_GT(Expr->Eval(Context), 0);
+	}
+
+	std::string Error;
+	const auto Damage = CScenarioExpr::Parse("pct(25, target_max_hp)", &Error, false, true);
+	ASSERT_TRUE(Damage) << Error;
+	EXPECT_EQ(Damage->Eval(Context), 25);
+	EXPECT_FALSE(CScenarioExpr::Parse("target_max_hp", &Error, false));
+}
+
 TEST(ScenarioExpr, TaggedGroups)
 {
 	const auto Case = nlohmann::json::parse(R"({"tags":{"wave":3,"boss":1},"hp":{"boss":40},"vars":{"phase":2}})");
