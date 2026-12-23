@@ -2,6 +2,8 @@
 
 #include <game/server/gamecontext.h>
 #include <game/server/core/entities/group/entitiy_group.h>
+#include <generated/server_data.h>
+
 #include "scenario_visuals.h"
 
 #include <algorithm>
@@ -40,7 +42,7 @@ namespace
 	}
 }
 
-void CWorldObjective::Setup(CGS* pGS, int Owner, int64_t Mask, vec2 Position, const vec2* pDestination, float Radius, bool ShowProgress)
+void CWorldObjective::Setup(CGS* pGS, int Owner, int64_t Mask, vec2 Position, const vec2* pDestination, float Radius, bool ShowProgress, bool ShowCenter)
 {
 	Reset();
 	if(!pGS)
@@ -52,10 +54,13 @@ void CWorldObjective::Setup(CGS* pGS, int Owner, int64_t Mask, vec2 Position, co
 	m_Group = Group;
 	m_Mask = Mask;
 
-	if(auto* pObjective = Group->CreatePickup(Position, POWERUP_ARMOR))
+	if(ShowCenter)
 	{
-		m_pObjective = pObjective;
-		pObjective->SetMask(Mask);
+		if(auto* pObjective = Group->CreatePickup(Position, POWERUP_ARMOR))
+		{
+			m_pObjective = pObjective;
+			pObjective->SetMask(Mask);
+		}
 	}
 	if(ShowProgress)
 	{
