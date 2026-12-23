@@ -182,6 +182,15 @@ json BuildSources(const json& Snapshot)
 				Sources[ItemID].push_back(Label);
 		}
 	}
+	for(const auto& Reward : Array(Snapshot, "quest_bot_rewards"))
+	{
+		const int ItemID = Int(Reward, "item_id");
+		const int Amount = Int(Reward, "amount");
+		const int QuestID = Int(Reward, "quest_id", 0);
+		const int Step = Int(Reward, "step", 0);
+		if(ItemID > 0 && Amount > 0)
+			Sources[ItemID].push_back("quest_bot_reward:" + std::to_string(QuestID) + ":" + std::to_string(Step));
+	}
 	for(const auto& Quest : Array(Snapshot, "quests"))
 	{
 		const std::string Label = "quest:" + std::to_string(Int(Quest, "id"));
@@ -742,17 +751,6 @@ json Simulate(const json& Snapshot)
 				else
 					BaseRolls = {1, 2};
 
-				if(Type == "fish")
-				{
-					std::vector<int> FishingRolls;
-					for(const int BaseRoll : BaseRolls)
-					{
-						FishingRolls.push_back(BaseRoll);
-						FishingRolls.push_back(BaseRoll + 1);
-					}
-					BaseRolls = std::move(FishingRolls);
-				}
-
 				double ExpectedAmount = 0.0;
 				for(const int BaseRoll : BaseRolls)
 					ExpectedAmount += ExpectedBonusAdjustedAmount(BaseRoll, Percent);
@@ -760,6 +758,8 @@ json Simulate(const json& Snapshot)
 
 				if(Type == "ore")
 					ExpectedAmount += std::max(0.0, Number(C.value("bonuses", json::object()), "miner_potion_extra_expected", 0.0));
+				// Runtime: when equipped, double line doubles the completed fish
+				// catch with a 10% roll. Its expected multiplier is therefore 1.1.
 				if(Type == "fish" && Bool(C, "double_line_equipped"))
 					ExpectedAmount *= 1.10;
 
