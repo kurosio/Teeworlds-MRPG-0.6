@@ -8,6 +8,7 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -1105,10 +1106,98 @@ json Run(const json& Snapshot)
 		}
 		Candidate.erase("variants");
 		const json CandidateReport = Simulate(Candidate);
+		const json ObjectiveScore = ScoreObjective(CandidateReport, Snapshot.value("objective", json::object()));
+
+		json Robustness = {
+			{"available", false},
+			{"reason", "Supply sensitivity_cases and an owner-approved objective to measure worst-case stability."}
+		};
+		const auto& SensitivityCases = Array(Snapshot, "sensitivity_cases");
+		if(!SensitivityCases.empty() && ObjectiveScore.value("available", false))
+		{
+			std::vector<double> Scores;
+			json CaseReports = json::array();
+			for(const auto& SensitivityCase : SensitivityCases)
+			{
+				json CaseErrors = json::array();
+				json CaseSnapshot = ApplyVariant(Candidate, SensitivityCase, CaseErrors);
+				if(!CaseErrors.empty())
+				{
+					CaseReports.push_back({
+						{"name", String(SensitivityCase, "name", "unnamed")},
+						{"available", false},
+						{"errors", std::move(CaseErrors)}
+					});
+					continue;
+				}
+
+				if(CaseSnapshot.contains("meta") && CaseSnapshot["meta"].is_object())
+				{
+					CaseSnapshot["meta"]["sensitivity_case"] = String(SensitivityCase, "name", "unnamed");
+					CaseSnapshot["meta"].erase("content_hash");
+					CaseSnapshot["meta"].erase("snapshot_id");
+				}
+				const json CaseReport = Simulate(CaseSnapshot);
+				const json CaseScore = ScoreObjective(CaseReport, Snapshot.value("objective", json::object()));
+				if(CaseReport.value("verdict", "error") == "error" || !CaseScore.value("available", false))
+				{
+					CaseReports.push_back({
+						{"name", String(SensitivityCase, "name", "unnamed")},
+						{"available", false},
+						{"verdict", CaseReport.value("verdict", "error")},
+						{"errors", CaseReport.value("errors", json::array())}
+					});
+					continue;
+				}
+
+				const double Score = Number(CaseScore, "weighted_score");
+				Scores.push_back(Score);
+				CaseReports.push_back({
+					{"name", String(SensitivityCase, "name", "unnamed")},
+					{"available", true},
+					{"weighted_score", Score},
+					{"verdict", CaseReport.value("verdict", "unknown")}
+				});
+			}
+
+			if(Scores.size() == SensitivityCases.size() && !Scores.empty())
+			{
+				const double Mean = std::accumulate(Scores.begin(), Scores.end(), 0.0) / static_cast<double>(Scores.size());
+				const double Worst = *std::min_element(Scores.begin(), Scores.end());
+				const double Best = *std::max_element(Scores.begin(), Scores.end());
+				double Variance = 0.0;
+				for(const double Score : Scores)
+					Variance += (Score - Mean) * (Score - Mean);
+				Variance /= static_cast<double>(Scores.size());
+				Robustness = {
+					{"available", true},
+					{"case_count", Scores.size()},
+					{"mean_score", Mean},
+					{"worst_case_score", Worst},
+					{"best_case_score", Best},
+					{"score_stddev", std::sqrt(Variance)},
+					{"stability_score", Worst},
+					{"ranking_rule", "worst_case_owner_objective_score"},
+					{"cases", std::move(CaseReports)}
+				};
+			}
+			else
+			{
+				Robustness = {
+					{"available", false},
+					{"reason", "At least one sensitivity case failed validation or did not produce the approved objective metrics; robust ranking is withheld."},
+					{"successful_cases", Scores.size()},
+					{"total_cases", SensitivityCases.size()},
+					{"cases", std::move(CaseReports)}
+				};
+			}
+		}
+
 		Base["variants"].push_back({
 			{"name", String(Variant, "name", "unnamed")},
 			{"report", CandidateReport},
-			{"objective_score", ScoreObjective(CandidateReport, Snapshot.value("objective", json::object()))},
+			{"objective_score", ObjectiveScore},
+			{"robustness", Robustness},
 			{"status", CandidateReport.value("verdict", "unknown")}
 		});
 	}
