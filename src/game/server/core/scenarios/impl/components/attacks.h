@@ -200,11 +200,13 @@ private:
 	bool Hits(vec2 Pos, vec2 Center) const
 	{
 		if(m_Shape == "rect")
-			return IsInRotatedRect(Pos, Center, m_ResolvedWidth, m_ResolvedHeight, m_ResolvedAngle);
+			return m_ResolvedWidth > 0.f && m_ResolvedHeight > 0.f &&
+				IsInRotatedRect(Pos, Center, m_ResolvedWidth, m_ResolvedHeight, m_ResolvedAngle);
 		if(m_Shape == "line")
-			return IsInRotatedRect(Pos, Center, m_ResolvedLength, m_ResolvedWidth, m_ResolvedAngle);
+			return m_ResolvedLength > 0.f && m_ResolvedWidth > 0.f &&
+				IsInRotatedRect(Pos, Center, m_ResolvedLength, m_ResolvedWidth, m_ResolvedAngle);
 		if(m_Shape == "cone")
-			return IsInCone(Pos, Center, m_ResolvedRadius, m_ResolvedAngle, m_ResolvedSpread);
+			return m_ResolvedRadius > 0.f && IsInCone(Pos, Center, m_ResolvedRadius, m_ResolvedAngle, m_ResolvedSpread);
 		return IsInCircle(Pos, Center, m_ResolvedRadius);
 	}
 
