@@ -926,7 +926,7 @@ void ScenarioBase::AdvanceStep(std::optional<StepId> Target)
 		// at runtime as a last line of defence (the editor also validates the graph).
 		const StepId& CalledStepId = pStep->GetCallStepId();
 		if(std::ranges::any_of(m_vPhaseReturnStack, [&](const StepId& ReturnStep)
-			{ return ReturnStep == CalledStepId; }) ||
+			{ return ReturnStep == pStep->GetID(); }) ||
 			CalledStepId == pStep->GetID() || m_vPhaseReturnStack.size() >= MAX_PHASE_CALL_DEPTH)
 		{
 			dbg_msg("scenario", "scenario %d rejected recursive or excessively deep phase call: '%s' -> '%s' (depth %zu)",
