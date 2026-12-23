@@ -163,6 +163,15 @@ set(TARGETS_OWN)
 set(TARGETS_DEP)
 set(TARGETS_LINK)
 
+# Deterministic, read-only balance simulation CLI. It deliberately has no game
+# server/database dependency and consumes normalized snapshots over stdin.
+add_executable(mrpg_balance_simulator EXCLUDE_FROM_ALL
+  src/tools/balance_simulator.cpp
+)
+target_include_directories(mrpg_balance_simulator PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_features(mrpg_balance_simulator PRIVATE cxx_std_20)
+set_target_properties(mrpg_balance_simulator PROPERTIES FOLDER "Tools/Balance")
+
 # Keep generated IDE solutions (including Visual Studio's CMake Target View)
 # organized by component rather than presenting a flat target list.
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
