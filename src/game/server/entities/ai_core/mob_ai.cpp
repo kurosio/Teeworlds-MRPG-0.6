@@ -3,6 +3,7 @@
 #include <scenarios/base/scenario_actors.h>
 
 #include <game/server/gamecontext.h>
+#include <base/balance_math.h>
 #include <game/server/entity_manager.h>
 #include <generated/server_data.h>
 
@@ -78,9 +79,7 @@ void CMobAI::OnRewardPlayer(CPlayer* pPlayer, vec2 Force) const
 	// Use floating-point level scaling before rounding; integer division here
 	// would silently flatten the curve for every level between 20-level steps.
 	{
-		const float Power = (float)maximum(1, m_pMobInfo->m_Power);
-		const float LevelScale = 1.0f + static_cast<float>(MobLevel) / 20.0f;
-		int goldGain = maximum(1, round_to_int(0.5f * sqrtf(Power) * LevelScale));
+		int goldGain = mrpg::balance::calculate_mob_gold(m_pMobInfo->m_Power, MobLevel);
 		pPlayer->Account()->GetBonusManager().ApplyBonuses(MultiplierType::Gold, &goldGain);
 
 		if(showMessages)
@@ -123,7 +122,7 @@ void CMobAI::OnRewardPlayer(CPlayer* pPlayer, vec2 Force) const
 				continue;
 
 			const auto* pItemInfo = GS()->GetItemInfo(DropID);
-			const float FinalChance = minimum(m_pMobInfo->m_aRandomItem[i] * LuckyScale + GuildDropChanceBonus, 100.0f);
+			const float FinalChance = mrpg::balance::calculate_mob_drop_chance(m_pMobInfo->m_aRandomItem[i], LuckyChance, GuildDropChanceBonus);
 			pPlayer->Account()->GetBonusManager().ApplyBonuses(MultiplierType::MobDrop, &DropValue);
 
 			// currency -> direct inventory
