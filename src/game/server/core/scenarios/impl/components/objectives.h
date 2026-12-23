@@ -409,9 +409,9 @@ class ScenarioDefeatMobsComponent final : public TimedObjectiveComponent, public
 	ScopedEventListener m_ListenerScope {};
 	EMode m_Mode { EMode::Annihilation };
 	int m_TargetKills {};
-	//! `kill_target` of the blueprint; 0 or less = every spawned mob, counted on each start.
-	int m_KillTarget {};
-	int m_Duration {};
+	//! Kill target and duration are evaluated once when the objective starts.
+	ScenarioNumberField m_KillTarget {static_cast<int>(NOPE)};
+	ScenarioNumberField m_Duration {0};
 	int m_KillsMade {};
 	int64_t m_TargetTick{};
 	std::map<int, int> m_SpawnedBotIds {};
@@ -440,8 +440,8 @@ public:
 	{
 		InitObjectiveFields(j);
 		m_Mode = ParseMode(j.value("mode", ""));
-		m_KillTarget = j.value("kill_target", (int)NOPE);
-		m_Duration = j.value("duration", 0);
+		m_KillTarget = ParseNumberField(j, "kill_target", static_cast<int>(NOPE));
+		m_Duration = ParseNumberField(j, "duration", 0);
 		m_ListenerScope.Init(this, IEventListener::CharacterDeath);
 	}
 
@@ -453,7 +453,8 @@ private:
 	{
 		if(m_Mode == EMode::Survival)
 		{
-			m_TargetTick = Server() ? Deadline(Server()->Tick(), Server()->TickSpeed(), m_Duration) : 0;
+			const int Duration = std::max(0, EvalNumberField(m_Duration));
+			m_TargetTick = Server() ? Deadline(Server()->Tick(), Server()->TickSpeed(), Duration) : 0;
 			m_Spawn.SpawnMobs(*Scenario());
 			return;
 		}
@@ -461,7 +462,7 @@ private:
 		m_ListenerScope.Register();
 		m_SpawnedBotIds.clear();
 		m_KillsMade = 0;
-		m_TargetKills = m_KillTarget;
+		m_TargetKills = EvalNumberField(m_KillTarget);
 		m_Spawn.SpawnMobs(*Scenario(), [this](const CPlayerBot& Bot)
 		{
 			m_SpawnedBotIds.insert_or_assign(Bot.GetCID(), Bot.GetBotMobID());
