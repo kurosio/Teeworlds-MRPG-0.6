@@ -513,8 +513,7 @@ json Simulate(const json& Snapshot)
 			else
 			{
 				const double Respawn = Number(Node, "respawn_seconds", -1.0);
-				if(Respawn >= 0.0)
-					CohortReport["expected_cycle_seconds"] = Respawn;
+				CohortReport["respawn_seconds"] = Respawn >= 0.0 ? json(Respawn) : json(nullptr);
 				CohortReport["limitations"] = json::array({"Mining/farming action cadence is not defined by the content record; cycle time is not inferred."});
 				if(Bool(C, "assumed"))
 					CohortReport["status"] = "assumed";
@@ -805,7 +804,7 @@ json ScoreObjective(const json& CandidateReport, const json& Objective)
 json Run(const json& Snapshot)
 {
 	json Base = Simulate(Snapshot);
-	if(!Errors.empty())
+	if(!Base.value("errors", json::array()).empty())
 		return Base;
 	Base["variants"] = json::array();
 	for(const auto& Variant : Array(Snapshot, "variants"))
