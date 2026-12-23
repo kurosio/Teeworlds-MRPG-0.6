@@ -12,6 +12,7 @@
 #include <game/server/core/components/guilds/guild_data.h>
 #include <game/server/core/components/tunes/tune_zone_manager.h>
 #include <game/server/core/components/skills/entities/attack_teleport/attack_teleport.h>
+#include <game/server/core/balance/balance_math.h>
 
 CMobAI::CMobAI(MobBotInfo* pNpcInfo, CPlayerBot* pPlayer, CCharacterBotAI* pCharacter)
 	: CBaseAI(pPlayer, pCharacter), m_pMobInfo(pNpcInfo) { }
@@ -78,9 +79,7 @@ void CMobAI::OnRewardPlayer(CPlayer* pPlayer, vec2 Force) const
 	// Use floating-point level scaling before rounding; integer division here
 	// would silently flatten the curve for every level between 20-level steps.
 	{
-		const float Power = (float)maximum(1, m_pMobInfo->m_Power);
-		const float LevelScale = 1.0f + static_cast<float>(MobLevel) / 20.0f;
-		int goldGain = maximum(1, round_to_int(0.5f * sqrtf(Power) * LevelScale));
+		int goldGain = BalanceMath::CalculateMobGoldGain(m_pMobInfo->m_Power, MobLevel);
 		pPlayer->Account()->GetBonusManager().ApplyBonuses(MultiplierType::Gold, &goldGain);
 
 		if(showMessages)
@@ -111,7 +110,7 @@ void CMobAI::OnRewardPlayer(CPlayer* pPlayer, vec2 Force) const
 
 	// drop item's
 	{
-		const float LuckyScale = 1.0f + pPlayer->GetTotalAttributeChance(AttributeIdentifier::LuckyDropItem).value_or(0.f) / 100.0f;
+		const float LuckyDropItemPercent = pPlayer->GetTotalAttributeChance(AttributeIdentifier::LuckyDropItem).value_or(0.f);
 		auto* pGuild = pPlayer->Account()->GetGuild();
 		const float GuildDropChanceBonus = pGuild ? float(GUILD_PROGRESSION_PERCENT_PER_LEVEL * pGuild->GetProgressionLevel(GuildProgression::MobDropChance)) : 0.0f;
 
@@ -123,7 +122,7 @@ void CMobAI::OnRewardPlayer(CPlayer* pPlayer, vec2 Force) const
 				continue;
 
 			const auto* pItemInfo = GS()->GetItemInfo(DropID);
-			const float FinalChance = minimum(m_pMobInfo->m_aRandomItem[i] * LuckyScale + GuildDropChanceBonus, 100.0f);
+			const float FinalChance = BalanceMath::CalculateMobDropChance(m_pMobInfo->m_aRandomItem[i], LuckyDropItemPercent, GuildDropChanceBonus);
 			pPlayer->Account()->GetBonusManager().ApplyBonuses(MultiplierType::MobDrop, &DropValue);
 
 			// currency -> direct inventory
