@@ -62,6 +62,10 @@ def main() -> int:
             "id": 4, "name": "Test Ore", "type": "ore", "level": 1,
             "health": 100, "respawn_seconds": 20, "action_seconds_per_hit": 0.5,
             "items": [{"item_id": 2, "weight": 1, "amount": 4}]
+        }, {
+            "id": 5, "name": "Test Fish", "type": "fish", "level": 1,
+            "health": 20,
+            "items": [{"item_id": 1, "weight": 1, "amount": 2}]
         }],
         "quests": [{
             "id": 9, "name": "Test Quest", "experience": 100, "gold": 100,
@@ -141,6 +145,10 @@ def main() -> int:
     assert mob["expected_drops"][0]["expected_amount_per_kill"] == 1.0, mob
     assert report["nodes"][0]["cohorts"][0]["actions_to_harvest"] == 4, report["nodes"][0]
     assert report["nodes"][0]["cohorts"][0]["expected_cycle_seconds"] == 22, report["nodes"][0]
+    assert report["nodes"][0]["items"][0]["cohorts"][0]["expected_amount_per_harvest"] == 5.5, report["nodes"][0]
+    fish = report["nodes"][1]
+    assert fish["cohorts"][0]["expected_cycle_seconds"] == 13.5, fish
+    assert fish["items"][0]["cohorts"][0]["expected_amount_per_harvest"] == 2.75, fish
     assert report["quests"][0]["cohorts"][0]["experience"] == 242, report["quests"][0]
     assert len(report["boxes"]) == 1, report
     assert len(report["trade_analysis"]["same_currency_spreads"]) == 1, report["trade_analysis"]
