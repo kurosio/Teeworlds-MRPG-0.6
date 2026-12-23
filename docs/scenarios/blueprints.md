@@ -366,3 +366,31 @@
   "lines":[{"tag":"smith","text":"What happened?"},{"text":"The bridge. Help me."},{"tag":"smith","text":"On my way.","emoticon":1}]},
  {"type":"actor_action","tag":"smith","action":"behavior","behavior":"follow","target":"group","fight":true,"fight_tag":"wolves"}]
 ```
+
+
+## Group quorum and anti-stall policy
+
+The default `entire_group: true` behavior remains strict: every participant must satisfy
+the condition. Group scenarios (`dungeon` and `world`) can opt into a root-level
+`group_policy` so one inactive participant cannot hold the team indefinitely:
+
+```json
+{
+  "group_policy": {
+    "resolve_after": 120,
+    "min_participants": 2,
+    "min_ratio": 0.5
+  }
+}
+```
+
+All participants are required for the first 120 seconds. Afterwards, an `entire_group`
+condition needs `max(min_participants, ceil(current participants * min_ratio))`, capped at
+the current group size. The timer starts when the scenario starts. The policy applies to
+all `entire_group` conditions in that run, including event handlers. It does not remove
+anyone from the group and death/respawn is not treated as an explicit refusal. Old
+blueprints without `group_policy` keep their previous behavior.
+
+A participant cannot join two overlapping group/world sessions; this avoids receiving
+contradictory objectives from two shared runs. Nested single-player scenes remain allowed
+and use deterministic registration order for shared player control.

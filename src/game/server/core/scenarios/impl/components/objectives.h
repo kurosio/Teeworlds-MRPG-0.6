@@ -208,7 +208,11 @@ private:
 
 		const auto Text = Scenario()->ExpandVariables(m_Broadcast);
 		if(m_EntireGroup)
-			BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "{} ({}/{}).", Text, m_InitialDrops - m_Objective.GetRemaining(), m_InitialDrops);
+		{
+			const int Required = Scenario()->RequiredGroupParticipants(m_InitialDrops);
+			BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "{} ({}/{} required).", Text,
+				m_Objective.GetCollectedCount(), Required);
+		}
 		else
 			BroadcastObjectiveProgress(ObjectiveSecondsLeft(), Text.c_str());
 	}
@@ -236,8 +240,11 @@ private:
 		m_Objective.RefreshLifetime(Server()->TickSpeed() * g_Config.m_SvDroppedItemLifetime);
 
 		// everybody collected, or — for entire_group: false — the first one did
+		const int Required = m_EntireGroup
+			? Scenario()->RequiredGroupParticipants(m_InitialDrops)
+			: 1;
 		const bool Collected = m_EntireGroup
-			? m_Objective.IsCompleted()
+			? m_Objective.GetCollectedCount() >= Required
 			: m_Objective.GetRemaining() < m_InitialDrops;
 		if(Collected)
 			FinishObjective();
@@ -371,7 +378,10 @@ private:
 		else
 		{
 			const auto Pos = Position();
-			const bool Near = MatchesParticipants([&](CPlayer* pPlayer) { return IsCharacterNear(pPlayer, Pos, m_Radius); });
+			const auto Participants = GetParticipants();
+			const int NearCount = Participants.CountIf([&](CPlayer* pPlayer) { return IsCharacterNear(pPlayer, Pos, m_Radius); });
+			const int Required = m_EntireGroup ? Scenario()->RequiredGroupParticipants(Participants.Count()) : 1;
+			const bool Near = m_EntireGroup ? (Required > 0 && NearCount >= Required) : NearCount > 0;
 			bool Contested = false;
 			if(m_Mode == EMode::Defend)
 				Scenario()->ForEachTagged(m_Tag, [&](CPlayerBot& Bot) { Contested |= IsCharacterNear(&Bot, Pos, m_Radius); });
@@ -388,8 +398,10 @@ private:
 				{
 					if(!Near)
 					{
-						if(m_EntireGroup)
+						if(m_EntireGroup && Required >= Participants.Count())
 							BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "ESCORT PAUSED: bring every player within {} units of the cargo. Route progress: {}%.", m_Radius, Percent);
+						else if(m_EntireGroup)
+							BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "ESCORT PAUSED: bring at least {} players within {} units of the cargo ({}/{}). Route progress: {}%.", Required, m_Radius, NearCount, Required, Percent);
 						else
 							BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "ESCORT PAUSED: bring at least one player within {} units of the cargo. Route progress: {}%.", m_Radius, Percent);
 					}
@@ -400,8 +412,10 @@ private:
 					BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "DEFEND BLOCKED: clear enemies from the marked circle. Progress: {}%.", Percent);
 				else if(!Near)
 				{
-					if(m_EntireGroup)
+					if(m_EntireGroup && Required >= Participants.Count())
 						BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "DEFEND: every player must enter the marked circle. Progress: {}%.", Percent);
+					else if(m_EntireGroup)
+						BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "DEFEND: at least {} players must enter the marked circle ({}/{}). Progress: {}%.", Required, NearCount, Required, Percent);
 					else
 						BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "DEFEND: at least one player must enter the marked circle. Progress: {}%.", Percent);
 				}
@@ -746,7 +760,14 @@ private:
 				BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "Capture interrupted. Return to the marked point.");
 			}
 			else if(Scenario()->IsSecondBoundary())
-				BroadcastObjectiveProgress(ObjectiveSecondsLeft(), m_EntireGroup ? "Gather at the marked point." : "Reach the marked point.");
+			{
+				const auto Participants = GetParticipants();
+				const int Required = Scenario()->RequiredGroupParticipants(Participants.Count());
+				if(m_EntireGroup && Required < Participants.Count())
+					BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "Gather at the marked point: {} participants required.", Required);
+				else
+					BroadcastObjectiveProgress(ObjectiveSecondsLeft(), m_EntireGroup ? "Gather at the marked point." : "Reach the marked point.");
+			}
 
 			return;
 		}

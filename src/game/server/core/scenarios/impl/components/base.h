@@ -198,7 +198,13 @@ protected:
 	template<typename P>
 	bool MatchesParticipants(const ScenarioParticipants& Participants, P Pred) const
 	{
-		return m_EntireGroup ? Participants.All(Pred) : Participants.Any(Pred);
+		if(Participants.Empty())
+			return false;
+		if(!m_EntireGroup)
+			return Participants.Any(Pred);
+
+		const int Required = Scenario()->RequiredGroupParticipants(Participants.Count());
+		return Required > 0 && Participants.CountIf(Pred) >= Required;
 	}
 
 	//! MatchesParticipants() for a component that needs the participants once.

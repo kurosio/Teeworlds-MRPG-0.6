@@ -43,6 +43,7 @@ public:
 
 	bool IsCompleted();
 	int GetRemaining() const { return static_cast<int>(m_vDrops.size()); }
+	int GetCollectedCount() const { return m_Collected; }
 
 private:
 	struct Drop
@@ -53,6 +54,7 @@ private:
 
 	CGS* m_pGS {};
 	std::vector<Drop> m_vDrops {};
+	int m_Collected {};
 	void PruneCollected();
 };
 

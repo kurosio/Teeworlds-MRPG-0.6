@@ -373,8 +373,9 @@ class ScenarioMovementConditionComponent final : public ConditionBranchComponent
 		{
 			return IsCharacterNear(pPlayer, m_Position, GetZoneRadius());
 		});
+		const int Required = Scenario()->RequiredGroupParticipants(Participants.Count());
 
-		BroadcastObjective("Move to the marked area ({}/{}).", InZone, Participants.Count());
+		BroadcastObjective("Move to the marked area ({}/{} required).", InZone, Required);
 	}
 
 public:
@@ -575,8 +576,9 @@ private:
 		if(m_EntireGroup)
 		{
 			const auto Participants = GetParticipants();
+			const int Required = Scenario()->RequiredGroupParticipants(Participants.Count());
 			const auto Written = Participants.CountIf([this](CPlayer* pPlayer) { return m_vWritten.contains(pPlayer->GetCID()); });
-			BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "Type '{}' in chat ({}/{}).", m_ChatCode, Written, Participants.Count());
+			BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "Type '{}' in chat ({}/{} required).", m_ChatCode, Written, Required);
 		}
 		else
 			BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "Type '{}' in chat.", m_ChatCode);
@@ -771,10 +773,17 @@ private:
 	{
 		if(!m_Remove)
 			return;
-		Participants.ForEach([this](CPlayer* pPlayer)
+		int Remaining = m_EntireGroup ? Scenario()->RequiredGroupParticipants(Participants.Count()) : INT32_MAX;
+		Participants.ForEach([this, &Remaining](CPlayer* pPlayer)
 		{
+			if(Remaining <= 0)
+				return;
 			if(auto* pItem = pPlayer->GetItem(m_ItemID); pItem && pItem->GetValue() >= m_Required)
+			{
 				pItem->Remove(m_Required);
+				if(m_EntireGroup)
+					--Remaining;
+			}
 		});
 	}
 

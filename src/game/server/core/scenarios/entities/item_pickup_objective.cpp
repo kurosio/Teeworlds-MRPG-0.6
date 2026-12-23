@@ -9,6 +9,7 @@ bool CItemPickupObjective::Setup(CGS* pGS, vec2 Pos, const CItem& Item, const st
 	Reset();
 
 	m_pGS = pGS;
+	m_Collected = 0;
 	if(!m_pGS || !Item.IsValid() || vpPlayers.empty())
 		return false;
 
@@ -52,6 +53,7 @@ void CItemPickupObjective::Reset()
 	}
 
 	m_vDrops.clear();
+	m_Collected = 0;
 }
 
 bool CItemPickupObjective::IsCompleted()
@@ -70,6 +72,9 @@ void CItemPickupObjective::PruneCollected()
 
 	std::erase_if(m_vDrops, [this](const Drop& Drop)
 	{
-		return !Drop.m_pEntity || !m_pGS->m_World.ExistEntity(Drop.m_pEntity);
+		const bool Collected = !Drop.m_pEntity || !m_pGS->m_World.ExistEntity(Drop.m_pEntity);
+		if(Collected)
+			++m_Collected;
+		return Collected;
 	});
 }
