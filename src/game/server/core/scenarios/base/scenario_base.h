@@ -309,7 +309,8 @@ public:
 	//! True only after the configured group-policy deadline (never for single-player runs).
 	bool IsGroupQuorumActive() const;
 	//! Checks the active-participant quorum; caller passes live participants and those who passed.
-	bool IsEntireGroupSatisfied(int ActiveParticipants, int SatisfiedParticipants) const;
+	int GetParticipantCount() const;
+	bool IsEntireGroupSatisfied(int TotalParticipants, int ActiveParticipants, int SatisfiedParticipants) const;
 	/**
 	 * @brief Players this scenario currently drives.
 	 *

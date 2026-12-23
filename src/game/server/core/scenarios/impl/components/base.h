@@ -204,6 +204,7 @@ protected:
 		if(!Scenario()->IsGroupQuorumActive())
 			return Participants.All(Pred);
 
+		const int Total = Scenario()->GetParticipantCount();
 		int Active = 0;
 		int Satisfied = 0;
 		Participants.ForEach([this, &Active, &Satisfied, &Pred](CPlayer* pPlayer)
@@ -214,7 +215,7 @@ protected:
 			if(Pred(pPlayer))
 				++Satisfied;
 		});
-		return Scenario()->IsEntireGroupSatisfied(Active, Satisfied);
+		return Scenario()->IsEntireGroupSatisfied(Total, Active, Satisfied);
 	}
 
 	//! MatchesParticipants() for a component that needs the participants once.

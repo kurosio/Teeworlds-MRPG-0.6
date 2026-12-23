@@ -574,10 +574,12 @@ int main(int argc, const char** argv)
 		assert(!PolicyRun.IsEntireGroupSatisfied(4, 3));
 		PolicyArena.m_pServer->Advance(2);
 		assert(PolicyRun.IsGroupQuorumActive());
-		assert(PolicyRun.IsEntireGroupSatisfied(4, 2));
-		assert(!PolicyRun.IsEntireGroupSatisfied(4, 1));
-		assert(!PolicyRun.IsEntireGroupSatisfied(1, 1));
-		assert(!PolicyRun.IsEntireGroupSatisfied(0, 0));
+		assert(PolicyRun.IsEntireGroupSatisfied(4, 3, 2));
+		assert(!PolicyRun.IsEntireGroupSatisfied(4, 3, 1));
+		assert(!PolicyRun.IsEntireGroupSatisfied(4, 1, 1));
+		assert(!PolicyRun.IsEntireGroupSatisfied(2, 1, 0));
+		assert(PolicyRun.IsEntireGroupSatisfied(2, 1, 1));
+		assert(!PolicyRun.IsEntireGroupSatisfied(0, 0, 0));
 		PolicyRun.Stop();
 
 		TestScenario SingleRun(SCENEKIND_UNIVERSAL);

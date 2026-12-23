@@ -387,14 +387,24 @@ bool ScenarioBase::IsGroupQuorumActive() const
 	return int64_t(pServer->Tick()) - m_ScenarioStartTick >= ResolveAfterTicks;
 }
 
-bool ScenarioBase::IsEntireGroupSatisfied(int ActiveParticipants, int SatisfiedParticipants) const
+int ScenarioBase::GetParticipantCount() const
 {
-	if(ActiveParticipants <= 0 || SatisfiedParticipants < 0 || SatisfiedParticipants > ActiveParticipants)
+	int Count = 0;
+	ForEachClientID([&Count](int) { ++Count; });
+	return Count;
+}
+
+bool ScenarioBase::IsEntireGroupSatisfied(int TotalParticipants, int ActiveParticipants, int SatisfiedParticipants) const
+{
+	if(TotalParticipants <= 0 || ActiveParticipants < 0 || ActiveParticipants > TotalParticipants ||
+		SatisfiedParticipants < 0 || SatisfiedParticipants > ActiveParticipants)
 		return false;
 	if(!IsGroupQuorumActive())
-		return SatisfiedParticipants == ActiveParticipants;
+		return SatisfiedParticipants == TotalParticipants;
 
-	const int RequiredByRatio = static_cast<int>(std::ceil(ActiveParticipants * m_GroupPolicy->m_MinRatio));
+	// The denominator is the current scenario roster, not just survivors. This prevents
+	// a large group from collapsing to a one-player quorum when most members are dead.
+	const int RequiredByRatio = static_cast<int>(std::ceil(TotalParticipants * m_GroupPolicy->m_MinRatio));
 	const int Required = std::max(m_GroupPolicy->m_MinParticipants, RequiredByRatio);
 	return ActiveParticipants >= Required && SatisfiedParticipants >= Required;
 }
