@@ -365,6 +365,43 @@ void ScenarioBase::SetupFromBlueprint(const nlohmann::json& Blueprint)
 		}
 	}
 
+	// call_step_id is a subroutine edge, not an ordinary branch. Reject recursive
+	// call graphs before any component OnStart side effects can run. Ordinary scenario
+	// loops remain valid because only the explicit call_step_id edges are traversed.
+	std::map<StepId, uint8_t, std::less<>> CallVisitState;
+	std::function<bool(const StepId&)> HasRecursivePhaseCall = [&](const StepId& StepID)
+	{
+		auto& State = CallVisitState[StepID];
+		if(State == 1)
+			return true;
+		if(State == 2)
+			return false;
+
+		State = 1;
+		const auto It = m_mSteps.find(StepID);
+		if(It != m_mSteps.end())
+		{
+			const auto& CalledStepID = It->second.GetCallStepId();
+			if(!CalledStepID.empty() && m_mSteps.contains(CalledStepID) && HasRecursivePhaseCall(CalledStepID))
+			{
+				dbg_msg("scenario", "scenario %d has a recursive phase call at step '%s' -> '%s'",
+					m_ScenarioID, StepID.c_str(), CalledStepID.c_str());
+				return true;
+			}
+		}
+		State = 2;
+		return false;
+	};
+	for(const auto& [StepID, Step] : m_mSteps)
+	{
+		(void)Step;
+		if(HasRecursivePhaseCall(StepID))
+		{
+			m_InvalidBlueprint = true;
+			break;
+		}
+	}
+
 	// the first step of the blueprint starts the scenario
 	if(!m_vStepOrder.empty())
 		m_StartStepId = m_vStepOrder.front();
@@ -925,11 +962,9 @@ void ScenarioBase::AdvanceStep(std::optional<StepId> Target)
 		// grow the return stack forever without making progress. Reject that cycle
 		// at runtime as a last line of defence (the editor also validates the graph).
 		const StepId& CalledStepId = pStep->GetCallStepId();
-		if(std::ranges::any_of(m_vPhaseReturnStack, [&](const StepId& ReturnStep)
-			{ return ReturnStep == pStep->GetID(); }) ||
-			CalledStepId == pStep->GetID() || m_vPhaseReturnStack.size() >= MAX_PHASE_CALL_DEPTH)
+		if(m_vPhaseReturnStack.size() >= MAX_PHASE_CALL_DEPTH)
 		{
-			dbg_msg("scenario", "scenario %d rejected recursive or excessively deep phase call: '%s' -> '%s' (depth %zu)",
+			dbg_msg("scenario", "scenario %d rejected excessively deep phase call: '%s' -> '%s' (depth %zu)",
 				m_ScenarioID, pStep->GetID().c_str(), CalledStepId.c_str(), m_vPhaseReturnStack.size());
 			Stop();
 			return;
