@@ -407,6 +407,10 @@ protected:
 private:
 	void OnActiveImpl() override
 	{
+		// Refresh the audience even when the last participant leaves. Keeping an old mask can
+		// expose this scenario's marker to a later player that reuses the same client slot.
+		m_Marker.Update(Scenario()->GetClientsMask(), m_Position, 0.f);
+
 		const auto Participants = GetParticipants();
 		if(Participants.Empty())
 			return;
@@ -414,8 +418,6 @@ private:
 		if(TickBranch(Participants))
 			return;
 
-		// The persistent circle shows the exact same radius used by EvaluateCondition().
-		m_Marker.Update(Scenario()->GetClientsMask(), m_Position, 0.f);
 		if(Scenario()->IsSecondBoundary())
 			AnnounceProgress(Participants);
 	}
