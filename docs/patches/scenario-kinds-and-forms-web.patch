@@ -1,17 +1,22 @@
+Web editor update: shootmarker rules in SCENARIO_LOGIC (only the participants'
+own projectiles count; the marker that takes its last hit disappears at once),
+matching editor defaults, compat/events tests. Regenerated against web main,
+on top of scenario-group-policy-mob-attack-web.patch. Apply from the web
+repository root: git apply *.patch (filename order).
 diff --git a/editor-studio/SCENARIO_LOGIC.md b/editor-studio/SCENARIO_LOGIC.md
-index f1b65b8..16c47e7 100644
+index ecb7aea..bc419c9 100644
 --- a/editor-studio/SCENARIO_LOGIC.md
 +++ b/editor-studio/SCENARIO_LOGIC.md
-@@ -70,7 +70,7 @@ not necessarily end its step: the step completion logic, other components and st
- | `use_chat_code` | Waits for an exact chat message from any participant. `hidden` hides the objective reminder, not the chat message itself. |
+@@ -103,7 +103,7 @@ not necessarily end its step: the step completion logic, other components and st
  | `item_condition` | Waits until the participants (one of them, or all of them with `entire_group`) have the required quantity, optionally removing that quantity from each. |
  | `pick_item_task` | Creates personal drops for eligible participants and waits for the pickups (all of them with `entire_group`); unused drops are cleaned up at step end. |
+ | `world_objective` | [Защита точки, доставка груза и фазы босса](#world_objective) с общей полосой прогресса. |
 -| `shootmarkers` | Creates markers and waits until participants destroy all of them with projectiles; remaining markers are cleaned up at step end. |
 +| `shootmarkers` | Creates markers and waits until participants destroy all of them with their own projectiles; the marker that takes its last hit disappears at once, and remaining markers are cleaned up at step end. |
  | `defeat_mobs` | Spawns configured mobs. Annihilation waits until none remain, wave counts kills, and survival waits for a timer; scenario mobs are cleaned up at step end. |
- | `activate_point` | Requires one or all participants at a point for `duration` seconds. Leaving interrupts the capture and resets its timer. |
- 
-@@ -159,9 +159,12 @@ add menu offers the same names in every mode.
+ | `check` | Проверяет выражение при входе или ждёт выполнения условия до таймаута. |
+ | `spawn_mobs` | Призывает мобов с тегом и сразу завершает действие. |
+@@ -278,9 +278,12 @@ add menu offers the same names in every mode.
    objective ends only when all of them are collected. A participant that already owns a
    non-stackable item is skipped; if every participant already owns it, the step completes
    at once.
@@ -27,14 +32,14 @@ index f1b65b8..16c47e7 100644
  - **Step lifetime.** Markers and uncollected drops are removed when the step ends, so an
    aborted or finished objective never leaves entities for the next step.
  - Old `universal` scenarios keep the previous single-player behaviour, the JSON fields did
-@@ -220,7 +223,9 @@ The SQL test is read-only. It loads each scenario through the editor and compare
- step and normalized component data after export; item-name placeholders are reported
- separately. It does not test the C++ loader or a live database or multiplayer session.
- 
--The checked server source (`9c41e3a`) shares shootmarker progress and updates participant
--masks. Its marker tick does not validate a projectile owner before passing it to the mask
--bit shift, and does not stop consuming projectiles immediately when target health reaches
--zero. These server-side edge cases require a fix and game-level tests in the C++ repository.
+@@ -465,4 +468,11 @@ Open an example JSON file from the scenario editor. The coordinates are illustra
+   "timeout": 60,
+   "fail_step_id": "::end"
+ }
+-```
+\ No newline at end of file
++```
++
 +The checked server source shares shootmarker progress and updates participant masks. Its
 +marker tick rejects a projectile whose owner is outside the player range before the mask bit
 +is read, and takes the last hit as the end of that marker, so no projectile of the same tick
@@ -42,10 +47,10 @@ index f1b65b8..16c47e7 100644
 +id outside the client range instead of shifting by a negative amount. The compatibility test
 +pins these rules; a live multiplayer session stays out of scope.
 diff --git a/editor-studio/scenario-editor.html b/editor-studio/scenario-editor.html
-index 2ac7afd..f6bf4ad 100644
+index 249e289..cbf5558 100644
 --- a/editor-studio/scenario-editor.html
 +++ b/editor-studio/scenario-editor.html
-@@ -1395,10 +1395,6 @@
+@@ -1948,10 +1948,6 @@
              // One colour/icon per event so the same block always looks the same in
              // the step list, the navigator and the graph. The palette itself lives
              // in editor-core/scenario-events.js (shared with the graph preview).
@@ -56,7 +61,7 @@ index 2ac7afd..f6bf4ad 100644
              getEventStyle(eventKey) {
                  const isEvent = this.isKnownScenarioEvent(eventKey);
                  const meta = window.EditorCore?.ScenarioEvents
-@@ -2178,13 +2174,7 @@
+@@ -4111,13 +4107,7 @@
                  if (!ed.ungrouped_steps.includes(stepId)) ed.ungrouped_steps.push(stepId);
              }
  
@@ -72,12 +77,12 @@ index 2ac7afd..f6bf4ad 100644
              // append to the end). Works on the real arrays — JSON output unchanged.
              moveComponent(fromStepId, componentId, toStepId, beforeId = null) {
 diff --git a/editor-studio/tests/game-server-compat.test.cjs b/editor-studio/tests/game-server-compat.test.cjs
-index d7536e2..86e8833 100644
+index b9d76f6..36a3c55 100644
 --- a/editor-studio/tests/game-server-compat.test.cjs
 +++ b/editor-studio/tests/game-server-compat.test.cjs
-@@ -221,3 +221,21 @@ mainRepoTest('scenario branch components, component defaults, completion_logic,
-   assert.deepEqual(npcOpts.map(o => o.value), [-1, 0, 1, 2]);
-   assert.match(read('editor-core/field-renderer.js'), /ui\.valueType\s*\?\s*`data-value-type=/);
+@@ -297,3 +297,21 @@ mainRepoTest('AI schema documents component fields and the editor covers actor f
+   assert.ok(componentSchemas.actor_create.fields.fight, 'fight flag field exists');
+   assert.ok(componentSchemas.actor_create.fields.fight_tag, 'fight_tag field exists');
  });
 +
 +// The editor tells scenario authors that a marker only takes shots of the participants and
@@ -98,10 +103,10 @@ index d7536e2..86e8833 100644
 +    'a client id outside the range selects nobody instead of shifting by a negative amount');
 +});
 diff --git a/editor-studio/tests/scenario-events.test.cjs b/editor-studio/tests/scenario-events.test.cjs
-index af303aa..5810415 100644
+index d3a9316..15291c7 100644
 --- a/editor-studio/tests/scenario-events.test.cjs
 +++ b/editor-studio/tests/scenario-events.test.cjs
-@@ -167,7 +167,9 @@ test('the graph preview page stays in sync with the editor palette', () => {
+@@ -167,9 +167,11 @@ test('the graph preview page stays in sync with the editor palette', () => {
    assert.match(preview, /new window\.EditorCore\.BlueprintView/);
    assert.match(preview, /on_recieve_objectives/);
    assert.match(preview, /on_end/);
@@ -113,3 +118,5 @@ index af303aa..5810415 100644
 +  assert.match(html, /window\.EditorCore\.ScenarioEvents\.style\(/);
 +  assert.doesNotMatch(html, /COLORS/);
  });
+ 
+ test('variable branches retain list fallback until every result has a target', () => {
