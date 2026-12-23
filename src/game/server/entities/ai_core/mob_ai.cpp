@@ -74,9 +74,13 @@ void CMobAI::OnRewardPlayer(CPlayer* pPlayer, vec2 Force) const
 	const bool showMessages = pPlayer->GetItem(itShowDetailGainMessages)->IsEquipped();
 
 	// grinding gold
+	// Keep the runtime formula centralized and explicit for balance analysis.
+	// Use floating-point level scaling before rounding; integer division here
+	// would silently flatten the curve for every level between 20-level steps.
 	{
 		const float Power = (float)maximum(1, m_pMobInfo->m_Power);
-		int goldGain = maximum(1, round_to_int(0.5f * sqrtf(Power) * (1.0f + MobLevel / 20.0f)));
+		const float LevelScale = 1.0f + static_cast<float>(MobLevel) / 20.0f;
+		int goldGain = maximum(1, round_to_int(0.5f * sqrtf(Power) * LevelScale));
 		pPlayer->Account()->GetBonusManager().ApplyBonuses(MultiplierType::Gold, &goldGain);
 
 		if(showMessages)
