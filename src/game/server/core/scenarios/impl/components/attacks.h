@@ -359,6 +359,15 @@ private:
 			m_pMarkerGroup = CEntityGroup::NewGroup(&GS()->m_World, CGameWorld::ENTTYPE_VISUAL);
 			for(const auto& Center : m_vStrikeCenters)
 				DrawArea(Center);
+
+			// Degenerate shapes can produce no drawable edges. Do not retain an empty
+			// world-owned group until the next round.
+			if(!m_pMarkerGroup->IsActive())
+			{
+				m_pMarkerGroup->Clear();
+				m_pMarkerGroup.reset();
+				m_MarkerMask = 0;
+			}
 		}
 	}
 
