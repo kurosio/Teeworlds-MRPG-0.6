@@ -6,8 +6,7 @@
 не сломав старые сценарии. Сделано рефакторингом сценариев, а не заплаткой в общем классе.
 
 - Сервер: `kurosio/Teeworlds-MRPG-0.6` (этот репозиторий) — реализовано в исходниках.
-- Редактор: `kurosio/Teeworlds-MRPG-0.6-Web` — один патч
-  `docs/patches/scenario-kinds-and-forms-web.patch`.
+- Редактор: `kurosio/Teeworlds-MRPG-0.6-Web` — разработка ведётся в том репозитории.
 
 Документ — журнал раундов: в §1–§13 имена компонентов те, с которыми раунды делались
 (`universal_door_control`, `world_complete`, `quest_condition`…). Текущие имена, правило, по
@@ -156,7 +155,7 @@ static constexpr std::string_view Name = "universal_pick_item_task"; // Scenario
 
 ## 4. Редактор (`Teeworlds-MRPG-0.6-Web`)
 
-Один патч `docs/patches/universal-objectives-web.patch`:
+Изменения в редакторе:
 
 1. `editor-studio/editor-core/registry.js` — `scenarioModeSchemas.dungeon.componentTypes`
    и `.world.componentTypes`;
@@ -165,11 +164,6 @@ static constexpr std::string_view Name = "universal_pick_item_task"; // Scenario
 
 `editor-studio/api/scenario-files.php` править не нужно: оба типа уже в
 `scenario_known_component_types()`. Поля компонентов не менялись.
-
-```bash
-cd Teeworlds-MRPG-0.6-Web
-git apply /path/to/Teeworlds-MRPG-0.6/docs/patches/universal-objectives-web.patch
-```
 
 JSON шага остаётся прежним:
 

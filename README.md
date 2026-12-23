@@ -55,9 +55,7 @@ For optional cross-server event synchronization, build and configure `mmoteeworl
 
 ## Web utilities (Editor Studio)
 
-The web utilities — Editor Studio (the scenario, quest, item, mob and other web editors), the AI/MCP API, the Docker tooling (`tools.sh`), the Discord bridge and the translation editor — are **not part of this server repository**. They live in the separate [Teeworlds-MRPG-0.6-Web](https://github.com/kurosio/Teeworlds-MRPG-0.6-Web) repository and are developed and deployed independently of the game server.
-
-Updates to the scenario editor that belong with a server change are delivered from this repository as patches in [docs/patches/](docs/patches/) (for example `scenario-group-policy-mob-attack-web.patch`). Apply such a patch from the root of a Teeworlds-MRPG-0.6-Web checkout with `git apply <patch file>`; the patch paths are relative to that repository (`editor-studio/…`).
+The web utilities — Editor Studio (the scenario, quest, item, mob and other web editors), the AI/MCP API, the Docker tooling (`tools.sh`), the Discord bridge and the translation editor — live in the separate [Teeworlds-MRPG-0.6-Web](https://github.com/kurosio/Teeworlds-MRPG-0.6-Web) repository. They are an important part of the game: scenario authors and administrators use them to create content and to run the server's supporting services. They are developed and deployed independently of the game server.
 
 ## License and history
 
