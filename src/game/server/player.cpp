@@ -836,9 +836,14 @@ void CPlayer::FormatBroadcastBasicStats(char* pBuffer, int Size, const char* pAp
 	// the client's fixed-height broadcast area.
 	constexpr size_t MaxAppendLineCharacters = 72;
 	constexpr size_t MaxBroadcastLineBreaks = 20;
-	const std::string Append = BroadcastText::WrapAppend(
+	std::string Append = BroadcastText::WrapAppend(
 		pAppendStr ? std::string_view(pAppendStr) : std::string_view{},
 		MaxAppendLineCharacters);
+	// Restore the historical %-200s width anchor, but apply it to the last
+	// visible line after wrapping. Its trailing spaces widen the broadcast's
+	// measured block without clipping the objective or adding another line.
+	constexpr size_t BroadcastAnchorWidth = 200;
+	BroadcastText::PadLastVisibleLineToWidth(Append, BroadcastAnchorWidth);
 	BroadcastText::PadBeforeAppend(Result, Append, MaxBroadcastLineBreaks);
 
 	str_format(pBuffer, Size, "%s%s", Result.c_str(), Append.c_str());
