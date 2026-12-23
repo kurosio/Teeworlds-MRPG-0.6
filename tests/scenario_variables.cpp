@@ -125,6 +125,7 @@ class TestCharacterHealth : public CCharacter
 public:
 	static void Set(CCharacter& Character, int Health) { Character.*(&TestCharacterHealth::m_Health) = Health; }
 	static int ReloadTimer(const CCharacter& Character) { return Character.*(&TestCharacterHealth::m_ReloadTimer); }
+	static void SetReloadTimer(CCharacter& Character, int Ticks) { Character.*(&TestCharacterHealth::m_ReloadTimer) = Ticks; }
 	static int AttackTick(const CCharacter& Character) { return Character.*(&TestCharacterHealth::m_AttackTick); }
 	static void TickWeapons(CCharacter& Character) { (Character.*(&TestCharacterHealth::HandleWeapons))(); }
 };
@@ -520,15 +521,17 @@ static void TestDynamics(const char* pBlueprint)
 			assert(pTarget->Health() == TargetHealth - 1);
 
 			Apply(R"({"type":"character_restrictions","movement_disabled":false,"fire_disabled":true})");
+			TestCharacterHealth::SetReloadTimer(*pPlayer, 2);
 			pPlayer->m_Input.m_Fire = 1;
 			pPlayer->m_LatestInput.m_Fire = 1;
 			pPlayer->m_LatestPrevInput.m_Fire = 1;
 			TestCharacterHealth::TickWeapons(*pPlayer);
 			assert(pPlayer->m_Input.m_Fire == 0 && pPlayer->m_LatestInput.m_Fire == 0 && pPlayer->m_LatestPrevInput.m_Fire == 0);
-			assert(TestCharacterHealth::AttackTick(*pPlayer) == 0 && TestCharacterHealth::ReloadTimer(*pPlayer) == 0);
+			assert(TestCharacterHealth::AttackTick(*pPlayer) == 0 && TestCharacterHealth::ReloadTimer(*pPlayer) == 1);
 
 			pPlayer->m_LatestInput.m_Fire = 1;
 			TestCharacterHealth::TickWeapons(*pPlayer);
+			assert(pPlayer->m_LatestInput.m_Fire == 0);
 			assert(TestCharacterHealth::AttackTick(*pPlayer) == 0 && TestCharacterHealth::ReloadTimer(*pPlayer) == 0);
 
 			pPlayer->m_LatestInput.m_Fire = 0;

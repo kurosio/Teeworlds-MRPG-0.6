@@ -408,6 +408,15 @@ bool CCharacter::FireRifle(vec2 Direction, vec2 ProjStartPos, int TotalWeaponDam
 
 void CCharacter::HandleWeapons()
 {
+	// Clear held fire input even during reload; otherwise it could fire immediately
+	// after a cutscene restriction is removed while the player is still holding fire.
+	if(m_ScenarioFireDisabled)
+	{
+		m_Input.m_Fire = 0;
+		m_LatestInput.m_Fire = 0;
+		m_LatestPrevInput.m_Fire = 0;
+	}
+
 	HandleNinja();
 
 	if(m_ReloadTimer)
