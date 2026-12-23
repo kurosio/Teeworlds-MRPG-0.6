@@ -316,17 +316,38 @@ private:
 	void StartObjective() override
 	{
 		m_ProgressTicks = 0;
-		m_GoalTicks = static_cast<int64_t>(m_Duration) * Server()->TickSpeed();
+		m_GoalTicks = m_Mode == EMode::Boss ? 0 : static_cast<int64_t>(m_Duration) * Server()->TickSpeed();
 		m_InitialHealth = -1;
 		m_Marker.Setup(GS(), Scenario()->GetObjectiveOwnerID(), Scenario()->GetClientsMask(),
-			m_Start, m_Mode == EMode::Escort ? &m_End : nullptr);
+			m_Start, m_Mode == EMode::Escort ? &m_End : nullptr,
+			m_Mode == EMode::Boss ? 0.f : static_cast<float>(m_Radius));
+
+		if(m_Mode == EMode::Escort)
+		{
+			if(m_EntireGroup)
+				BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "ESCORT: follow the dotted route. Keep every player within {} units of the moving cargo.", m_Radius);
+			else
+				BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "ESCORT: follow the dotted route. Keep at least one player within {} units of the moving cargo.", m_Radius);
+		}
+		else if(m_Mode == EMode::Defend)
+		{
+			if(m_EntireGroup)
+				BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "DEFEND: keep every player inside the marked circle and clear enemies from it.");
+			else
+				BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "DEFEND: keep at least one player inside the marked circle and clear enemies from it.");
+		}
+		else if(m_Threshold > 0)
+			BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "BOSS: damage the boss until its health reaches {}%.", m_Threshold);
+		else
+			BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "BOSS: defeat the boss.");
 	}
 
 	vec2 Position() const
 	{
 		if(m_Mode != EMode::Escort)
 			return m_Start;
-		return m_Start + (m_End - m_Start) * (static_cast<float>(m_ProgressTicks) / m_GoalTicks);
+		const float Progress = clamp(static_cast<float>(m_ProgressTicks) / std::max<int64_t>(1, m_GoalTicks), 0.f, 1.f);
+		return m_Start + (m_End - m_Start) * Progress;
 	}
 
 	void TickObjective() override
@@ -359,16 +380,33 @@ private:
 			else if(Near && !Contested)
 				++m_ProgressTicks;
 			Done = m_ProgressTicks >= m_GoalTicks;
-			Progress = static_cast<float>(m_ProgressTicks) / m_GoalTicks;
+			Progress = static_cast<float>(m_ProgressTicks) / std::max<int64_t>(1, m_GoalTicks);
 			if(!Done && Scenario()->IsSecondBoundary())
 			{
 				const int Percent = static_cast<int>(100 * m_ProgressTicks / m_GoalTicks);
 				if(m_Mode == EMode::Escort)
-					BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "Escort the cargo: {}%.", Percent);
+				{
+					if(!Near)
+					{
+						if(m_EntireGroup)
+							BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "ESCORT PAUSED: bring every player within {} units of the cargo. Route progress: {}%.", m_Radius, Percent);
+						else
+							BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "ESCORT PAUSED: bring at least one player within {} units of the cargo. Route progress: {}%.", m_Radius, Percent);
+					}
+					else
+						BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "ESCORT: stay inside the moving cargo ring and follow the dotted route. Progress: {}%.", Percent);
+				}
 				else if(Contested)
-					BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "Clear the defense zone: {}%.", Percent);
+					BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "DEFEND BLOCKED: clear enemies from the marked circle. Progress: {}%.", Percent);
+				else if(!Near)
+				{
+					if(m_EntireGroup)
+						BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "DEFEND: every player must enter the marked circle. Progress: {}%.", Percent);
+					else
+						BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "DEFEND: at least one player must enter the marked circle. Progress: {}%.", Percent);
+				}
 				else
-					BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "Defend the point: {}%.", Percent);
+					BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "DEFEND: hold the marked circle and keep it clear. Progress: {}%.", Percent);
 			}
 		}
 		m_Marker.Update(Scenario()->GetClientsMask(), Position(), Progress);

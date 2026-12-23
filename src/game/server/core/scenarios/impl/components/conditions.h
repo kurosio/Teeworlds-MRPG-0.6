@@ -955,6 +955,7 @@ class ScenarioMobDistanceCondition final : public ConditionBranchComponent
 	{
 		int m_Radius {};
 		StepId m_StepId {};
+		std::string m_Label;
 	};
 
 	std::string m_Tag;
@@ -963,6 +964,26 @@ class ScenarioMobDistanceCondition final : public ConditionBranchComponent
 	std::vector<DistanceRange> m_vRanges;
 	StepId m_NoTargetStepId {};
 	StepId m_OutOfRangeStepId {};
+	int m_LastAnnouncedRoute { std::numeric_limits<int>::min() };
+
+	void AnnounceRoute(int RouteIndex, const DistanceRange* pRange = nullptr)
+	{
+		if(RouteIndex == m_LastAnnouncedRoute)
+			return;
+		m_LastAnnouncedRoute = RouteIndex;
+
+		if(pRange)
+		{
+			if(!pRange->m_Label.empty())
+				BroadcastObjectiveProgress(BranchSecondsLeft(), "Enemy distance: {}.", pRange->m_Label);
+			else
+				BroadcastObjectiveProgress(BranchSecondsLeft(), "Closest target is within {} units.", pRange->m_Radius);
+		}
+		else if(RouteIndex == -1)
+			BroadcastObjectiveProgress(BranchSecondsLeft(), "No live target is available. Waiting for a target.");
+		else
+			BroadcastObjectiveProgress(BranchSecondsLeft(), "Target is beyond all configured distance ranges.");
+	}
 
 	std::optional<float> ClosestTargetDistance()
 	{
@@ -1056,7 +1077,8 @@ public:
 			const StepId Target = Entry.value("step_id", StepId{});
 			if(Target.empty())
 				throw std::invalid_argument("each distance branch needs a step_id");
-			m_vRanges.push_back({Radius, Target});
+			const std::string Label = Entry.value("label", std::string{});
+			m_vRanges.push_back({Radius, Target, Label});
 			PreviousRadius = Radius;
 		}
 	}
@@ -1066,24 +1088,29 @@ private:
 	// This router selects one of several explicit step IDs in OnActiveImpl, so it does not
 	// have a single boolean pass condition like mob_condition.
 	bool EvaluateCondition(const ScenarioParticipants&) const override { return false; }
+	void OnBranchStarted() override { m_LastAnnouncedRoute = std::numeric_limits<int>::min(); }
 
 	void OnActiveImpl() override
 	{
 		const auto Distance = ClosestTargetDistance();
 		if(!Distance)
 		{
+			AnnounceRoute(-1);
 			TickBranchTo(m_NoTargetStepId);
 			return;
 		}
 
-		for(const auto& Range : m_vRanges)
+		for(size_t i = 0; i < m_vRanges.size(); ++i)
 		{
+			const auto& Range = m_vRanges[i];
 			if(*Distance <= float(Range.m_Radius))
 			{
+				AnnounceRoute(static_cast<int>(i), &Range);
 				TickBranchTo(Range.m_StepId);
 				return;
 			}
 		}
+		AnnounceRoute(-2);
 		TickBranchTo(m_OutOfRangeStepId);
 	}
 };

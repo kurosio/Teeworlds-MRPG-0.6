@@ -143,10 +143,14 @@ public:
 		if(m_Tag.empty())
 			throw std::invalid_argument("tag is required");
 		m_Shape = j.value("shape", std::string("circle"));
+		if(m_Shape != "circle" && m_Shape != "rect" && m_Shape != "line" && m_Shape != "cone")
+			throw std::invalid_argument("shape must be circle, rect, line or cone");
 		m_Anchor = j.value("anchor", std::string("mob"));
+		if(m_Anchor != "mob" && m_Anchor != "player" && m_Anchor != "position" && m_Anchor != "random")
+			throw std::invalid_argument("anchor must be mob, player, position or random");
 		m_DirectionMode = j.value("direction", std::string("target"));
 		if(m_DirectionMode != "target" && m_DirectionMode != "angle")
-			m_DirectionMode = "target";
+			throw std::invalid_argument("direction must be target or angle");
 		m_Position = j.value("position", vec2 {});
 		m_Offset = j.value("offset", vec2 {});
 		m_Radius = ParseNumberField(j, "radius", 100);
@@ -161,16 +165,33 @@ public:
 		m_Strikes = ParseNumberField(j, "strikes", 1);
 		m_Interval = ParseNumberField(j, "interval", 1);
 		m_Count = j.value("count", 1);
+		if(m_Count < 1 || m_Count > 32)
+			throw std::invalid_argument("count must be between 1 and 32");
 		m_Simultaneous = j.value("simultaneous", true);
 		m_Freeze = IsDirectionalShape() || j.value("freeze", false);
 		m_Invulnerable = j.value("invulnerable", std::string(""));
+		if(!m_Invulnerable.empty() && m_Invulnerable != "true" && m_Invulnerable != "false")
+			throw std::invalid_argument("invulnerable must be true or false");
 		m_Effect = j.value("effect", std::string("explosion"));
+		if(m_Effect != "hammer" && m_Effect != "explosion")
+			throw std::invalid_argument("effect must be hammer or explosion");
 	}
 
 private:
 	bool IsDirectionalShape() const
 	{
 		return m_Shape == "rect" || m_Shape == "line" || m_Shape == "cone";
+	}
+
+	bool HasValidResolvedShape() const
+	{
+		if(m_Shape == "circle" || m_Shape == "cone")
+			return m_ResolvedRadius > 0.f;
+		if(m_Shape == "rect")
+			return m_ResolvedWidth > 0.f && m_ResolvedHeight > 0.f;
+		if(m_Shape == "line")
+			return m_ResolvedLength > 0.f && m_ResolvedWidth > 0.f;
+		return false;
 	}
 
 	float AngleFromTo(vec2 From, vec2 To, float FallbackAngle) const
@@ -206,13 +227,13 @@ private:
 
 	void ClearMarkers()
 	{
-		if(!m_pMarkerGroup)
-			return;
-
-		m_pMarkerGroup->ForEachEntity([](CBaseEntity* pEntity)
+		if(m_pMarkerGroup)
 		{
-			pEntity->MarkForDestroy();
-		});
+			m_pMarkerGroup->ForEachEntity([](CBaseEntity* pEntity)
+			{
+				pEntity->MarkForDestroy();
+			});
+		}
 		m_pMarkerGroup.reset();
 		m_MarkerMask = 0;
 		m_MarkerUrgent = false;
@@ -230,24 +251,65 @@ private:
 		});
 	}
 
-	void RefreshMarkerMask()
+	void CreateMarkers()
 	{
-		if(!m_pMarkerGroup)
+		if(!m_MarkerMask || m_vStrikeCenters.empty() || m_pMarkerGroup)
 			return;
 
+		m_pMarkerGroup = CEntityGroup::NewGroup(&GS()->m_World, CGameWorld::ENTTYPE_VISUAL);
+		if(!m_pMarkerGroup)
+		{
+			m_vStrikeCenters.clear();
+			Finish();
+			return;
+		}
+
+		for(const auto& Center : m_vStrikeCenters)
+			DrawArea(Center);
+
+		// A failed warning must cancel the strike rather than hit without a readable warning.
+		if(!m_pMarkerGroup->IsActive())
+		{
+			ClearMarkers();
+			m_vStrikeCenters.clear();
+			Finish();
+			return;
+		}
+
+		// A participant joining after the phase began still gets a full warning window.
+		const int PrepareTicks = std::max(1, round_to_int(std::max(0.f, float(EvalNumberField(m_Prepare))) * Server()->TickSpeed()));
+		m_DeadlineTick = int64_t(Server()->Tick()) + PrepareTicks;
+	}
+
+	void RefreshMarkerMask()
+	{
 		int64_t CurrentMask = 0;
 		ForEachScenarioPlayer([&CurrentMask](CPlayer* pPlayer)
 		{
 			CurrentMask |= CmaskOne(pPlayer->GetCID());
 		});
+
+		if(!m_pMarkerGroup)
+		{
+			m_MarkerMask = CurrentMask;
+			CreateMarkers();
+			return;
+		}
 		if(CurrentMask == m_MarkerMask)
 			return;
 
+		const int64_t PreviousMask = m_MarkerMask;
 		m_MarkerMask = CurrentMask;
 		m_pMarkerGroup->ForEachEntity([CurrentMask](CBaseEntity* pEntity)
 		{
 			pEntity->SetMask(CurrentMask);
 		});
+
+		if(PreviousMask == 0 && CurrentMask != 0)
+		{
+			const int PrepareTicks = std::max(1, round_to_int(std::max(0.f, float(EvalNumberField(m_Prepare))) * Server()->TickSpeed()));
+			m_DeadlineTick = int64_t(Server()->Tick()) + PrepareTicks;
+		}
 	}
 
 	void AddMarker(vec2 From, vec2 To) const
@@ -363,6 +425,12 @@ private:
 		m_ResolvedHeight = std::max(0.f, float(EvalNumberField(m_Height)));
 		m_ResolvedLength = std::max(0.f, float(EvalNumberField(m_Length)));
 		m_ResolvedSpread = clamp(float(EvalNumberField(m_Spread)), 1.f, 360.f);
+		if(!HasValidResolvedShape())
+		{
+			m_vStrikeCenters.clear();
+			Finish();
+			return;
+		}
 
 		// Lock both the centers and dimensions for this entire wind-up. A telegraph must never
 		// chase a participant after it has appeared on the map.
@@ -421,21 +489,7 @@ private:
 		{
 			m_MarkerMask |= CmaskOne(pPlayer->GetCID());
 		});
-		if(m_MarkerMask && !m_vStrikeCenters.empty())
-		{
-			m_pMarkerGroup = CEntityGroup::NewGroup(&GS()->m_World, CGameWorld::ENTTYPE_VISUAL);
-			for(const auto& Center : m_vStrikeCenters)
-				DrawArea(Center);
-
-			// Degenerate shapes can produce no drawable edges. Do not retain an empty
-			// world-owned group until the next round.
-			if(!m_pMarkerGroup->IsActive())
-			{
-				m_pMarkerGroup->Clear();
-				m_pMarkerGroup.reset();
-				m_MarkerMask = 0;
-			}
-		}
+		CreateMarkers();
 	}
 
 	void AdvanceOrFinish()
@@ -518,14 +572,26 @@ private:
 		}
 
 		EnforceFreeze();
-		RefreshMarkerMask();
-
 		const int Tick = Server()->Tick();
 
+		// The prior round's warning must stay hidden during cooldown.
 		if(m_Phase == PhaseCooldown)
 		{
 			if(Tick >= m_DeadlineTick)
 				BeginRound();
+			return;
+		}
+
+		RefreshMarkerMask();
+		if(m_vStrikeCenters.empty())
+		{
+			Finish();
+			return;
+		}
+		if(m_MarkerMask == 0)
+		{
+			// No participant can see or receive this attack yet; pause until one returns.
+			m_DeadlineTick = int64_t(Tick) + 1;
 			return;
 		}
 
@@ -536,12 +602,6 @@ private:
 		{
 			SetMarkerLaserType(LASERTYPE_FREEZE);
 			m_MarkerUrgent = true;
-		}
-
-		if(m_vStrikeCenters.empty())
-		{
-			Finish();
-			return;
 		}
 
 		if(m_Phase == PhaseWarning)
