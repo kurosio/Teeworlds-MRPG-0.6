@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <base/balance_math.h>
 
 constexpr float pi = 3.1415926535897932384626433f;
 
@@ -240,24 +241,17 @@ float translate_to_percent(T from, T value)
 
 constexpr inline uint64_t computeExperience(unsigned Level)
 {
-	if(Level == 1)
-		return 18;
-	return Level * (static_cast<unsigned long long>(Level) - 1) * 24;
+	return mrpg::balance::experience_to_next_level(Level);
 }
 
 constexpr inline uint64_t calculate_exp_gain(int playerLevel, int factorLevel)
 {
-	double multiplier = (playerLevel < factorLevel) ? 1.0 / (1.0 + ((factorLevel - playerLevel) * 0.05)) : 1.0;
-	uint64_t baseExp = factorLevel;
-	uint64_t experience = baseExp / multiplier;
-	uint64_t minimumExperience = baseExp * 0.05;
-	return maximum((uint64_t)1, experience, minimumExperience);
+	return mrpg::balance::calculate_exp_gain(playerLevel, factorLevel);
 }
 
 constexpr inline uint64_t calculate_loot_gain(int factorLevel, int delimiter)
 {
-	uint64_t value = (factorLevel / delimiter);
-	return maximum((uint64_t)1, value);
+	return mrpg::balance::calculate_loot_gain(factorLevel, delimiter);
 }
 
 #endif // BASE_MATH_H
