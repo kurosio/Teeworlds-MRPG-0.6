@@ -6,22 +6,6 @@
 #include <game/server/player.h>
 
 // -------------------------------------------------------
-// Utilities
-// -------------------------------------------------------
-namespace
-{
-	// Soft-caps a raw value using logarithmic diminishing returns.
-	// Values well below `Knee` grow almost linearly;
-	// values far above it are heavily compressed.
-	float DiminishingReturns(float RawValue, float Knee)
-	{
-		if (RawValue <= 0.0f || Knee <= 0.0f)
-			return 0.0f;
-		return Knee * std::log1pf(RawValue / Knee);
-	}
-} // namespace
-
-// -------------------------------------------------------
 // Singleton access
 // -------------------------------------------------------
 Balance& Balance::Get()
