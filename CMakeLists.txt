@@ -942,12 +942,8 @@ set_target_properties(${TARGET_BALANCE_MODEL} PROPERTIES
   CXX_EXTENSIONS OFF
 )
 target_include_directories(${TARGET_BALANCE_MODEL} PRIVATE
-  ${PROJECT_BINARY_DIR}/src
   ${CMAKE_CURRENT_SOURCE_DIR}/src
   ${CMAKE_CURRENT_SOURCE_DIR}/src/game/server/core
-)
-target_precompile_headers(${TARGET_BALANCE_MODEL} PRIVATE
-  "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/src/teeother/stdafx_shared.h>"
 )
 if(OUR_FLAGS_OWN)
   target_compile_options(${TARGET_BALANCE_MODEL} PRIVATE ${OUR_FLAGS_OWN})
