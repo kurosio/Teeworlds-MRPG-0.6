@@ -365,22 +365,30 @@ protected:
 	virtual bool EvaluateCondition(const ScenarioParticipants& Participants) const = 0;
 
 	//! Evaluates the condition and the timeout for one tick. Returns true when the gate ended.
-	bool TickBranch(const ScenarioParticipants& Participants)
+	//! Resolves a condition gate to an explicit route, or applies the shared fail/timeout rules.
+	bool TickBranchTo(const StepId& Target)
 	{
-		if(EvaluateCondition(Participants))
+		if(!Target.empty())
 		{
-			OnPassed(Participants);
-			FinishPassed();
+			FinishBranch(Target);
 			return true;
 		}
-
 		if(ShouldFail())
 		{
 			FinishTimedOut();
 			return true;
 		}
-
 		return false;
+	}
+
+	bool TickBranch(const ScenarioParticipants& Participants)
+	{
+		if(EvaluateCondition(Participants))
+		{
+			OnPassed(Participants);
+			return TickBranchTo(m_PassStepId);
+		}
+		return TickBranchTo({});
 	}
 
 private:
