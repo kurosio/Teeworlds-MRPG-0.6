@@ -69,9 +69,10 @@ namespace
  * stops), `interval` seconds between rounds, and `simultaneous` decides whether all areas in a
  * round strike together or one after another.
  *
- * When explicitly enabled, `freeze` disables movement and pins tagged mobs in place for the
- * component lifetime, but incoming damage remains enabled. `invulnerable` is an independent,
- * optional shield override; its original value is restored when the component ends.
+ * Directional shapes (rectangle, line and cone) automatically pin the tagged mobs in place
+ * for the component lifetime; other shapes can opt into `freeze`. This disables movement/gravity
+ * only — incoming damage remains enabled. `invulnerable` is an independent optional shield
+ * override and its original value is restored when the component ends.
  */
 class ScenarioMobAttackComponent final : public PlayerAwareComponent
 {
@@ -159,7 +160,7 @@ public:
 		m_Interval = ParseNumberField(j, "interval", 1);
 		m_Count = j.value("count", 1);
 		m_Simultaneous = j.value("simultaneous", true);
-		m_Freeze = j.value("freeze", false);
+		m_Freeze = IsDirectionalShape() || j.value("freeze", false);
 		m_Invulnerable = j.value("invulnerable", std::string(""));
 		m_Effect = j.value("effect", std::string("explosion"));
 	}
