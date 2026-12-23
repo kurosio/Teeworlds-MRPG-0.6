@@ -90,19 +90,36 @@ float IGameController::EvaluateSpawnPos(CSpawnEval* pEval, vec2 Pos) const
 	return Score;
 }
 
-bool IsSpawnPointValid(CGS* pGS, const vec2& SpawnPoint)
+bool IsSpawnPointValid(CGS* pGS, const vec2& SpawnPoint, bool CheckCharacters = true)
 {
-	CEntity* apEnts[MAX_CLIENTS];
-	int Num = pGS->m_World.FindEntities(SpawnPoint, 64, apEnts, MAX_CLIENTS, CGameWorld::ENTTYPE_CHARACTER);
-	vec2 aPositions[5] = { vec2(0.0f, 0.0f), vec2(-32.0f, 0.0f), vec2(0.0f, -32.0f), vec2(32.0f, 0.0f), vec2(0.0f, 32.0f) }; // start, left, up, right, down
+	constexpr int SPAWN_BLOCK_MASK = CCollision::COLFLAG_SOLID | CCollision::COLFLAG_DEATH | CCollision::COLFLAG_NOHOOK;
+	const float HalfSize = CCharacter::ms_PhysSize * 0.5f;
+	const vec2 aMapCheckOffsets[] = {
+		vec2(0.0f, 0.0f),
+		vec2(-HalfSize, -HalfSize), vec2(0.0f, -HalfSize), vec2(HalfSize, -HalfSize),
+		vec2(-HalfSize, 0.0f), vec2(HalfSize, 0.0f),
+		vec2(-HalfSize, HalfSize), vec2(0.0f, HalfSize), vec2(HalfSize, HalfSize),
+	};
 
-	for(int Index = 0; Index < 5; ++Index)
+	for(const auto& Offset : aMapCheckOffsets)
+	{
+		if(pGS->Collision()->CheckPoint(SpawnPoint + Offset, SPAWN_BLOCK_MASK))
+			return false;
+	}
+
+	if(!CheckCharacters)
+		return true;
+
+	CEntity* apEnts[MAX_CLIENTS];
+	const int Num = pGS->m_World.FindEntities(SpawnPoint, 64, apEnts, MAX_CLIENTS, CGameWorld::ENTTYPE_CHARACTER);
+	const vec2 aPositions[5] = { vec2(0.0f, 0.0f), vec2(-32.0f, 0.0f), vec2(0.0f, -32.0f), vec2(32.0f, 0.0f), vec2(0.0f, 32.0f) };
+
+	for(const auto& Offset : aPositions)
 	{
 		for(int c = 0; c < Num; ++c)
 		{
 			auto* pChr = static_cast<CCharacter*>(apEnts[c]);
-			if(pGS->Collision()->CheckPoint(SpawnPoint + aPositions[Index]) ||
-				distance(pChr->GetPos(), SpawnPoint + aPositions[Index]) <= pChr->GetRadius())
+			if(distance(pChr->GetPos(), SpawnPoint + Offset) <= pChr->GetRadius())
 				return false;
 		}
 	}
@@ -116,13 +133,17 @@ void IGameController::EvaluateSpawnType(CSpawnEval* pEval, int SpawnType, std::p
 	const bool Limited = LimiterSpread.second >= 1.f;
 	const auto InRange = [&](const vec2& Pos) { return !Limited || distance(LimiterSpread.first, Pos) <= LimiterSpread.second; };
 
-	if(Limited && std::ranges::none_of(vSpawnPoints, InRange))
+	const bool HasFreeSpawnPoint = !Limited || std::ranges::any_of(vSpawnPoints, [&](const vec2& Pos)
+	{
+		return InRange(Pos) && IsSpawnPointValid(GS(), Pos);
+	});
+	if(Limited && !HasFreeSpawnPoint)
 	{
 		constexpr int SPAWN_BLOCK_MASK = CCollision::COLFLAG_SOLID | CCollision::COLFLAG_DEATH | CCollision::COLFLAG_NOHOOK;
 		const auto* pCollision = GS()->Collision();
 		const auto IsFree = [&](const vec2& Pos)
 		{
-			return !pCollision->CheckPoint(Pos, SPAWN_BLOCK_MASK) && IsSpawnPointValid(GS(), Pos);
+			return IsSpawnPointValid(GS(), Pos);
 		};
 
 		for(int Try = 0; Try < 16 && !pEval->m_Got; ++Try)
@@ -154,9 +175,9 @@ void IGameController::EvaluateSpawnType(CSpawnEval* pEval, int SpawnType, std::p
 				continue;
 			}
 
-			if(j == 0 && !IsSpawnPointValid(GS(), SpawnPoint))
+			if(!IsSpawnPointValid(GS(), SpawnPoint, j == 0))
 			{
-				// Check for collisions and other entities
+				// Map collisions are always forbidden, including in the relaxed pass.
 				continue;
 			}
 
