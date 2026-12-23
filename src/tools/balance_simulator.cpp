@@ -722,18 +722,39 @@ json Simulate(const json& Snapshot)
 				CohortReport["limitations"] = json::array({"Profession level is below the node requirement."});
 			else if(Type == "fish")
 			{
-				CohortReport["expected_cycle_seconds"] = 8.5 + Actions;
-				CohortReport["time_model"] = "modeled_auto_fishing: expected initial bite wait (8.5 seconds) plus one pull per second; manual input, retries and later bites are not modeled";
-				CohortReport["status"] = "modeled";
+				if(Bool(C, "fishing_auto_mode"))
+				{
+					// Runtime starts with a random 5..18 second bite timer (mean
+					// 11.5s), then takes about 1s to auto-hook and one second
+					// per subsequent pull. Manual mode depends on player input.
+					CohortReport["expected_cycle_seconds"] = 12.5 + Actions;
+					CohortReport["time_model"] = "modeled_auto_fishing: mean bite wait 11.5s + 1s auto-hook + one second per pull; excludes retries, movement and interruptions";
+					CohortReport["status"] = Bool(C, "assumed") ? "assumed" : "modeled";
+				}
+				else
+				{
+					CohortReport["limitations"] = json::array({"Manual fishing requires player-timed input. Set fishing_auto_mode only for an explicitly automatic cohort; otherwise cycle time remains unknown."});
+					CohortReport["status"] = Bool(C, "assumed") ? "assumed" : "partial";
+				}
 			}
 			else
 			{
 				const double Respawn = Number(Node, "respawn_seconds", -1.0);
+				const double ActionSeconds = Number(Node, "action_seconds_per_hit", -1.0);
 				CohortReport["respawn_seconds"] = Respawn >= 0.0 ? json(Respawn) : json(nullptr);
-				CohortReport["limitations"] = json::array({"Mining/farming action cadence is not defined by the content record; cycle time is not inferred."});
-				if(Bool(C, "assumed"))
-					CohortReport["status"] = "assumed";
-				CohortReport["respawn_seconds"] = Respawn >= 0.0 ? json(Respawn) : json(nullptr);
+				CohortReport["action_time_seconds"] = ActionSeconds > 0.0 ? json(Actions * ActionSeconds) : json(nullptr);
+				if(ActionSeconds > 0.0 && Respawn >= 0.0)
+				{
+					const double CycleSeconds = Actions * ActionSeconds + Respawn;
+					CohortReport["expected_cycle_seconds"] = CycleSeconds;
+					CohortReport["harvests_per_hour"] = CycleSeconds > 0.0 ? json(3600.0 / CycleSeconds) : json(nullptr);
+					CohortReport["status"] = Bool(C, "assumed") ? "assumed" : "modeled";
+				}
+				else
+				{
+					CohortReport["limitations"] = json::array({"Mining/farming throughput requires both action_seconds_per_hit and respawn_seconds. House farm respawn can override the 20-second world-node default."});
+					CohortReport["status"] = Bool(C, "assumed") ? "assumed" : "partial";
+				}
 			}
 			NodeReport["cohorts"].push_back(std::move(CohortReport));
 		}
@@ -757,9 +778,9 @@ json Simulate(const json& Snapshot)
 				const float Percent = CohortBonus(C, BonusKey.c_str());
 				std::vector<int> BaseRolls;
 				if(HasAmount)
-					BaseRolls.push_back(Amount);
+					BaseRolls = {Amount, Amount + 1};
 				else
-					BaseRolls = {1, 2};
+					BaseRolls = {1, 2}; // GetItemAmount defaults to 1; runtime adds rand() % 2.
 
 				double ExpectedAmount = 0.0;
 				for(const int BaseRoll : BaseRolls)
