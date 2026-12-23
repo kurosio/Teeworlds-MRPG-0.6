@@ -200,8 +200,23 @@ namespace
 		Result["scaled_power"] = ScaledPower;
 		Result["is_group"] = IsGroup;
 		Result["player_count"] = Budgets.size();
-		Result["spawn_count"] = std::clamp(IntOr(Input, "spawn_count", 1), 1, 100000);
+		const int SpawnCount = std::clamp(IntOr(Input, "spawn_count", 1), 1, 100000);
+		Result["spawn_count"] = SpawnCount;
+		Result["respawn_enabled"] = Input.value("respawn_enabled", false);
 		Result["source_owner"] = IdOr(Input, "source_owner", "unknown");
+		Result["power_scaling_assumption"] = Budgets.empty()
+			? "no raw player stat budgets supplied; base power used without player scaling"
+			: "raw player stat budgets supplied per participant";
+		Result["rewards_per_spawn_wave_per_participant"] = {
+			{"experience", Result["rewards"]["experience"]["after_bonus"].get<int>() * SpawnCount},
+			{"gold", Result["rewards"]["gold"]["after_bonus"].get<int>() * SpawnCount},
+			{"material", Result["rewards"]["material"]["after_bonus"].get<int>() * SpawnCount}
+		};
+		for(auto& Drop : Result["rewards"]["drops"])
+		{
+			Drop["expected_quantity_per_spawn_wave"] =
+				Drop["expected_quantity_per_kill"].get<double>() * SpawnCount;
+		}
 		Result["confidence"] = "verified_scenario_power_and_mob_reward_formulas; player_budget_and_profile_values_are_supplied_inputs";
 		return Result;
 	}
