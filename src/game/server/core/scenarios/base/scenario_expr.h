@@ -40,7 +40,7 @@ class CScenarioExpr
 	int64_t EvalNode(size_t Index, IScenarioExprContext& Context) const;
 
 public:
-	static std::optional<CScenarioExpr> Parse(std::string_view Text, std::string* pError = nullptr, bool AllowEventValue = false);
+	static std::optional<CScenarioExpr> Parse(std::string_view Text, std::string* pError = nullptr, bool AllowEventValue = false, bool AllowMobAttackDamage = false);
 	int Eval(IScenarioExprContext& Context) const;
 };
 
