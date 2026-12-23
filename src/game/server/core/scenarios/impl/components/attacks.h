@@ -368,7 +368,7 @@ private:
 		// chase a participant after it has appeared on the map.
 		m_vStrikeCenters = Centers();
 		const float FixedAngle = float(EvalNumberField(m_Angle));
-		const float TargetRange = std::max(0.f, float(EvalNumberField(m_TargetRange)));
+		const float TargetRange = float(EvalNumberField(m_TargetRange));
 		for(auto& Center : m_vStrikeCenters)
 		{
 			Center.AngleDeg = FixedAngle;
