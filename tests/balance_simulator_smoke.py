@@ -95,13 +95,17 @@ def main() -> int:
         "objective": {
             "owner_approved": True,
             "metrics": [{
-                "path": "/mobs/0/cohorts/0/gold_after_bonus_per_kill",
-                "target": 12,
-                "tolerance": 4,
+                "path": "/mobs/0/cohorts/0/xp_per_hour",
+                "target": 28080,
+                "tolerance": 5000,
                 "direction": "target",
                 "weight": 1
             }]
         },
+        "sensitivity_cases": [{
+            "name": "kill-time-6s",
+            "patches": [{"target": "mobs", "id": 7, "set": {"kill_seconds": 6}}]
+        }],
         "variants": [{
             "name": "higher-mob-power",
             "patches": [{"target": "mobs", "id": 7, "set": {"power": 400}}]
@@ -143,7 +147,12 @@ def main() -> int:
     assert report["trade_analysis"]["same_currency_spreads"][0]["gross_spread_per_item"] == 2, report["trade_analysis"]
     assert report["scenario_power"][0]["calculated_power"] == 124, report["scenario_power"]
     assert report["baseline_objective_score"]["available"] is True, report
+    assert report["baseline_objective_score"]["weighted_score"] == 1.0, report
     assert report["variants"][0]["objective_score"]["available"] is True, report["variants"][0]
+    robustness = report["variants"][0]["robustness"]
+    assert robustness["available"] is True, robustness
+    assert robustness["case_count"] == 1, robustness
+    assert abs(robustness["worst_case_score"] - 0.064) < 0.000001, robustness
     print("balance simulator smoke: PASS")
     return 0
 
