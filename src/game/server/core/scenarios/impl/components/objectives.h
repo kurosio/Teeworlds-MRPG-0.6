@@ -390,7 +390,7 @@ private:
  * JSON fields:
  * @param mode (string): annihilation (default), wave, survival.
  * @param position (vec2), radius (float), activeradius (float), wanderradius (float).
- * @param kill_target (int) for wave, duration (int seconds) for survival.
+ * @param kill_target (integer or expression) for wave, duration (integer or expression seconds) for survival; both are evaluated once when the objective starts.
  * @param mobs (array): bot_id, level, power, count, boss, Behavior, Debuffs, drops.
  */
 class ScenarioDefeatMobsComponent final : public TimedObjectiveComponent, public IEventListener
