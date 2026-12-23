@@ -7,6 +7,7 @@
 #include <iostream>
 #include <iterator>
 #include <limits>
+#include <stdexcept>
 #include <string>
 
 #ifndef MRPG_BALANCE_SOURCE_REVISION
@@ -216,6 +217,7 @@ namespace
 			throw std::runtime_error("Progression simulation exceeded its safety iteration limit.");
 
 		json Result = {
+			{"id", IdOr(Input, "id", "unnamed")},
 			{"current_level", StartLevel},
 			{"target_level", TargetLevel},
 			{"mob_level", MobLevel},
