@@ -54,6 +54,7 @@ jobs:
         ${{ matrix.cmake-path }}cmake --build . --config Release ${{ matrix.build-args }} --target mmoteeworlds_srv --parallel $(nproc)
     - name: Build the shared Balance Model and test runner
       run: |
+        cd release
         ${{ matrix.cmake-path }}cmake --build . --config Release ${{ matrix.build-args }} --target balance_model
         ${{ matrix.cmake-path }}cmake --build . --config Release ${{ matrix.build-args }} --target testrunner
         ${{ matrix.cmake-path }}ctest --test-dir . --output-on-failure -C Release -R testrunner
