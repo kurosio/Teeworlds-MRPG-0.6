@@ -220,7 +220,8 @@ json BuildSources(const json& Snapshot)
 			if(BoxItemID > 0 && ItemID > 0 && Int(Entry, "value", 1) > 0)
 				Sources[ItemID].push_back("box:" + std::to_string(BoxItemID));
 		}
-		for(const auto& Entry : Array(Data.value("use_scenario", json::object()), "rewards"))
+		const json UseScenario = Data.value("use_scenario", json::object());
+		for(const auto& Entry : Array(UseScenario, "rewards"))
 		{
 			const int ItemID = Int(Entry, "item_id");
 			if(BoxItemID > 0 && ItemID > 0 && Int(Entry, "value", 0) > 0 && Number(Entry, "chance", 100.0) > 0.0)
