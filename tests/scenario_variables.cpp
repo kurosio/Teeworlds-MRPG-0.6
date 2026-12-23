@@ -242,6 +242,32 @@ static void TestDynamics(const char* pBlueprint)
 		return Run.GetCurrentStep() && Run.GetCurrentStep()->GetID() == Step;
 	};
 
+
+	// any_of is a race: a component that completes on entry prevents later alternatives
+	// from starting and producing unrelated side effects.
+	RunBlueprint(R"({"steps":[
+		{"id":"race","completion_logic":"any_of","components":[
+			{"type":"set_variable","variable":"winner","value":1},
+			{"type":"set_variable","variable":"loser","value":1}]},
+		{"id":"done","components":[{"type":"wait","duration":100}]}
+	]})");
+	assert(Run.GetVariable("winner") == 1);
+	assert(Run.GetVariable("loser") == 0);
+	Run.Tick();
+	assert(IsAt("done"));
+	Run.Stop();
+
+	// Two independent branch-capable components in parallel have no deterministic winner.
+	// The runtime rejects this blueprint instead of silently choosing by JSON array order.
+	RunBlueprint(R"({"steps":[
+		{"id":"race","completion_logic":"all_of","components":[
+			{"type":"set_variable","variable":"left","value":1,"next_step_id":"left"},
+			{"type":"set_variable","variable":"right","value":1,"next_step_id":"right"}]},
+		{"id":"left"},{"id":"right"}
+	]})");
+	assert(!Run.IsRunning());
+	assert(Run.GetVariable("left") == 0 && Run.GetVariable("right") == 0);
+
 	RunBlueprint(R"({"steps":[{"id":"a","completion_logic":"sequential","components":[
 		{"type":"set_variable","variable":"a","value":7},
 		{"type":"set_variable","variable":"b","value":"${a} * 2"},
