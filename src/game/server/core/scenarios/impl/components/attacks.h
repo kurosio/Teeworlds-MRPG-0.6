@@ -27,9 +27,7 @@ namespace
 	{
 		const float Angle = -AngleDeg * pi / 180.f;
 		const vec2 Diff = Pos - Center;
-		const float CosAngle = std::cos(Angle);
-		const float SinAngle = std::sin(Angle);
-		const vec2 Local(Diff.x * CosAngle - Diff.y * SinAngle, Diff.x * SinAngle + Diff.y * CosAngle);
+		const vec2 Local = vec2(Diff.x * cos(Angle) - Diff.y * sin(Angle), Diff.x * sin(Angle) + Diff.y * cos(Angle));
 		return std::abs(Local.x) <= Width / 2.f && std::abs(Local.y) <= Height / 2.f;
 	}
 
@@ -80,7 +78,6 @@ class ScenarioMobAttackComponent final : public PlayerAwareComponent
 	{
 		vec2 Pos {};
 		int FromCID {-1};
-		float AngleDeg {};
 	};
 
 	// a mob the component froze or re-shielded: remembered to put it back on end
@@ -100,7 +97,6 @@ class ScenarioMobAttackComponent final : public PlayerAwareComponent
 	std::string m_Tag;
 	std::string m_Shape;
 	std::string m_Anchor;
-	std::string m_DirectionMode;
 	vec2 m_Position {};
 	vec2 m_Offset {};
 	ScenarioNumberField m_Radius {100}, m_Width {0}, m_Height {0}, m_Length {0};
@@ -141,7 +137,6 @@ public:
 			throw std::invalid_argument("tag is required");
 		m_Shape = j.value("shape", std::string("circle"));
 		m_Anchor = j.value("anchor", std::string("mob"));
-		m_DirectionMode = j.value("direction", std::string("angle"));
 		m_Position = j.value("position", vec2 {});
 		m_Offset = j.value("offset", vec2 {});
 		m_Radius = ParseNumberField(j, "radius", 100);
@@ -156,38 +151,28 @@ public:
 		m_Interval = ParseNumberField(j, "interval", 0);
 		m_Count = j.value("count", 1);
 		m_Simultaneous = j.value("simultaneous", true);
-		m_Freeze = (m_Shape == "rect" || m_Shape == "line" || m_Shape == "cone") || j.value("freeze", false);
+		m_Freeze = j.value("freeze", false);
 		m_Invulnerable = j.value("invulnerable", std::string(""));
 		m_Effect = j.value("effect", std::string("explosion"));
 	}
 
 private:
-	float ResolveAngle(vec2 From, vec2 To) const
-	{
-		if(m_DirectionMode != "target")
-			return float(EvalNumberField(m_Angle));
-		const vec2 Diff = To - From;
-		if(length(Diff) < 0.01f)
-			return float(EvalNumberField(m_Angle));
-		return std::atan2(Diff.y, Diff.x) * 180.f / pi;
-	}
-
-	bool Hits(vec2 Pos, vec2 Center, float AngleDeg) const
+	bool Hits(vec2 Pos, vec2 Center) const
 	{
 		if(m_Shape == "rect")
 			return m_ResolvedWidth > 0.f && m_ResolvedHeight > 0.f &&
-				IsInRotatedRect(Pos, Center, m_ResolvedWidth, m_ResolvedHeight, AngleDeg);
+				IsInRotatedRect(Pos, Center, m_ResolvedWidth, m_ResolvedHeight, m_ResolvedAngle);
 		if(m_Shape == "line")
 			return m_ResolvedLength > 0.f && m_ResolvedWidth > 0.f &&
-				IsInRotatedRect(Pos, Center, m_ResolvedLength, m_ResolvedWidth, AngleDeg);
+				IsInRotatedRect(Pos, Center, m_ResolvedLength, m_ResolvedWidth, m_ResolvedAngle);
 		if(m_Shape == "cone")
-			return m_ResolvedRadius > 0.f && IsInCone(Pos, Center, m_ResolvedRadius, AngleDeg, m_ResolvedSpread);
+			return m_ResolvedRadius > 0.f && IsInCone(Pos, Center, m_ResolvedRadius, m_ResolvedAngle, m_ResolvedSpread);
 		return IsInCircle(Pos, Center, m_ResolvedRadius);
 	}
 
-	vec2 RotateOffset(vec2 Offset, float AngleDeg) const
+	vec2 RotateOffset(vec2 Offset) const
 	{
-		const float Angle = AngleDeg * pi / 180.f;
+		const float Angle = m_ResolvedAngle * pi / 180.f;
 		const float CosAngle = std::cos(Angle);
 		const float SinAngle = std::sin(Angle);
 		return vec2(
@@ -288,17 +273,17 @@ private:
 			const float HalfWidth = (m_Shape == "line" ? m_ResolvedLength : m_ResolvedWidth) * 0.5f;
 			const float HalfHeight = (m_Shape == "line" ? m_ResolvedWidth : m_ResolvedHeight) * 0.5f;
 			DrawClosedOutline({
-				Center.Pos + RotateOffset(vec2(-HalfWidth, -HalfHeight), Center.AngleDeg),
-				Center.Pos + RotateOffset(vec2(HalfWidth, -HalfHeight), Center.AngleDeg),
-				Center.Pos + RotateOffset(vec2(HalfWidth, HalfHeight), Center.AngleDeg),
-				Center.Pos + RotateOffset(vec2(-HalfWidth, HalfHeight), Center.AngleDeg)
+				Center.Pos + RotateOffset(vec2(-HalfWidth, -HalfHeight)),
+				Center.Pos + RotateOffset(vec2(HalfWidth, -HalfHeight)),
+				Center.Pos + RotateOffset(vec2(HalfWidth, HalfHeight)),
+				Center.Pos + RotateOffset(vec2(-HalfWidth, HalfHeight))
 			});
 			return;
 		}
 
 		// A cone is drawn as two straight sides and a segmented arc.
-		const float StartAngle = (Center.AngleDeg - m_ResolvedSpread * 0.5f) * pi / 180.f;
-		const float EndAngle = (Center.AngleDeg + m_ResolvedSpread * 0.5f) * pi / 180.f;
+		const float StartAngle = (m_ResolvedAngle - m_ResolvedSpread * 0.5f) * pi / 180.f;
+		const float EndAngle = (m_ResolvedAngle + m_ResolvedSpread * 0.5f) * pi / 180.f;
 		const int Segments = std::max(6, round_to_int(CircleSegments * m_ResolvedSpread / 360.f));
 		vec2 Previous = Center.Pos + vec2(cos(StartAngle), sin(StartAngle)) * m_ResolvedRadius;
 		AddMarker(Center.Pos, Previous);
@@ -317,7 +302,7 @@ private:
 		std::vector<Center> m_vStrikeCenters;
 		if(m_Anchor == "position")
 		{
-			m_vStrikeCenters.push_back({m_Position + m_Offset, -1, float(EvalNumberField(m_Angle))});
+			m_vStrikeCenters.push_back({m_Position + m_Offset, -1});
 			return m_vStrikeCenters;
 		}
 		if(m_Anchor == "player")
@@ -325,7 +310,7 @@ private:
 			ForEachScenarioPlayer([&](CPlayer* pPlayer)
 			{
 				if(auto* pChr = pPlayer->GetCharacter())
-					m_vStrikeCenters.push_back({pChr->GetPos() + m_Offset, -1, float(EvalNumberField(m_Angle))});
+					m_vStrikeCenters.push_back({pChr->GetPos() + m_Offset, -1});
 			});
 			return m_vStrikeCenters;
 		}
@@ -333,13 +318,13 @@ private:
 		{
 			const float Radius = float(EvalNumberField(m_Radius));
 			for(int i = 0; i < std::max(1, m_Count); ++i)
-				m_vStrikeCenters.push_back({RandomPointInCircle(m_Position + m_Offset, Radius), -1, float(EvalNumberField(m_Angle))});
+				m_vStrikeCenters.push_back({RandomPointInCircle(m_Position + m_Offset, Radius), -1});
 			return m_vStrikeCenters;
 		}
 		Scenario()->ForEachTagged(m_Tag, [&](CPlayerBot& Bot)
 		{
 			if(auto* pChr = Bot.GetCharacter())
-				m_vStrikeCenters.push_back({pChr->GetPos() + m_Offset, Bot.GetCID(), float(EvalNumberField(m_Angle))});
+				m_vStrikeCenters.push_back({pChr->GetPos() + m_Offset, Bot.GetCID()});
 		});
 		return m_vStrikeCenters;
 	}
@@ -359,35 +344,6 @@ private:
 		// Lock both the centers and dimensions for this entire wind-up. A telegraph must never
 		// chase a participant after it has appeared on the map.
 		m_vStrikeCenters = Centers();
-		if(m_DirectionMode == "target" && (m_Shape == "rect" || m_Shape == "line" || m_Shape == "cone"))
-		{
-			for(auto& Center : m_vStrikeCenters)
-			{
-				vec2 TargetPos {};
-				float BestDistance = 0.0f;
-				bool FoundTarget = false;
-				ForEachScenarioPlayer([&](CPlayer* pPlayer)
-				{
-					auto* pChr = pPlayer->GetCharacter();
-					if(!pChr)
-						return;
-					const vec2 Candidate = pChr->GetPos();
-					const float CandidateDistance = distance_squared(Center.Pos, Candidate);
-					if(!FoundTarget || CandidateDistance < BestDistance)
-					{
-						TargetPos = Candidate;
-						BestDistance = CandidateDistance;
-						FoundTarget = true;
-					}
-				});
-				Center.AngleDeg = FoundTarget ? ResolveAngle(Center.Pos, TargetPos) : float(EvalNumberField(m_Angle));
-			}
-		}
-		else
-		{
-			for(auto& Center : m_vStrikeCenters)
-				Center.AngleDeg = float(EvalNumberField(m_Angle));
-		}
 		const int PrepareTicks = std::max(1, round_to_int(std::max(0.f, float(EvalNumberField(m_Prepare))) * Server()->TickSpeed()));
 		m_DeadlineTick = int64_t(Server()->Tick()) + PrepareTicks;
 
@@ -553,7 +509,7 @@ private:
 		ForEachScenarioPlayer([&](CPlayer* pPlayer)
 		{
 			auto* pChr = pPlayer->GetCharacter();
-			if(!pChr || !Hits(pChr->GetPos(), Center.Pos, Center.AngleDeg))
+			if(!pChr || !Hits(pChr->GetPos(), Center.Pos))
 				return;
 
 			// TakeDamage can return false for lethal hits, while auto-healing may restore HP

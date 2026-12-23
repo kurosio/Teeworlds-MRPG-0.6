@@ -1,0 +1,856 @@
+#include "scenario_base.h"
+#include "scenario_events.h"
+
+#include <game/server/gamecontext.h>
+
+#include <algorithm>
+#include <array>
+#include <limits>
+#include <optional>
+#include <random>
+#include <utility>
+
+namespace
+{
+	//! Guard for the timing helpers: a broken tick speed must not turn into a division by zero.
+	int GetSafeInterval(int TickSpeed, int Rate)
+	{
+		if(TickSpeed <= 0 || Rate <= 0)
+			return 0;
+
+		return std::max(1, TickSpeed / Rate);
+	}
+}
+
+ScenarioBase::ScenarioBase() noexcept = default;
+
+ScenarioBase::~ScenarioBase()
+{
+	// A scenario destroyed while running still has to release its step entities (objective
+	// markers, drops, mobs). Managers Stop() first whenever they can; this is the safety net.
+	if(m_Running)
+		Stop();
+}
+
+void ScenarioBase::Bind(CGS* pGS, int ScenarioID) noexcept
+{
+	m_pGS = pGS;
+	m_ScenarioID = ScenarioID;
+}
+
+IServer* ScenarioBase::Server() const noexcept
+{
+	return m_pGS ? m_pGS->Server() : nullptr;
+}
+
+bool ScenarioBase::CreateDoor(const std::string& Key, vec2 Position)
+{
+	CGS* pGS = GS();
+	if(!pGS)
+		return false;
+
+	return m_Doors.Create(&pGS->m_World, Key, Position, GetClientsMask());
+}
+
+bool ScenarioBase::RemoveDoor(std::string_view Key)
+{
+	return m_Doors.Remove(Key);
+}
+
+std::vector<CPlayer*> ScenarioBase::GetPlayers() const
+{
+	std::vector<CPlayer*> vpPlayers;
+	CGS* pGS = GS();
+	if(!pGS)
+		return vpPlayers;
+
+	ForEachClientID([pGS, &vpPlayers](int ClientID)
+	{
+		if(CPlayer* pPlayer = pGS->GetPlayer(ClientID))
+			vpPlayers.push_back(pPlayer);
+	});
+	return vpPlayers;
+}
+
+int64_t ScenarioBase::GetClientsMask() const
+{
+	int64_t Mask = 0;
+	ForEachClientID([&Mask](int ClientID)
+	{
+		if(ClientID >= 0 && ClientID < MAX_PLAYERS)
+			Mask |= CmaskOne(ClientID);
+	});
+	return Mask;
+}
+
+int ScenarioBase::GetVariable(std::string_view Name) const
+{
+	const auto It = m_Variables.find(Name);
+	return It == m_Variables.end() ? 0 : It->second;
+}
+
+int ScenarioBase::Name(std::string_view Name) const
+{
+	if(Name == "step_time")
+	{
+		const auto* pStep = GetCurrentStep();
+		const auto* pServer = Server();
+		return pStep && pServer ? (pServer->Tick() - pStep->m_StartTick) / std::max(1, pServer->TickSpeed()) : 0;
+	}
+
+	if(Name == "players")
+	{
+		int Count = 0;
+		ForEachClientID([&](int) { ++Count; });
+		return Count;
+	}
+
+	const auto* pGS = GS();
+	if(!pGS)
+		return 0;
+
+	if(Name == "alive")
+	{
+		int Alive = 0;
+		ForEachClientID([&](int ClientID)
+		{
+			if(pGS->GetPlayerChar(ClientID))
+				++Alive;
+		});
+		return Alive;
+	}
+
+	int64_t Total = 0;
+	int Max = 0;
+	int Count = 0;
+	ForEachClientID([&](int ClientID)
+	{
+		if(const auto* pPlayer = pGS->GetPlayer(ClientID))
+		{
+			const auto* pAccount = pPlayer->Account();
+			const int Level = pAccount ? pAccount->GetLevel() : 0;
+			Total += Level;
+			Max = std::max(Max, Level);
+			++Count;
+		}
+	});
+	return Name == "max_level" ? Max : Count == 0 ? 0 : static_cast<int>(Total / Count);
+}
+
+int ScenarioBase::Random(int Min, int Max)
+{
+	static thread_local std::mt19937 Generator(std::random_device{}());
+	return std::uniform_int_distribution<int>(Min, Max)(Generator);
+}
+
+void ScenarioBase::UpdateVariable(const std::string& Name, std::string_view Operation, int Value)
+{
+	const int64_t Current = GetVariable(Name);
+	int64_t Result = Value;
+	if(Operation == "add")
+		Result = Current + Value;
+	else if(Operation == "sub")
+		Result = Current - Value;
+	else if(Operation == "min")
+		Result = std::min<int64_t>(Current, Value);
+	else if(Operation == "max")
+		Result = std::max<int64_t>(Current, Value);
+	SetVariable(Name, static_cast<int>(std::clamp<int64_t>(Result, INT32_MIN, INT32_MAX)));
+}
+
+std::string ScenarioBase::ExpandVariables(std::string_view Text)
+{
+	// closing brace of the `${` at Start, nested `${name}` included
+	const auto FindEnd = [&Text](size_t Start)
+	{
+		int Depth = 0;
+		for(size_t Pos = Start + 2; Pos < Text.size(); ++Pos)
+		{
+			if(Text.compare(Pos, 2, "${") == 0)
+			{
+				++Depth;
+				++Pos;
+			}
+			else if(Text[Pos] == '}' && Depth-- == 0)
+				return Pos;
+		}
+		return Text.npos;
+	};
+
+	std::string Result;
+	while(!Text.empty())
+	{
+		const auto Start = Text.find("${");
+		if(Start == Text.npos)
+			break;
+		const auto End = FindEnd(Start);
+		if(End == Text.npos)
+			break;
+		Result += Text.substr(0, Start);
+		const auto Key = Text.substr(Start + 2, End - Start - 2);
+		if(const auto It = m_Variables.find(Key); It != m_Variables.end())
+			Result += std::to_string(It->second);
+		else if(const auto Formula = CScenarioExpr::Parse(Key))
+			Result += std::to_string(Formula->Eval(*this));
+		else
+			Result += Text.substr(Start, End - Start + 1);
+		Text.remove_prefix(End + 1);
+	}
+	Result += Text;
+	return Result;
+}
+
+bool ScenarioBase::ConsumeLife()
+{
+	if(m_Lives <= 0)
+		return false;
+
+	--m_Lives;
+	return true;
+}
+
+void ScenarioBase::CompleteScenario()
+{
+	if(!m_Running)
+		return;
+
+	m_CompleteRequested = true;
+}
+
+ScenarioStep* ScenarioBase::GetCurrentStep()
+{
+	const auto it = m_mSteps.find(m_CurrentStepId);
+	return it == m_mSteps.end() ? nullptr : &it->second;
+}
+
+const ScenarioStep* ScenarioBase::GetCurrentStep() const
+{
+	const auto it = m_mSteps.find(m_CurrentStepId);
+	return it == m_mSteps.end() ? nullptr : &it->second;
+}
+
+std::string ScenarioBase::ExpandCurrentObjective()
+{
+	const auto* pStep = GetCurrentStep();
+	return pStep ? ExpandVariables(pStep->GetMessage()) : std::string {};
+}
+
+ScenarioStep& ScenarioBase::AddStep(StepId ID, std::string Message, int DelayTicks)
+{
+	// insert_or_assign would need a default-constructible step; try_emplace keeps the
+	// existing one and only records the order once
+	auto [it, Inserted] = m_mSteps.try_emplace(ID, std::move(ID), std::move(Message), DelayTicks);
+	if(Inserted)
+	{
+		it->second.AttachTo(this);
+		it->second.m_OrderIndex = m_vStepOrder.size();
+		m_vStepOrder.push_back(it->first);
+	}
+
+	return it->second;
+}
+
+void ScenarioBase::SetupFromBlueprint(const nlohmann::json& Blueprint)
+{
+	// parsing replaces the steps: a blueprint is read from scratch, never merged into
+	// a previous run of the same object
+	m_mSteps.clear();
+	m_vStepOrder.clear();
+	m_StartStepId.clear();
+
+	if(!Blueprint.is_object() || !Blueprint.contains("steps") || !Blueprint["steps"].is_array())
+	{
+		m_InvalidBlueprint = true;
+		dbg_msg("scenario", "scenario %d blueprint must contain a steps array", m_ScenarioID);
+		return;
+	}
+
+	const auto& Steps = Blueprint["steps"];
+	if(Steps.empty())
+		return;
+
+	for(size_t Index = 0; Index < Steps.size(); ++Index)
+	{
+		const auto& StepJson = Steps[Index];
+		if(!StepJson.is_object())
+		{
+			m_InvalidBlueprint = true;
+			dbg_msg("scenario", "scenario %d step %zu must be an object", m_ScenarioID, Index);
+			continue;
+		}
+
+		try
+		{
+			const auto ID = StepJson.value("id", "");
+			if(ID.empty() || ID == END_SCENARIO_STEP_ID || m_mSteps.contains(ID))
+			{
+				m_InvalidBlueprint = true;
+				dbg_msg("scenario", "scenario %d step %zu has an empty, reserved or duplicate id '%s'", m_ScenarioID, Index, ID.c_str());
+				continue;
+			}
+
+			const auto Message = StepJson.value("msg_info", "");
+			const auto DelayIt = StepJson.find("delay");
+			if(DelayIt != StepJson.end() && (!DelayIt->is_number_integer() ||
+				(DelayIt->is_number_unsigned() ? DelayIt->get<uint64_t>() > std::numeric_limits<int>::max() :
+					!std::in_range<int>(DelayIt->get<int64_t>()))))
+			{
+				m_InvalidBlueprint = true;
+				dbg_msg("scenario", "scenario %d step '%s' has an invalid delay", m_ScenarioID, ID.c_str());
+				continue;
+			}
+			const int Delay = DelayIt == StepJson.end() ? -1 : DelayIt->get<int>();
+			ScenarioStep& Step = AddStep(ID, Message, Delay);
+			Step.Setup(StepJson);
+		}
+		catch(const std::exception& e)
+		{
+			m_InvalidBlueprint = true;
+			dbg_msg("scenario", "scenario %d has invalid step fields at index %zu: %s", m_ScenarioID, Index, e.what());
+		}
+	}
+
+	// the first step of the blueprint starts the scenario
+	if(!m_vStepOrder.empty())
+		m_StartStepId = m_vStepOrder.front();
+	const auto Triggers = Blueprint.find("triggers");
+	if(Triggers != Blueprint.end() && Triggers->is_array() && !Triggers->empty())
+		m_pEvents = std::make_unique<ScenarioEvents>(*this, *Triggers);
+}
+
+bool ScenarioBase::IsTickOf(int Rate) const
+{
+	const IServer* pServer = Server();
+	if(!pServer)
+		return false;
+
+	const int Interval = GetSafeInterval(pServer->TickSpeed(), Rate);
+	if(Interval <= 0)
+		return false;
+
+	return pServer->Tick() % Interval == 0;
+}
+
+void ScenarioBase::Start()
+{
+	if(m_Running)
+		return;
+
+	m_InvalidBlueprint = false;
+	m_Variables.clear();
+	m_SpawnedTags.clear();
+	m_pEvents.reset();
+	m_QueuedStep.reset();
+	m_vPhaseReturnStack.clear();
+	OnSetupScenario();
+	if(m_InvalidBlueprint)
+	{
+		dbg_msg("scenario", "scenario %d was not started because its blueprint contains invalid steps or components", m_ScenarioID);
+		m_pEvents.reset();
+		m_mSteps.clear();
+		m_vStepOrder.clear();
+		m_StartStepId.clear();
+		return;
+	}
+
+	if(m_StartStepId.empty() && !m_vStepOrder.empty())
+		m_StartStepId = m_vStepOrder.front();
+
+	if(m_StartStepId.empty() || !m_mSteps.contains(m_StartStepId))
+		return;
+
+	m_CompleteRequested = false;
+	m_Running = true;
+	m_CurrentStepId = m_StartStepId;
+	if(m_pEvents)
+		m_pEvents->Start();
+	OnScenarioStart();
+
+	if(ScenarioStep* pStep = GetCurrentStep())
+		pStep->Start();
+}
+
+CPlayerBot* ScenarioBase::FindScenarioMob(int ClientID, int MobID) const
+{
+	auto* pBot = GS() ? dynamic_cast<CPlayerBot*>(GS()->GetPlayer(ClientID)) : nullptr;
+	return pBot && pBot->GetBotType() == TYPE_BOT_MOB && pBot->GetBotMobID() == MobID ? pBot : nullptr;
+}
+
+void ScenarioBase::DespawnScenarioMob(int ClientID, int MobID, bool KillCharacter) const
+{
+	auto* pBot = FindScenarioMob(ClientID, MobID);
+	if(!pBot || pBot->IsMarkedForDestroy())
+		return;
+	pBot->m_WantSpawn = false;
+	if(KillCharacter && pBot->GetCharacter() && pBot->GetCharacter()->IsAlive())
+		pBot->KillCharacter(WEAPON_WORLD);
+	// the death prepares a respawn (PrepareRespawnTick): cancel it again
+	pBot->m_WantSpawn = false;
+	pBot->MarkForDestroy();
+}
+
+void ScenarioBase::AddTagged(const std::string& Tag, const CPlayerBot& Bot, bool KeepScenario)
+{
+	m_TaggedMobs[Tag].insert_or_assign(Bot.GetCID(), TaggedMob{Bot.GetBotMobID(), KeepScenario});
+	if(!Tag.empty())
+		m_SpawnedTags.emplace(Tag);
+}
+
+int ScenarioBase::TagAlive(std::string_view Tag) const
+{
+	const auto It = m_TaggedMobs.find(Tag);
+	if(It == m_TaggedMobs.end())
+		return 0;
+	return static_cast<int>(std::ranges::count_if(It->second, [this](const auto& Entry)
+	{
+		const auto* pBot = FindScenarioMob(Entry.first, Entry.second.m_MobID);
+		if(!pBot || pBot->IsMarkedForDestroy())
+			return false;
+		const auto* pCharacter = pBot->GetCharacter();
+		return pCharacter ? pCharacter->IsAlive() : pBot->m_WantSpawn;
+	}));
+}
+
+int ScenarioBase::TagHealth(std::string_view Tag) const
+{
+	if(!WasTagSpawned(Tag))
+		return 100;
+	const auto It = m_TaggedMobs.find(Tag);
+	if(It == m_TaggedMobs.end())
+		return 0;
+	std::optional<int> Lowest;
+	bool Pending = false;
+	for(const auto& [ClientID, Mob] : It->second)
+	{
+		const auto* pBot = FindScenarioMob(ClientID, Mob.m_MobID);
+		if(!pBot || pBot->IsMarkedForDestroy())
+			continue;
+		const auto* pCharacter = pBot->GetCharacter();
+		if(!pCharacter)
+		{
+			Pending |= pBot->m_WantSpawn;
+			continue;
+		}
+		if(!pCharacter->IsAlive())
+			continue;
+		const int64_t MaxHealth = std::max(1, pBot->GetMaxHealth());
+		const int Percent = static_cast<int>(std::clamp<int64_t>(int64_t{pCharacter->Health()} * 100 / MaxHealth, 0, 100));
+		Lowest = Lowest ? std::min(*Lowest, Percent) : Percent;
+	}
+	// a group still waiting to spawn is untouched
+	return Lowest.value_or(Pending ? 100 : 0);
+}
+
+void ScenarioBase::ForEachTagged(std::string_view Tag, const std::function<void(CPlayerBot&)>& Func)
+{
+	const auto It = m_TaggedMobs.find(Tag);
+	if(It == m_TaggedMobs.end())
+		return;
+	std::erase_if(It->second, [this, &Func](const auto& Entry)
+	{
+		auto* pBot = FindScenarioMob(Entry.first, Entry.second.m_MobID);
+		if(!pBot || pBot->IsMarkedForDestroy())
+			return true;
+		if(const auto* pCharacter = pBot->GetCharacter())
+		{
+			if(!pCharacter->IsAlive())
+				return true;
+			Func(*pBot);
+		}
+		return false;
+	});
+	if(It->second.empty())
+		m_TaggedMobs.erase(It);
+}
+
+int ScenarioBase::CountTagged(std::string_view Tag)
+{
+	int Count = 0;
+	ForEachTagged(Tag, [&](CPlayerBot&) { ++Count; });
+	return Count;
+}
+
+bool ScenarioBase::HasPendingTagged(std::string_view Tag) const
+{
+	const auto It = m_TaggedMobs.find(Tag);
+	return It != m_TaggedMobs.end() && std::ranges::any_of(It->second, [this](const auto& Entry)
+	{
+		const auto* pBot = FindScenarioMob(Entry.first, Entry.second.m_MobID);
+		return pBot && !pBot->IsMarkedForDestroy() && !pBot->GetCharacter() && pBot->m_WantSpawn;
+	});
+}
+
+bool ScenarioBase::IsTagged(std::string_view Tag, const CPlayer& Player) const
+{
+	const auto It = m_TaggedMobs.find(Tag);
+	if(It == m_TaggedMobs.end())
+		return false;
+	const auto Mob = It->second.find(Player.GetCID());
+	return Mob != It->second.end() && FindScenarioMob(Player.GetCID(), Mob->second.m_MobID) == &Player;
+}
+
+void ScenarioBase::DespawnTagged(std::string_view Tag)
+{
+	const auto It = m_TaggedMobs.find(Tag);
+	if(It == m_TaggedMobs.end())
+		return;
+	auto Mobs = std::move(It->second);
+	m_TaggedMobs.erase(It);
+	for(const auto& [ClientID, Mob] : Mobs)
+		DespawnScenarioMob(ClientID, Mob.m_MobID, true);
+}
+
+void ScenarioBase::ClearTagged(bool KeepScenario)
+{
+	std::vector<std::pair<int, int>> vCleanup;
+	for(auto& [Tag, Mobs] : m_TaggedMobs)
+	{
+		std::erase_if(Mobs, [&](const auto& Entry)
+		{
+			if(KeepScenario && Entry.second.m_KeepScenario)
+				return false;
+			vCleanup.emplace_back(Entry.first, Entry.second.m_MobID);
+			return true;
+		});
+	}
+	std::erase_if(m_TaggedMobs, [](const auto& Entry) { return Entry.second.empty(); });
+	for(const auto& [ClientID, MobID] : vCleanup)
+		DespawnScenarioMob(ClientID, MobID, true);
+}
+
+CPlayerBot* ScenarioBase::CreateActor(const std::string& Tag, ScenarioActors::CreateParams Params)
+{
+	CPlayerBot* pBot = m_Actors.Create(GS(), Tag, std::move(Params), GetClientsMask());
+	if(pBot)
+		SyncActors();
+	return pBot;
+}
+
+std::optional<vec2> ScenarioBase::ActorPosition(std::string_view Tag) const
+{
+	const CPlayerBot* pBot = m_Actors.Find(Tag);
+	const CCharacter* pChr = pBot ? pBot->GetCharacter() : nullptr;
+	return pChr && pChr->IsAlive() ? std::optional<vec2>(pChr->GetPos()) : std::nullopt;
+}
+
+std::optional<vec2> ScenarioBase::ResolveActorRef(ActorRef& Ref, vec2 From) const
+{
+	Ref.m_ClientID = -1;
+	switch(Ref.m_Kind)
+	{
+		case ActorRef::EKind::Point:
+			return Ref.m_Pos;
+
+		case ActorRef::EKind::Actor:
+		{
+			const CPlayerBot* pBot = m_Actors.Find(Ref.m_Tag);
+			const CCharacter* pChr = pBot ? pBot->GetCharacter() : nullptr;
+			if(!pChr || !pChr->IsAlive())
+				return std::nullopt;
+			Ref.m_ClientID = pBot->GetCID();
+			return pChr->GetPos();
+		}
+
+		case ActorRef::EKind::Player:
+		{
+			// the nearest participant with a character: in a group the actor turns to whoever
+			// is closest, in a single-player scenario it is always the one player
+			std::optional<vec2> Best;
+			float BestDistance = 0.0f;
+			ForEachClientID([&](int ClientID)
+			{
+				const CPlayer* pPlayer = GS()->GetPlayer(ClientID);
+				const CCharacter* pChr = pPlayer ? pPlayer->GetCharacter() : nullptr;
+				if(!pChr || !pChr->IsAlive())
+					return;
+				const float Distance = distance_squared(From, pChr->GetPos());
+				if(!Best || Distance < BestDistance)
+				{
+					Best = pChr->GetPos();
+					BestDistance = Distance;
+					Ref.m_ClientID = ClientID;
+				}
+			});
+			return Best;
+		}
+
+		case ActorRef::EKind::Group:
+		{
+			// the participant nearest to the middle of the group: a real tee on the floor (the
+			// middle itself may be in the air or in a wall), and the same one for every actor
+			std::array<std::pair<int, vec2>, MAX_PLAYERS> aMembers;
+			size_t Count = 0;
+			vec2 Middle {};
+			ForEachClientID([&](int ClientID)
+			{
+				const CPlayer* pPlayer = GS()->GetPlayer(ClientID);
+				const CCharacter* pChr = pPlayer ? pPlayer->GetCharacter() : nullptr;
+				if(!pChr || !pChr->IsAlive() || Count >= aMembers.size())
+					return;
+				aMembers[Count++] = {ClientID, pChr->GetPos()};
+				Middle += pChr->GetPos();
+			});
+			if(Count == 0)
+				return std::nullopt;
+			Middle /= static_cast<float>(Count);
+			const auto Best = std::ranges::min_element(aMembers.begin(), aMembers.begin() + Count,
+				{}, [&](const auto& Member) { return distance_squared(Member.second, Middle); });
+			Ref.m_ClientID = Best->first;
+			return Best->second;
+		}
+	}
+	return std::nullopt;
+}
+
+void ScenarioBase::SyncActors()
+{
+	m_Actors.ForEach([this](const std::string&, CPlayerBot& Bot, ScenarioActorState& State)
+	{
+		const CCharacter* pChr = Bot.GetCharacter();
+		const vec2 From = pChr ? pChr->GetPos() : State.m_SpawnPos;
+
+		if(State.m_Move && !State.m_Move->m_Target.IsPoint())
+			ResolveActorRef(State.m_Move->m_Target, From);
+		if(State.m_LookAt && !State.m_LookAt->IsPoint())
+			ResolveActorRef(*State.m_LookAt, From);
+
+		auto& Behavior = State.m_Behavior;
+		if(Behavior.m_Mode == ActorBehavior::EMode::Follow)
+			ResolveActorRef(Behavior.m_Target, From);
+
+		// a participant reading the hammer dialogue holds the role (a scenario dialogue does not:
+		// it is read at any distance)
+		State.m_TalkingTo = -1;
+		if(State.m_pDialog && !State.m_pDialog->empty())
+		{
+			ForEachClientID([&](int ClientID)
+			{
+				const CPlayer* pPlayer = GS()->GetPlayer(ClientID);
+				if(State.m_TalkingTo < 0 && pPlayer && pPlayer->m_Dialog.IsTalkingTo(Bot.GetCID()))
+					State.m_TalkingTo = ClientID;
+			});
+		}
+
+		State.m_vEnemies.clear();
+		if(!Behavior.m_Fight)
+			return;
+
+		// the mobs of this scenario only: a fighter never touches the mobs of the world
+		const auto Collect = [&](const std::map<int, TaggedMob>& Mobs)
+		{
+			for(const auto& [ClientID, Mob] : Mobs)
+			{
+				const CPlayerBot* pMob = FindScenarioMob(ClientID, Mob.m_MobID);
+				const CCharacter* pMobChr = pMob && !pMob->IsMarkedForDestroy() ? pMob->GetCharacter() : nullptr;
+				if(pMobChr && pMobChr->IsAlive())
+					State.m_vEnemies.emplace_back(ClientID, Mob.m_MobID);
+			}
+		};
+		if(Behavior.m_FightTag.empty())
+		{
+			for(const auto& [Tag, Mobs] : m_TaggedMobs)
+				Collect(Mobs);
+		}
+		else if(const auto It = m_TaggedMobs.find(Behavior.m_FightTag); It != m_TaggedMobs.end())
+		{
+			Collect(It->second);
+		}
+	});
+}
+
+void ScenarioBase::Stop()
+{
+	if(!m_Running)
+		return;
+
+	m_pEvents.reset();
+	m_QueuedStep.reset();
+	m_vPhaseReturnStack.clear();
+
+	if(!IsFinished())
+	{
+		if(ScenarioStep* pStep = GetCurrentStep())
+			pStep->End();
+	}
+
+	// the doors and the actors belong to the scenario, not to a step: they disappear with it
+	m_Doors.Clear();
+	m_Actors.Clear();
+	ClearTagged(false);
+	m_SpawnedTags.clear();
+
+	m_Running = false;
+	m_CurrentStepId = END_SCENARIO_STEP_ID;
+	OnScenarioEnd();
+}
+
+void ScenarioBase::Tick()
+{
+	if(!m_Running || IsFinished())
+		return;
+
+	// participants can join or leave while the scenario runs; the doors and the actors follow
+	// them even while the steps are paused, so a door never stops the wrong players and an actor
+	// is seen by the participants only. Without either there is nothing to sync, so the mask is
+	// not built at all (most steps never create one).
+	if(!m_Doors.IsEmpty() || !m_Actors.IsEmpty())
+	{
+		const int64_t ClientsMask = GetClientsMask();
+		m_Doors.SetClientMask(ClientsMask);
+		m_Actors.SetClientMask(ClientsMask);
+	}
+	if(!m_Actors.IsEmpty())
+		SyncActors();
+
+	if(OnStopConditions())
+	{
+		Stop();
+		return;
+	}
+
+	constexpr size_t MAX_IMMEDIATE_TRANSITIONS = 64;
+	std::array<std::string_view, 8> aRecentSteps {};
+	size_t ImmediateTransitions = 0;
+	const auto RecordTransition = [&](const StepId& ID)
+	{
+		aRecentSteps[ImmediateTransitions % aRecentSteps.size()] = ID;
+		++ImmediateTransitions;
+	};
+	if(m_QueuedStep)
+	{
+		if(const auto* pStep = GetCurrentStep())
+			RecordTransition(pStep->GetID());
+		AdvanceStep(std::exchange(m_QueuedStep, std::nullopt));
+		if(!m_Running)
+			return;
+	}
+
+	if(auto* pStep = GetCurrentStep(); pStep && pStep->m_TimeoutTick && Server()->Tick() >= pStep->m_TimeoutTick)
+	{
+		AdvanceStep(pStep->m_TimeoutStepId.empty() ? std::nullopt : std::optional<StepId>(pStep->m_TimeoutStepId));
+		return;
+	}
+
+	if(OnPauseConditions())
+		return;
+
+	while(m_Running)
+	{
+		ScenarioStep* pStep = GetCurrentStep();
+		if(!pStep)
+		{
+			Stop();
+			return;
+		}
+
+		pStep->Tick();
+		if(m_CompleteRequested)
+		{
+			m_CompleteRequested = false;
+			OnScenarioComplete();
+			Stop();
+			return;
+		}
+		if(!pStep->IsCompleted())
+			return;
+
+		const bool ChainImmediate = pStep->m_ChainImmediate;
+		if(ChainImmediate)
+		{
+			if(ImmediateTransitions == MAX_IMMEDIATE_TRANSITIONS)
+			{
+				std::string Chain;
+				for(size_t Index = ImmediateTransitions - aRecentSteps.size(); Index < ImmediateTransitions; ++Index)
+				{
+					Chain += aRecentSteps[Index % aRecentSteps.size()];
+					Chain += " -> ";
+				}
+				dbg_msg("scenario", "scenario %d exceeded 64 immediate transitions: %s%s",
+					m_ScenarioID, Chain.c_str(), m_CurrentStepId.c_str());
+				Stop();
+				return;
+			}
+			RecordTransition(pStep->GetID());
+		}
+		AdvanceStep();
+		if(!ChainImmediate)
+			return;
+	}
+}
+
+void ScenarioBase::AdvanceStep(std::optional<StepId> Target)
+{
+	if(IsFinished())
+		return;
+
+	ScenarioStep* pStep = GetCurrentStep();
+	if(!pStep)
+	{
+		Stop();
+		return;
+	}
+
+	pStep->End();
+	ClearTagged(true);
+
+	// a component of the step may redirect the scenario (branch_random, condition gates)
+	std::optional<StepId> NextStepId = Target ? std::move(Target) : pStep->GetBranchTarget();
+
+	if(!NextStepId)
+	{
+		const size_t NextIndex = pStep->m_OrderIndex + 1;
+		if(NextIndex < m_vStepOrder.size())
+			NextStepId = m_vStepOrder[NextIndex];
+	}
+
+	// Phase subroutines: a step with `call_step_id` jumps into the called step and remembers
+	// its own successor on the return stack; a subroutine body returns to the caller's
+	// successor instead of continuing in order.
+	if(!pStep->GetCallStepId().empty() && m_mSteps.contains(pStep->GetCallStepId()))
+	{
+		m_vPhaseReturnStack.push_back(NextStepId.value_or(END_SCENARIO_STEP_ID));
+		m_CurrentStepId = pStep->GetCallStepId();
+		if(ScenarioStep* pNextStep = GetCurrentStep())
+		{
+			pNextStep->SetPhaseBody(true);
+			pNextStep->Start();
+		}
+		return;
+	}
+
+	// A subroutine body returns to the step its caller would have continued with.
+	if(pStep->IsPhaseBody() && !m_vPhaseReturnStack.empty())
+	{
+		const StepId ReturnStep = m_vPhaseReturnStack.back();
+		m_vPhaseReturnStack.pop_back();
+		if(ReturnStep != END_SCENARIO_STEP_ID && m_mSteps.contains(ReturnStep))
+		{
+			m_CurrentStepId = ReturnStep;
+			if(ScenarioStep* pNextStep = GetCurrentStep())
+			{
+				pNextStep->SetPhaseBody(false);
+				pNextStep->Start();
+			}
+			return;
+		}
+		// the caller had no successor: the subroutine ends the scenario
+		m_CurrentStepId = END_SCENARIO_STEP_ID;
+		Stop();
+		return;
+	}
+
+	if(!NextStepId || *NextStepId == END_SCENARIO_STEP_ID || !m_mSteps.contains(*NextStepId))
+	{
+		// The current step has already ended above.
+		m_CurrentStepId = END_SCENARIO_STEP_ID;
+		Stop();
+		return;
+	}
+
+	m_CurrentStepId = *NextStepId;
+	if(ScenarioStep* pNextStep = GetCurrentStep())
+	{
+		pNextStep->SetPhaseBody(false);
+		pNextStep->Start();
+	}
+}

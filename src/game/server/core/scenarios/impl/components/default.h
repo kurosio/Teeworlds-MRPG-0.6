@@ -1,0 +1,55 @@
+#ifndef GAME_SERVER_CORE_SCENARIOS_IMPL_COMPONENTS_DEFAULT_H
+#define GAME_SERVER_CORE_SCENARIOS_IMPL_COMPONENTS_DEFAULT_H
+
+/**
+ * @file default.h
+ * @brief Umbrella header of the step components: include it and every JSON `type` works.
+ *
+ * Five headers, organised by *kind* of component — not one file per component:
+ *
+ *  - base.h        the bases a component derives from (no JSON types)
+ *  - actions.h     acts and is done: message, emote, follow_camera, teleport, character_restrictions,
+ *                  restore_resources, quest_action, door_control, scenario_complete,
+ *                  group_set_flags, group_set_lives, group_set_spawn, dungeon_complete
+ *  - conditions.h  waits and decides: wait, dynamic_condition, condition_movement,
+ *                  branch_random, use_chat_code, item_condition
+ *  - objectives.h  owns a goal in the world: shootmarkers, pick_item_task, defeat_mobs,
+ *                  activate_point
+ *  - actors.h      scripted actors addressed by a tag: actor_create, actor_action, actor_remove
+ *  - attacks.h     tagged mob strikes: mob_attack
+ *
+ * All components support both forms. set_variable and random_variable write run-local counters;
+ * branch_variable and optional component routes compare them when the step ends.
+ * Historical group_ and dungeon_ names are retained for stored blueprints.
+ *
+ * The names the older blueprints use are aliases of the current types (ComponentRegistry::Aliases()),
+ * so an old file keeps its steps without a second implementation:
+ *
+ * | old name                  | current type                                   |
+ * | ------------------------- | ---------------------------------------------- |
+ * | `universal_door_control`  | `door_control`                                 |
+ * | `dungeon_door_control`    | `door_control`                                 |
+ * | `universal_condition_item`| `item_condition`                               |
+ * | `universal_pick_item_task`| `pick_item_task`                               |
+ * | `universal_shootmarkers`  | `shootmarkers`                                 |
+ * | `world_complete`          | `scenario_complete`                            |
+ * | `set_group_flags`         | `group_set_flags`                              |
+ * | `set_group_lives`         | `group_set_lives`                              |
+ * | `world_group_lives`       | `group_set_lives`                              |
+ * | `set_group_spawn`         | `group_set_spawn`                              |
+ * | `quest_condition`         | `dynamic_condition` (`quest_state` preset)     |
+ * | `dungeon_activate_point`  | `activate_point`                               |
+ *
+ * Adding a component is three steps: write the class in the header of its kind, give it a
+ * `static constexpr std::string_view Name` (the JSON `type` the editor writes), and add one
+ * line to default.cpp. No list of components is kept anywhere else.
+ */
+
+#include "actions.h"
+#include "attacks.h"
+#include "actors.h"
+#include "base.h"
+#include "conditions.h"
+#include "objectives.h"
+
+#endif

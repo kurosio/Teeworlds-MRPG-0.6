@@ -1,0 +1,200 @@
+-- phpMyAdmin SQL Dump
+-- version 5.2.1deb3
+-- https://www.phpmyadmin.net/
+--
+-- Host: localhost:3306
+-- Generation Time: May 13, 2026 at 08:23 PM
+-- Server version: 10.11.14-MariaDB-0ubuntu0.24.04.1-log
+-- PHP Version: 8.3.6
+
+SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
+START TRANSACTION;
+SET time_zone = "+00:00";
+
+
+/*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */;
+/*!40101 SET @OLD_CHARACTER_SET_RESULTS=@@CHARACTER_SET_RESULTS */;
+/*!40101 SET @OLD_COLLATION_CONNECTION=@@COLLATION_CONNECTION */;
+/*!40101 SET NAMES utf8mb4 */;
+
+--
+-- Database: `mrpg_local`
+--
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `tw_groups`
+--
+
+CREATE TABLE `tw_groups` (
+  `ID` int(11) NOT NULL,
+  `OwnerUID` int(11) NOT NULL,
+  `AccountIDs` varchar(64) DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `tw_guilds_decorations`
+--
+
+CREATE TABLE `tw_guilds_decorations` (
+  `ID` int(11) NOT NULL,
+  `PosX` int(11) NOT NULL,
+  `PosY` int(11) NOT NULL,
+  `HouseID` int(11) NOT NULL,
+  `ItemID` int(11) NOT NULL,
+  `WorldID` int(11) DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `tw_guilds_history`
+--
+
+CREATE TABLE `tw_guilds_history` (
+  `ID` int(11) NOT NULL,
+  `GuildID` int(11) NOT NULL,
+  `Text` varchar(64) NOT NULL,
+  `Time` datetime NOT NULL DEFAULT current_timestamp()
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `tw_guilds_invites`
+--
+
+CREATE TABLE `tw_guilds_invites` (
+  `ID` int(11) NOT NULL,
+  `GuildID` int(11) NOT NULL,
+  `UserID` int(11) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `tw_houses_decorations`
+--
+
+CREATE TABLE `tw_houses_decorations` (
+  `ID` int(11) NOT NULL,
+  `PosX` int(11) NOT NULL,
+  `PosY` int(11) NOT NULL,
+  `HouseID` int(11) NOT NULL,
+  `ItemID` int(11) NOT NULL,
+  `WorldID` int(11) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `tw_links`
+--
+
+CREATE TABLE `tw_links` (
+  `ID` int(11) NOT NULL,
+  `Type` varchar(32) NOT NULL,
+  `OwnerID` bigint(20) NOT NULL DEFAULT 0,
+  `TargetID` bigint(20) NOT NULL,
+  `MetaJson` longtext DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+--
+-- Indexes for dumped tables
+--
+
+--
+-- Indexes for table `tw_groups`
+--
+ALTER TABLE `tw_groups`
+  ADD PRIMARY KEY (`ID`),
+  ADD KEY `tw_groups_ibfk_1` (`OwnerUID`);
+
+--
+-- Indexes for table `tw_guilds_decorations`
+--
+ALTER TABLE `tw_guilds_decorations`
+  ADD PRIMARY KEY (`ID`),
+  ADD KEY `tw_guilds_decorations_ibfk_2` (`ItemID`),
+  ADD KEY `tw_guilds_decorations_ibfk_3` (`WorldID`),
+  ADD KEY `HouseID` (`HouseID`);
+
+--
+-- Indexes for table `tw_guilds_history`
+--
+ALTER TABLE `tw_guilds_history`
+  ADD PRIMARY KEY (`ID`),
+  ADD KEY `MemberID` (`GuildID`);
+
+--
+-- Indexes for table `tw_guilds_invites`
+--
+ALTER TABLE `tw_guilds_invites`
+  ADD PRIMARY KEY (`ID`),
+  ADD UNIQUE KEY `ID` (`ID`),
+  ADD KEY `OwnerID` (`UserID`),
+  ADD KEY `MemberID` (`GuildID`);
+
+--
+-- Indexes for table `tw_houses_decorations`
+--
+ALTER TABLE `tw_houses_decorations`
+  ADD PRIMARY KEY (`ID`),
+  ADD UNIQUE KEY `ID` (`ID`),
+  ADD KEY `WorldID` (`WorldID`),
+  ADD KEY `HouseID` (`HouseID`),
+  ADD KEY `DecoID` (`ItemID`);
+
+--
+-- Indexes for table `tw_links`
+--
+ALTER TABLE `tw_links`
+  ADD PRIMARY KEY (`ID`),
+  ADD UNIQUE KEY `uq_tw_links_type_target` (`Type`, `TargetID`);
+
+--
+-- AUTO_INCREMENT for dumped tables
+--
+
+--
+-- AUTO_INCREMENT for table `tw_groups`
+--
+ALTER TABLE `tw_groups`
+  MODIFY `ID` int(11) NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `tw_guilds_decorations`
+--
+ALTER TABLE `tw_guilds_decorations`
+  MODIFY `ID` int(11) NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `tw_guilds_history`
+--
+ALTER TABLE `tw_guilds_history`
+  MODIFY `ID` int(11) NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `tw_guilds_invites`
+--
+ALTER TABLE `tw_guilds_invites`
+  MODIFY `ID` int(11) NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `tw_houses_decorations`
+--
+ALTER TABLE `tw_houses_decorations`
+  MODIFY `ID` int(11) NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `tw_links`
+--
+ALTER TABLE `tw_links`
+  MODIFY `ID` int(11) NOT NULL AUTO_INCREMENT;
+
+/*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */;
+/*!40101 SET CHARACTER_SET_RESULTS=@OLD_CHARACTER_SET_RESULTS */;
+/*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;
