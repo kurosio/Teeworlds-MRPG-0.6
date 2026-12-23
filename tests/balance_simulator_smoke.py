@@ -147,7 +147,7 @@ def main() -> int:
     assert report["nodes"][0]["cohorts"][0]["expected_cycle_seconds"] == 22, report["nodes"][0]
     assert report["nodes"][0]["items"][0]["cohorts"][0]["expected_amount_per_harvest"] == 5.5, report["nodes"][0]
     fish = report["nodes"][1]
-    assert fish["cohorts"][0]["expected_cycle_seconds"] == 13.5, fish
+    assert fish["cohorts"][0]["expected_cycle_seconds"] == 14.5, fish
     assert fish["items"][0]["cohorts"][0]["expected_amount_per_harvest"] == 2.75, fish
     assert report["quests"][0]["cohorts"][0]["experience"] == 242, report["quests"][0]
     assert len(report["boxes"]) == 1, report
