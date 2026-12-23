@@ -52,6 +52,11 @@ jobs:
         ${{ matrix.cmake-path }}cmake ${{ matrix.cmake-args }} -DCMAKE_BUILD_TYPE=Release -Werror=dev -Wno-error=non-target-directive -DDOWNLOAD_GTEST=ON -DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE=. ..
         ${{ matrix.cmake-path }}cmake --build . --config Release ${{ matrix.build-args }} --target package_default --parallel $(nproc)
         ${{ matrix.cmake-path }}cmake --build . --config Release ${{ matrix.build-args }} --target mmoteeworlds_srv --parallel $(nproc)
+        ${{ matrix.cmake-path }}cmake --build . --config Release ${{ matrix.build-args }} --target mrpg_balance_simulator --parallel
+    - name: Verify Balance Simulator (Linux)
+      if: contains(matrix.os, 'ubuntu')
+      working-directory: release
+      run: python3 ../tests/balance_simulator_smoke.py ./mrpg_balance_simulator
     - name: Package(Linux)
       if: contains(matrix.os, 'ubuntu')
       run: |
