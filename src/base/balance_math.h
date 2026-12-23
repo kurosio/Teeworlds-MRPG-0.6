@@ -99,7 +99,8 @@ inline int calculate_bot_attribute(int EquipmentValue, int PowerLevel, float Gro
 	float Percent = GroupPercent;
 	if(IsBoss && !IsHealth && BossDownscaleDivider > 0.0f)
 		Percent /= BossDownscaleDivider;
-	const double Scaled = (static_cast<double>(EquipmentValue) + PowerLevel) * Percent / 100.0;
+	const int RawValue = EquipmentValue + PowerLevel;
+	const double Scaled = (static_cast<double>(RawValue) * Percent) / 100.0;
 	if(!std::isfinite(Scaled) || Scaled >= static_cast<double>(std::numeric_limits<int>::max()))
 		return std::numeric_limits<int>::max();
 	if(Scaled <= static_cast<double>(std::numeric_limits<int>::min()))
@@ -111,7 +112,7 @@ inline float diminishing_returns(float RawValue, float Knee)
 {
 	if(RawValue <= 0.0f || Knee <= 0.0f)
 		return 0.0f;
-	return Knee * std::log1p(RawValue / Knee);
+	return Knee * std::log1pf(RawValue / Knee);
 }
 
 inline int calculate_scenario_mob_power_from_budgets(
