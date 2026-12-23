@@ -65,6 +65,7 @@ bool Letter(char Ch)
 }
 
 constexpr std::array<std::string_view, 5> NAMES = {"players", "alive", "avg_level", "max_level", "step_time"};
+constexpr std::array<std::string_view, 3> DAMAGE_NAMES = {"target_hp", "target_max_hp", "target_hp_pct"};
 }
 
 class CScenarioExpr::Parser
@@ -72,6 +73,7 @@ class CScenarioExpr::Parser
 	std::string_view m_Text;
 	size_t m_Pos {};
 	bool m_AllowEventValue;
+	bool m_AllowMobAttackDamage;
 	CScenarioExpr m_Expr;
 
 	[[noreturn]] void Error(const char* pMessage) const
@@ -189,7 +191,8 @@ class CScenarioExpr::Parser
 
 		if(!Consume("("))
 		{
-			if(std::ranges::find(NAMES, Name) == NAMES.end() && !(m_AllowEventValue && Name == "event_value"))
+			if(std::ranges::find(NAMES, Name) == NAMES.end() && !(m_AllowEventValue && Name == "event_value") &&
+				!(m_AllowMobAttackDamage && std::ranges::find(DAMAGE_NAMES, Name) != DAMAGE_NAMES.end()))
 			{
 				m_Pos = Start;
 				Error("Unknown name");
@@ -243,7 +246,7 @@ class CScenarioExpr::Parser
 	}
 
 public:
-	Parser(std::string_view Text, bool AllowEventValue) : m_Text(Text), m_AllowEventValue(AllowEventValue) {}
+	Parser(std::string_view Text, bool AllowEventValue, bool AllowMobAttackDamage) : m_Text(Text), m_AllowEventValue(AllowEventValue), m_AllowMobAttackDamage(AllowMobAttackDamage) {}
 
 	CScenarioExpr Parse()
 	{
@@ -257,13 +260,13 @@ public:
 	}
 };
 
-std::optional<CScenarioExpr> CScenarioExpr::Parse(std::string_view Text, std::string* pError, bool AllowEventValue)
+std::optional<CScenarioExpr> CScenarioExpr::Parse(std::string_view Text, std::string* pError, bool AllowEventValue, bool AllowMobAttackDamage)
 {
 	if(pError)
 		pError->clear();
 	try
 	{
-		return Parser(Text, AllowEventValue).Parse();
+		return Parser(Text, AllowEventValue, AllowMobAttackDamage).Parse();
 	}
 	catch(const std::invalid_argument& Error)
 	{
