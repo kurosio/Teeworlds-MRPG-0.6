@@ -8,6 +8,7 @@
 #include <game/server/gamecontext.h>
 #include <game/server/player.h>
 
+#include <cmath>
 #include <limits>
 #include <optional>
 #include <set>
@@ -1044,9 +1045,10 @@ public:
 		{
 			if(!Entry.is_object() || !Entry.contains("radius") || !Entry["radius"].is_number_integer())
 				throw std::invalid_argument("each distance branch needs an integer radius");
-			const int Radius = Entry["radius"].get<int>();
-			if(Radius < 1 || Radius > 99999 || Radius <= PreviousRadius)
+			const double RadiusValue = Entry["radius"].get<double>();
+			if(RadiusValue < 1.0 || RadiusValue > 99999.0 || RadiusValue <= double(PreviousRadius))
 				throw std::invalid_argument("distance radii must be strictly increasing from 1 to 99999");
+			const int Radius = static_cast<int>(RadiusValue);
 			const StepId Target = Entry.value("step_id", StepId{});
 			if(Target.empty())
 				throw std::invalid_argument("each distance branch needs a step_id");
@@ -1057,6 +1059,8 @@ public:
 
 private:
 	bool ChainImmediateBranch() const override { return true; }
+	// This router selects one of several explicit step IDs in OnActiveImpl, so it does not
+	// have a single boolean pass condition like mob_condition.
 	bool EvaluateCondition(const ScenarioParticipants&) const override { return false; }
 
 	void OnActiveImpl() override
