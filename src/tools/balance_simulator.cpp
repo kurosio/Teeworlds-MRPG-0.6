@@ -93,12 +93,10 @@ void CheckArraySize(const json& Snapshot, const char* Key, json& Errors)
 		Errors.push_back(Error("resource_limit", std::string(Key) + " exceeds the simulator row limit.", Key));
 }
 
-int ApplyBonus(int Value, float Percent)
+template<typename T>
+T ApplyBonus(T Value, float Percent)
 {
-	const int Bonus = mrpg::balance::apply_bonus_percent(Value, Percent);
-	if(Bonus > std::numeric_limits<int>::max() - Value)
-		return std::numeric_limits<int>::max();
-	return Value + Bonus;
+	return Value + mrpg::balance::apply_bonus_percent(Value, Percent);
 }
 
 double ExpectedBonusAdjustedAmount(int Amount, float Percent)
@@ -127,9 +125,9 @@ json MakeCohort(const json& Source)
 	return C;
 }
 
-int CohortBonus(const json& C, const char* Key)
+float CohortBonus(const json& C, const char* Key)
 {
-	return Int(C.value("bonuses", json::object()), Key, 0);
+	return static_cast<float>(Number(C.value("bonuses", json::object()), Key, 0.0));
 }
 
 json BuildMobAttributes(const json& Snapshot, const json& Mob)
@@ -161,7 +159,7 @@ json BuildMobAttributes(const json& Snapshot, const json& Mob)
 	return Result;
 }
 
-json BuildSources(const json& Snapshot, json& Warnings)
+json BuildSources(const json& Snapshot)
 {
 	std::map<int, std::vector<std::string>> Sources;
 	for(const auto& Mob : Array(Snapshot, "mobs"))
@@ -480,12 +478,12 @@ json Simulate(const json& Snapshot)
 		for(const auto& C : Cohorts)
 		{
 			const int PlayerLevel = Int(C, "level", 1);
-			const int ExpBase = static_cast<int>(std::min<uint64_t>(mrpg::balance::calculate_exp_gain(PlayerLevel, MobLevel), static_cast<uint64_t>(std::numeric_limits<int>::max())));
-			const int ExpAfterBonus = ApplyBonus(ExpBase, static_cast<float>(CohortBonus(C, "experience_pct")));
+			const uint64_t ExpBase = mrpg::balance::calculate_exp_gain(PlayerLevel, MobLevel);
+			const uint64_t ExpAfterBonus = ApplyBonus(ExpBase, CohortBonus(C, "experience_pct"));
 			const int GoldBase = mrpg::balance::calculate_mob_gold(MobPower, MobLevel);
-			const int GoldAfterBonus = ApplyBonus(GoldBase, static_cast<float>(CohortBonus(C, "gold_pct")));
-			const int MaterialBase = static_cast<int>(mrpg::balance::calculate_loot_gain(MobLevel, 10));
-			const int MaterialAfterBonus = ApplyBonus(MaterialBase, static_cast<float>(CohortBonus(C, "mob_drop_pct")));
+			const int GoldAfterBonus = ApplyBonus(GoldBase, CohortBonus(C, "gold_pct"));
+			const uint64_t MaterialBase = mrpg::balance::calculate_loot_gain(MobLevel, 10);
+			const uint64_t MaterialAfterBonus = ApplyBonus(MaterialBase, CohortBonus(C, "mob_drop_pct"));
 			const double KillSeconds = Number(Mob, "kill_seconds", -1.0);
 			json CohortReport = {
 				{"cohort_id", String(C, "id")},
@@ -504,7 +502,7 @@ json Simulate(const json& Snapshot)
 			if(KillSeconds <= 0.0)
 				CohortReport["limitations"] = json::array({"No measured/configured kill_seconds; XP/hour and time-to-level are intentionally unavailable."});
 
-			const float LuckyChance = static_cast<float>(CohortBonus(C, "lucky_drop_item_chance_pct"));
+			const float LuckyChance = CohortBonus(C, "lucky_drop_item_chance_pct");
 			const float GuildDropChanceBonus = static_cast<float>(CohortBonus(C, "guild_mob_drop_chance_level")) * static_cast<float>(Int(Snapshot.value("config", json::object()), "guild_progression_percent_per_level", 5));
 			CohortReport["expected_drops"] = json::array();
 			for(const auto& Drop : Array(Mob, "drops"))
@@ -570,7 +568,7 @@ json Simulate(const json& Snapshot)
 			const int Actions = CanUse ? static_cast<int>(std::ceil(static_cast<double>(Health) / AttributeValue)) : 0;
 			const int ProfessionXP = Type == "fish" ? Level * 2 : Level;
 			const std::string BonusKey = Type == "ore" ? "mining_drop_pct" : (Type == "plant" ? "farming_drop_pct" : "fishing_drop_pct");
-			const float DropBonus = static_cast<float>(CohortBonus(C, BonusKey.c_str()));
+			const float DropBonus = CohortBonus(C, BonusKey.c_str());
 			json CohortReport = {
 				{"cohort_id", String(C, "id")},
 				{"profession", ProfessionKey},
@@ -618,7 +616,7 @@ json Simulate(const json& Snapshot)
 			for(const auto& C : Cohorts)
 			{
 				const std::string BonusKey = Type == "ore" ? "mining_drop_pct" : (Type == "plant" ? "farming_drop_pct" : "fishing_drop_pct");
-				const float Percent = static_cast<float>(CohortBonus(C, BonusKey.c_str()));
+				const float Percent = CohortBonus(C, BonusKey.c_str());
 				const double ExpectedAmount = HasAmount
 					? ExpectedBonusAdjustedAmount(Amount, Percent)
 					: (ExpectedBonusAdjustedAmount(1, Percent) + ExpectedBonusAdjustedAmount(2, Percent)) / 2.0;
@@ -658,8 +656,8 @@ json Simulate(const json& Snapshot)
 			const int RewardMaxLevel = std::max(1, Int(Config, "repeatable_reward_max_level", 30));
 			const int RewardLevel = Repeatable ? std::min(Int(C, "level", 1), RewardMaxLevel) : Int(C, "level", 1);
 			const int ExtraLevels = RewardLevel - 1;
-			const int GuildXPBonus = CohortBonus(C, "guild_quest_experience_level") * Int(Config, "guild_progression_percent_per_level", 5);
-			const int GuildGoldBonus = CohortBonus(C, "guild_quest_gold_level") * Int(Config, "guild_progression_percent_per_level", 5);
+			const int GuildXPBonus = static_cast<int>(CohortBonus(C, "guild_quest_experience_level")) * Int(Config, "guild_progression_percent_per_level", 5);
+			const int GuildGoldBonus = static_cast<int>(CohortBonus(C, "guild_quest_gold_level")) * Int(Config, "guild_progression_percent_per_level", 5);
 			QuestReport["cohorts"].push_back({
 				{"cohort_id", String(C, "id")},
 				{"reward_level", RewardLevel},
@@ -708,7 +706,8 @@ json Simulate(const json& Snapshot)
 	}
 
 	std::map<int, std::vector<std::string>> Sources;
-	for(const auto& [ItemIDText, Labels] : BuildSources(Snapshot, Warnings).items())
+	const json SourceIndex = BuildSources(Snapshot);
+	for(const auto& [ItemIDText, Labels] : SourceIndex.items())
 	{
 		int ItemID = 0;
 		try { ItemID = std::stoi(ItemIDText); } catch(...) { continue; }
@@ -718,13 +717,11 @@ json Simulate(const json& Snapshot)
 					Sources[ItemID].push_back(Label.get<std::string>());
 	}
 	json Coverage = json::array();
-	std::set<int> KnownItems;
 	for(const auto& Item : Array(Snapshot, "items"))
 	{
 		const int ItemID = Int(Item, "id");
 		if(ItemID <= 0)
 			continue;
-		KnownItems.insert(ItemID);
 		Coverage.push_back({
 			{"item_id", ItemID},
 			{"has_source", HasItemSource(Sources, ItemID)},
@@ -860,9 +857,9 @@ json ScoreObjective(const json& CandidateReport, const json& Objective)
 		const std::string Direction = String(Metric, "direction", "target");
 		double Score = 0.0;
 		if(Direction == "maximize")
-			Score = std::clamp((Value - Target + Tolerance) / (2.0 * Tolerance), 0.0, 1.0);
+			Score = Value >= Target ? 1.0 : std::clamp(1.0 - (Target - Value) / Tolerance, 0.0, 1.0);
 		else if(Direction == "minimize")
-			Score = std::clamp((Target + Tolerance - Value) / (2.0 * Tolerance), 0.0, 1.0);
+			Score = Value <= Target ? 1.0 : std::clamp(1.0 - (Value - Target) / Tolerance, 0.0, 1.0);
 		else
 			Score = std::clamp(1.0 - std::abs(Value - Target) / Tolerance, 0.0, 1.0);
 		WeightedScore += Score * Weight;
@@ -886,6 +883,8 @@ json Run(const json& Snapshot)
 	json Base = Simulate(Snapshot);
 	if(!Base.value("errors", json::array()).empty())
 		return Base;
+	if(Snapshot.contains("objective"))
+		Base["baseline_objective_score"] = ScoreObjective(Base, Snapshot.value("objective", json::object()));
 	Base["variants"] = json::array();
 	for(const auto& Variant : Array(Snapshot, "variants"))
 	{
