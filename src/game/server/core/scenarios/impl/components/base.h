@@ -411,7 +411,9 @@ protected:
 		if(EvaluateCondition(Participants))
 		{
 			OnPassed(Participants);
-			return TickBranchTo(m_PassStepId);
+			// A matched legacy gate with no explicit pass link proceeds in normal step order.
+			FinishPassed();
+			return true;
 		}
 		return TickBranchTo({});
 	}
