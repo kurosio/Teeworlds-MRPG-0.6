@@ -93,20 +93,20 @@ TEST(FormatTest, BroadcastLeftAnchorPadsTheLastVisibleLine)
 	EXPECT_EQ(BroadcastText::CountUtf8Characters(SingleLine), 200u);
 	EXPECT_EQ(BroadcastText::CountLineBreaks(SingleLine), 0u);
 
-	std::string MultiLine = "First objective line\\nSecond objective line";
+	std::string MultiLine = "First objective line\nSecond objective line";
 	BroadcastText::PadLastVisibleLineToWidth(MultiLine, 200);
 	EXPECT_EQ(BroadcastText::CountLineBreaks(MultiLine), 1u);
-	const size_t Newline = MultiLine.find('\\n');
+	const size_t Newline = MultiLine.find('\n');
 	ASSERT_NE(Newline, std::string::npos);
 	EXPECT_EQ(BroadcastText::CountUtf8Characters(
 		std::string_view(MultiLine).substr(Newline + 1)), 200u);
 
-	std::string TrailingNewline = "First\\nLast\\n";
+	std::string TrailingNewline = "First\nLast\n";
 	BroadcastText::PadLastVisibleLineToWidth(TrailingNewline, 200);
 	EXPECT_EQ(BroadcastText::CountLineBreaks(TrailingNewline), 2u);
-	const size_t LastVisibleNewline = TrailingNewline.find('\\n');
+	const size_t LastVisibleNewline = TrailingNewline.find('\n');
 	ASSERT_NE(LastVisibleNewline, std::string::npos);
-	const size_t TrailingNewlinePosition = TrailingNewline.rfind('\\n');
+	const size_t TrailingNewlinePosition = TrailingNewline.rfind('\n');
 	EXPECT_EQ(BroadcastText::CountUtf8Characters(std::string_view(TrailingNewline).substr(
 		LastVisibleNewline + 1, TrailingNewlinePosition - LastVisibleNewline - 1)), 200u);
 }
