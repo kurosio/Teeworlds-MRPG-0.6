@@ -959,10 +959,8 @@ void ScenarioBase::AdvanceStep(std::optional<StepId> Target)
 	// successor instead of continuing in order.
 	if(!pStep->GetCallStepId().empty() && m_mSteps.contains(pStep->GetCallStepId()))
 	{
-		// Phase calls are a stack of active subroutines, not ordinary graph edges.
-		// A recursive call re-enters a step that is already on that stack and can
-		// grow the return stack forever without making progress. Reject that cycle
-		// at runtime as a last line of defence (the editor also validates the graph).
+		// Keep nested phase calls bounded as a final runtime safeguard. Recursive
+		// call_step_id cycles are rejected from the explicit call graph during setup.
 		const StepId& CalledStepId = pStep->GetCallStepId();
 		if(m_vPhaseReturnStack.size() >= MAX_PHASE_CALL_DEPTH)
 		{
