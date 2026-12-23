@@ -155,7 +155,7 @@ public:
 		m_Interval = ParseNumberField(j, "interval", 0);
 		m_Count = j.value("count", 1);
 		m_Simultaneous = j.value("simultaneous", true);
-		m_Freeze = IsDirectionalShape() || j.value("freeze", false);
+		m_Freeze = j.value("freeze", false);
 		m_Invulnerable = j.value("invulnerable", std::string(""));
 		m_Effect = j.value("effect", std::string("explosion"));
 	}
@@ -473,7 +473,7 @@ private:
 
 	void OnStartImpl() override
 	{
-		m_IntervalTick = Server() ? std::max(0, Server()->TickSpeed() * int(EvalNumberField(m_Interval))) : 0;
+		m_IntervalTick = Server() ? std::max(1, round_to_int(std::max(0.f, float(EvalNumberField(m_Interval))) * Server()->TickSpeed())) : 1;
 
 		// the attacking mobs are the only ones this component may pin down
 		if(m_Freeze || !m_Invulnerable.empty())
@@ -484,12 +484,13 @@ private:
 				if(!pChr)
 					return;
 				const bool OriginalInvulnerable = Bot.GetMobInfo().m_Invulnerable;
+				// Save the original shield only for an explicitly requested temporary change.
 				if(m_Freeze)
 					pChr->SetScenarioRestrictions(true, true, false);
-				// remembered for OnEnd: freeze restores movement, invulnerable restores the shield
-				m_vFrozen.push_back({Bot.GetCID(), pChr->GetPos(), OriginalInvulnerable});
 				if(!m_Invulnerable.empty())
 					Bot.GetMobInfo().m_Invulnerable = (m_Invulnerable == "true");
+				if(m_Freeze || !m_Invulnerable.empty())
+					m_vFrozen.push_back({Bot.GetCID(), pChr->GetPos(), OriginalInvulnerable});
 			});
 		}
 
@@ -619,7 +620,10 @@ private:
 				if(Frozen.CID != CID)
 					continue;
 				if(auto* pChr = Bot.GetCharacter())
-					pChr->SetScenarioRestrictions(false, false, false);
+				{
+					if(m_Freeze)
+						pChr->SetScenarioRestrictions(false, false, false);
+				}
 				if(!m_Invulnerable.empty())
 					Bot.GetMobInfo().m_Invulnerable = Frozen.OriginalInvulnerable;
 				return;
