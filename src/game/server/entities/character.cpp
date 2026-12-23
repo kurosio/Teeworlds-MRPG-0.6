@@ -76,6 +76,7 @@ bool CCharacter::Spawn(CPlayer* pPlayer, vec2 Pos)
 	m_QueuedWeapon = -1;
 	m_ScenarioIncomingDamageDisabled = false;
 	m_ScenarioOutgoingDamageDisabled = false;
+	m_ScenarioFireDisabled = false;
 	m_WaterAir = GetMaxWaterAir();
 
 	m_Pos = Pos;
@@ -239,7 +240,7 @@ void CCharacter::SetAttackSpeedReloadTimer(int Weapon, float WeaponDelayFactor)
 
 void CCharacter::FireWeapon()
 {
-	if(m_ReloadTimer != 0)
+	if(m_ScenarioFireDisabled || m_ReloadTimer != 0)
 		return;
 
 	DoWeaponSwitch();
@@ -1683,11 +1684,18 @@ void CCharacter::SetScenarioPositionPinned(bool Pinned, vec2 Pos)
 	}
 }
 
-void CCharacter::SetScenarioRestrictions(bool MovementDisabled, bool IncomingDamageDisabled, bool OutgoingDamageDisabled)
+void CCharacter::SetScenarioRestrictions(bool MovementDisabled, bool IncomingDamageDisabled, bool OutgoingDamageDisabled, bool FireDisabled)
 {
 	SetScenarioMovementDisabled(MovementDisabled);
 	m_ScenarioIncomingDamageDisabled = IncomingDamageDisabled;
 	m_ScenarioOutgoingDamageDisabled = OutgoingDamageDisabled;
+	if(FireDisabled)
+	{
+		m_Input.m_Fire = 0;
+		m_LatestInput.m_Fire = 0;
+		m_LatestPrevInput.m_Fire = 0;
+	}
+	m_ScenarioFireDisabled = FireDisabled;
 }
 
 void CCharacter::HandleIndependentTuning()

@@ -34,6 +34,7 @@ class CCharacter : public CEntity
 	int m_QueuedWeapon {};
 	bool m_ScenarioIncomingDamageDisabled {};
 	bool m_ScenarioOutgoingDamageDisabled {};
+	bool m_ScenarioFireDisabled {};
 
 	// ninja
 	struct
@@ -152,7 +153,7 @@ public:
 	//! Hard freeze for mobs casting a skill: pins the character at Pos in the air
 	//! (gravity suspended) and blocks movement; releases the pin when Pinned is false.
 	void SetScenarioPositionPinned(bool Pinned, vec2 Pos);
-	void SetScenarioRestrictions(bool MovementDisabled, bool IncomingDamageDisabled, bool OutgoingDamageDisabled);
+	void SetScenarioRestrictions(bool MovementDisabled, bool IncomingDamageDisabled, bool OutgoingDamageDisabled, bool FireDisabled = false);
 	void SetAttackSpeedReloadTimer(int Weapon, float WeaponDelayFactor = 1.0f);
 
 	void OnPredictedInput(CNetObj_PlayerInput *pNewInput);

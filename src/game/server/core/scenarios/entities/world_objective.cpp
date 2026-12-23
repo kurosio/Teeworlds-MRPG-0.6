@@ -10,14 +10,14 @@
 
 namespace
 {
-	constexpr float OBJECTIVE_ROUTE_DASH = 48.f;
-	constexpr float OBJECTIVE_ROUTE_GAP = 40.f;
+	constexpr float OBJECTIVE_ROUTE_DASH = 64.f;
+	constexpr float OBJECTIVE_ROUTE_GAP = 56.f;
 
 	void AddObjectiveLine(const std::shared_ptr<CEntityGroup>& Group, int64_t Mask, vec2 From, vec2 To)
 	{
 		if(!Group || distance(From, To) < 1.f)
 			return;
-		if(auto* pLaser = Group->CreateLaser(From, To, LASERTYPE_DOOR))
+		if(auto* pLaser = Group->CreateLaser(From, To, LASERTYPE_FREEZE))
 			pLaser->SetMask(Mask);
 	}
 
@@ -75,7 +75,7 @@ void CWorldObjective::SetupInternal(CGS* pGS, int Owner, int64_t Mask, vec2 Posi
 	}
 	if(ShowProgress)
 	{
-		if(auto* pBar = Group->CreateLaser(Position, Position, LASERTYPE_DOOR))
+		if(auto* pBar = Group->CreateLaser(Position, Position, LASERTYPE_FREEZE))
 		{
 			m_pBar = pBar;
 			pBar->SetMask(Mask);
@@ -93,7 +93,7 @@ void CWorldObjective::SetupInternal(CGS* pGS, int Owner, int64_t Mask, vec2 Posi
 		m_vMovingLines.reserve(Segments);
 		ScenarioVisuals::DrawCircleOutline(Position, Radius, [&](vec2 From, vec2 To)
 		{
-			if(auto* pLine = Group->CreateLaser(From, To, LASERTYPE_DOOR))
+			if(auto* pLine = Group->CreateLaser(From, To, LASERTYPE_FREEZE))
 			{
 				pLine->SetMask(Mask);
 				m_vMovingLines.push_back({pLine, From - Position, To - Position});

@@ -266,18 +266,20 @@ private:
 
 /**
  * @class ScenarioCharacterRestrictionsComponent
- * @brief Sets movement and damage restrictions for participants with a character.
+ * @brief Sets movement, damage and weapon-fire restrictions for participants with a character.
  *
  * `movement_disabled` is the soft freeze: input, control, jump and hook are blocked,
  * but gravity still applies, so a restricted player in the air falls to the ground
  * instead of hanging there. This is distinct from the hard pin used by `mob_attack`,
  * which holds a casting mob exactly in place with gravity suspended.
+ * `fire_disabled` blocks firing from every weapon until it is cleared.
  */
 class ScenarioCharacterRestrictionsComponent final : public PlayerAwareComponent
 {
 	bool m_MovementDisabled {};
 	bool m_IncomingDamageDisabled {};
 	bool m_OutgoingDamageDisabled {};
+	bool m_FireDisabled {};
 
 public:
 	explicit ScenarioCharacterRestrictionsComponent(const nlohmann::json& j)
@@ -286,6 +288,7 @@ public:
 		m_MovementDisabled = j.contains("movement_disabled") ? j.at("movement_disabled").get<bool>() : j.value("state", true);
 		m_IncomingDamageDisabled = j.value("incoming_damage_disabled", false);
 		m_OutgoingDamageDisabled = j.value("outgoing_damage_disabled", false);
+		m_FireDisabled = j.value("fire_disabled", false);
 	}
 
 	//! JSON `type` of this component in a scenario blueprint.
@@ -302,7 +305,7 @@ private:
 		Participants.ForEach([this](CPlayer* pPlayer)
 		{
 			if(auto* pChr = pPlayer->GetCharacter(); pChr)
-				pChr->SetScenarioRestrictions(m_MovementDisabled, m_IncomingDamageDisabled, m_OutgoingDamageDisabled);
+				pChr->SetScenarioRestrictions(m_MovementDisabled, m_IncomingDamageDisabled, m_OutgoingDamageDisabled, m_FireDisabled);
 		});
 		Finish();
 	}

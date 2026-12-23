@@ -53,6 +53,11 @@ int64_t Mul(int64_t A, int64_t B)
 	return A * B;
 }
 
+int64_t Div(int64_t A, int64_t B)
+{
+	return B == 0 ? 0 : (A == MIN_VALUE && B == -1 ? MAX_VALUE : A / B);
+}
+
 bool Digit(char Ch) { return Ch >= '0' && Ch <= '9'; }
 bool Letter(char Ch)
 {
@@ -210,6 +215,8 @@ class CScenarioExpr::Parser
 			Function.m_Op = Op::CLAMP;
 		else if(Name == "rand")
 			Function.m_Op = Op::RAND;
+		else if(Name == "pct")
+			Function.m_Op = Op::PCT;
 		else if(Name != "min")
 		{
 			m_Pos = Start;
@@ -226,7 +233,8 @@ class CScenarioExpr::Parser
 		}
 
 		const auto Count = Function.m_Args.size();
-		if(Count < 2 || (Function.m_Op == Op::CLAMP && Count != 3) || (Function.m_Op == Op::RAND && Count != 2))
+		if(Count < 2 || (Function.m_Op == Op::CLAMP && Count != 3) ||
+			((Function.m_Op == Op::RAND || Function.m_Op == Op::PCT) && Count != 2))
 		{
 			m_Pos = Start;
 			Error("Wrong argument count");
@@ -312,8 +320,9 @@ int64_t CScenarioExpr::EvalNode(size_t Index, IScenarioExprContext& Context) con
 	case Op::ADD: return Add(A, B);
 	case Op::SUB: return Sub(A, B);
 	case Op::MUL: return Mul(A, B);
-	case Op::DIV: return B == 0 ? 0 : (A == MIN_VALUE && B == -1 ? MAX_VALUE : A / B);
+	case Op::DIV: return Div(A, B);
 	case Op::MOD: return B == 0 || B == -1 ? 0 : A % B;
+	case Op::PCT: return Div(Mul(A, B), 100);
 	case Op::CLAMP:
 	{
 		const auto C = Arg(2);
