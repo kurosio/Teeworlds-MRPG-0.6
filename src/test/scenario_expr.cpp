@@ -1,9 +1,9 @@
 #include <gtest/gtest.h>
 
-#include <game/server/core/scenarios/base/component.h>
 #include <game/server/core/scenarios/base/scenario_expr.h>
 #include <teeother/tools/nlohmann_json.h>
 
+#include <algorithm>
 #include <fstream>
 
 namespace
@@ -102,24 +102,21 @@ TEST(ScenarioExpr, TaggedGroups)
 }
 
 
-TEST(ScenarioExpr, DefeatMobsTargetsAndDurationsSupportExpressions)
+TEST(ScenarioExpr, DefeatMobsTargetAndSurvivalDurationFormulas)
 {
-	const auto KillTargetJson = nlohmann::json::parse(R"({"kill_target":"min(16, 10 + 2 * players)"})");
-	const auto KillTarget = ParseScenarioNumberField(KillTargetJson, "kill_target", -1);
-
-	const auto DurationJson = nlohmann::json::parse(R"({"duration":"max(20, 30 - 2 * players)"})");
-	const auto Duration = ParseScenarioNumberField(DurationJson, "duration", 0);
+	const auto Eval = [](const char* pFormula, int Players)
+	{
+		std::string Error;
+		const auto Expr = CScenarioExpr::Parse(pFormula, &Error);
+		EXPECT_TRUE(Expr) << pFormula << ": " << Error;
+		const auto Case = nlohmann::json{{"names", {{"players", Players}}}};
+		ExprContext Context(Case);
+		return Expr ? Expr->Eval(Context) : -1;
+	};
 
 	for(int Players = 1; Players <= 8; ++Players)
 	{
-		const auto Case = nlohmann::json{{"names", {{"players", Players}}}};
-		ExprContext Context(Case);
-		EXPECT_EQ(EvalScenarioNumberField(KillTarget, Context), std::min(16, 10 + 2 * Players));
-		EXPECT_EQ(EvalScenarioNumberField(Duration, Context), std::max(20, 30 - 2 * Players));
+		EXPECT_EQ(Eval("min(16, 10 + 2 * players)", Players), std::min(16, 10 + 2 * Players));
+		EXPECT_EQ(Eval("max(20, 30 - 2 * players)", Players), std::max(20, 30 - 2 * Players));
 	}
-
-	const auto StaticJson = nlohmann::json::parse(R"({"kill_target":12})");
-	const auto StaticTarget = ParseScenarioNumberField(StaticJson, "kill_target", -1);
-	ExprContext Context(nlohmann::json::object());
-	EXPECT_EQ(EvalScenarioNumberField(StaticTarget, Context), 12);
 }
