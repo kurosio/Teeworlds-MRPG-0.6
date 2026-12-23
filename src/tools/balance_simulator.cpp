@@ -172,62 +172,6 @@ json BuildSources(const json& Snapshot)
 				Sources[ItemID].push_back(Label);
 		}
 	}
-	for(const auto& Item : Array(Snapshot, "items"))
-	{
-		const int BoxItemID = Int(Item, "id");
-		const json Data = Item.value("data", json::object());
-		const auto& RandomEntries = Array(Data, "random_box");
-		const auto& FixedEntries = Array(Data, "box");
-		if(RandomEntries.empty() && FixedEntries.empty())
-			continue;
-
-		json BoxReport = {
-			{"item_id", BoxItemID},
-			{"name", String(Item, "name")},
-			{"random_box", !RandomEntries.empty()},
-			{"outputs", json::array()}
-		};
-		if(!RandomEntries.empty())
-		{
-			double TotalWeight = 0.0;
-			for(const auto& Entry : RandomEntries)
-				TotalWeight += std::max(0.0, Number(Entry, "chance", 100.0));
-			if(TotalWeight <= 0.0)
-			{
-				Errors.push_back(Error("empty_random_box", "Random box has no positive weighted entries.", "items/" + std::to_string(BoxItemID) + "/data/random_box"));
-				continue;
-			}
-			for(const auto& Entry : RandomEntries)
-			{
-				const int OutputID = Int(Entry, "item_id");
-				const int Amount = std::max(1, Int(Entry, "value", 1));
-				const double Weight = std::max(0.0, Number(Entry, "chance", 100.0));
-				BoxReport["outputs"].push_back({
-					{"item_id", OutputID},
-					{"amount_per_hit", Amount},
-					{"selection_probability", Weight / TotalWeight},
-					{"expected_amount_per_open", Amount * Weight / TotalWeight}
-				});
-			}
-			BoxReport["rolls_per_item_use"] = Int(Item, "open_count", 1);
-			BoxReport["status"] = "modeled_weighted_independent_rolls";
-		}
-		else
-		{
-			for(const auto& Entry : FixedEntries)
-			{
-				BoxReport["outputs"].push_back({
-					{"item_id", Int(Entry, "item_id")},
-					{"amount_per_hit", Int(Entry, "value", 1)},
-					{"selection_probability", 1.0},
-					{"expected_amount_per_open", Int(Entry, "value", 1)}
-				});
-			}
-			BoxReport["status"] = "verified_deterministic_box_contents";
-		}
-		Report["boxes"].push_back(std::move(BoxReport));
-	}
-
 	for(const auto& Node : Array(Snapshot, "nodes"))
 	{
 		const std::string Label = "node:" + std::to_string(Int(Node, "id"));
@@ -527,6 +471,62 @@ json Simulate(const json& Snapshot)
 			MobReport["cohorts"].push_back(std::move(CohortReport));
 		}
 		Report["mobs"].push_back(std::move(MobReport));
+	}
+
+	for(const auto& Item : Array(Snapshot, "items"))
+	{
+		const int BoxItemID = Int(Item, "id");
+		const json Data = Item.value("data", json::object());
+		const auto& RandomEntries = Array(Data, "random_box");
+		const auto& FixedEntries = Array(Data, "box");
+		if(RandomEntries.empty() && FixedEntries.empty())
+			continue;
+
+		json BoxReport = {
+			{"item_id", BoxItemID},
+			{"name", String(Item, "name")},
+			{"random_box", !RandomEntries.empty()},
+			{"outputs", json::array()}
+		};
+		if(!RandomEntries.empty())
+		{
+			double TotalWeight = 0.0;
+			for(const auto& Entry : RandomEntries)
+				TotalWeight += std::max(0.0, Number(Entry, "chance", 100.0));
+			if(TotalWeight <= 0.0)
+			{
+				Errors.push_back(Error("empty_random_box", "Random box has no positive weighted entries.", "items/" + std::to_string(BoxItemID) + "/data/random_box"));
+				continue;
+			}
+			for(const auto& Entry : RandomEntries)
+			{
+				const int OutputID = Int(Entry, "item_id");
+				const int Amount = std::max(1, Int(Entry, "value", 1));
+				const double Weight = std::max(0.0, Number(Entry, "chance", 100.0));
+				BoxReport["outputs"].push_back({
+					{"item_id", OutputID},
+					{"amount_per_hit", Amount},
+					{"selection_probability", Weight / TotalWeight},
+					{"expected_amount_per_open", Amount * Weight / TotalWeight}
+				});
+			}
+			BoxReport["rolls_per_item_use"] = Int(Item, "open_count", 1);
+			BoxReport["status"] = "modeled_weighted_independent_rolls";
+		}
+		else
+		{
+			for(const auto& Entry : FixedEntries)
+			{
+				BoxReport["outputs"].push_back({
+					{"item_id", Int(Entry, "item_id")},
+					{"amount_per_hit", Int(Entry, "value", 1)},
+					{"selection_probability", 1.0},
+					{"expected_amount_per_open", Int(Entry, "value", 1)}
+				});
+			}
+			BoxReport["status"] = "verified_deterministic_box_contents";
+		}
+		Report["boxes"].push_back(std::move(BoxReport));
 	}
 
 	for(const auto& Node : Array(Snapshot, "nodes"))
