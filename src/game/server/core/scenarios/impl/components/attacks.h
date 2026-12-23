@@ -68,9 +68,9 @@ namespace
  * stops), `interval` seconds between rounds, and `simultaneous` decides whether all areas in a
  * round strike together or one after another.
  *
- * During the attack the tagged mobs can be held in place (`freeze`: movement, gravity and
- * incoming damage are blocked, including in the air) and shielded (`invulnerable`); both are
- * restored when the component ends or the scenario stops, so nothing leaks into the next step.
+ * When explicitly enabled, `freeze` disables movement and pins tagged mobs in place for the
+ * component lifetime, but incoming damage remains enabled. `invulnerable` is an independent,
+ * optional shield override; its original value is restored when the component ends.
  */
 class ScenarioMobAttackComponent final : public PlayerAwareComponent
 {
