@@ -437,7 +437,7 @@ json Simulate(const json& Snapshot)
 {
 	json Report = {
 		{"schema", REPORT_SCHEMA},
-		{"engine", {{"name", "mrpg_balance_simulator"}, {"version", "0.1.0"}}},
+		{"engine", {{"name", "mrpg_balance_simulator"}, {"version", "0.2.0"}}},
 		{"snapshot", Snapshot.value("meta", json::object())},
 		{"provenance", {
 			{"shared_formulas", json::array({
