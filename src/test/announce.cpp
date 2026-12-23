@@ -8,8 +8,9 @@
 using Announce::BuildPayload;
 using Announce::Json;
 
-// The same lines are asserted by the bridge tests (web-tools/tools/discord/tests/test_bridge.py,
-// GOLDEN_*): if the format changes, both sides change together.
+// The same lines are asserted by the bridge tests in the separate web utilities
+// repository (tools/discord/tests/test_bridge.py, GOLDEN_*): if the format
+// changes, both sides change together.
 TEST(AnnounceProtocol, GoldenBossSpawn)
 {
 	const auto Line = BuildPayload("boss_spawn", Json {{"world", "Frozen Peaks"}, {"boss", "Yeti"}, {"level", 42}, {"online", 7}});

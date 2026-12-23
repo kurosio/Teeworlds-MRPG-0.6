@@ -53,6 +53,12 @@ For optional cross-server event synchronization, build and configure `mmoteeworl
 - [Multiworld map notes](maps/README.md)
 - [Translations](server_lang/README.txt)
 
+## Web utilities (Editor Studio)
+
+The web utilities — Editor Studio (the scenario, quest, item, mob and other web editors), the AI/MCP API, the Docker tooling (`tools.sh`), the Discord bridge and the translation editor — are **not part of this server repository**. They live in the separate [Teeworlds-MRPG-0.6-Web](https://github.com/kurosio/Teeworlds-MRPG-0.6-Web) repository and are developed and deployed independently of the game server.
+
+Updates to the scenario editor that belong with a server change are delivered from this repository as patches in [docs/patches/](docs/patches/) (for example `scenario-group-policy-mob-attack-web.patch`). Apply such a patch from the root of a Teeworlds-MRPG-0.6-Web checkout with `git apply <patch file>`; the patch paths are relative to that repository (`editor-studio/…`).
+
 ## License and history
 
 This project is distributed under the terms in [license.txt](license.txt). The code is derived from Teeworlds; see the license file for the applicable copyright and license notices.

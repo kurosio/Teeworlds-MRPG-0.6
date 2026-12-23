@@ -69,8 +69,8 @@ MinSizeRel/mastersrv.exe
 MinSizeRel/versionsrv.exe
 *.code-workspace
 
-# Editor Studio runtime data and build deps: see web-tools/.gitignore
-# (web-tools keeps its own rules — it is prepared as a standalone repository).
+# Editor Studio lives in the separate Teeworlds-MRPG-0.6-Web repository
+# (see README.md); it is not part of this server repository.
 
 # Local SQL bridge credentials
 /other/sql_bridge/bridge.cfg

@@ -49,7 +49,7 @@ struct ExprContext final : IScenarioExprContext
 
 TEST(ScenarioExpr, SharedCases)
 {
-	std::ifstream File(MRPG_SOURCE_DIR "/web-tools/editor-studio/tests/fixtures/scenario/expr_cases.json");
+	std::ifstream File(MRPG_SOURCE_DIR "/tests/fixtures/scenario/expr_cases.json");
 	ASSERT_TRUE(File.good());
 	const auto Cases = nlohmann::json::parse(File);
 	ASSERT_GE(Cases.size(), 40u);
