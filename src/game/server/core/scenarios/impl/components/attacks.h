@@ -73,8 +73,11 @@ namespace
  *
  * Directional shapes (rectangle, line and cone) automatically pin the tagged mobs while a
  * strike is telegraphed and lands; other shapes can opt into `freeze`. Between rounds the
- * mobs are released and keep fighting with their normal AI. This disables movement/gravity
- * only — incoming damage remains enabled. `invulnerable` is an independent optional shield
+ * mobs are released and keep fighting with their normal AI. The freeze is the hard,
+ * pinned kind: the mob is held exactly at the round's start position in the air
+ * (gravity suspended), unlike a soft freeze (`character_restrictions` on players),
+ * where gravity still applies and the character falls to the ground. Incoming
+ * damage remains enabled. `invulnerable` is an independent optional shield
  * override and its original value is restored when the component ends.
  *
  * A round only happens when it can reach somebody: a mob-anchored area needs a live
@@ -635,12 +638,14 @@ private:
 				if(Freeze && !Frozen.Applied)
 				{
 					Frozen.Pos = pChr->GetPos();
-					pChr->SetScenarioMovementDisabled(true);
-					pChr->PinPosition(Frozen.Pos);
+					// Hard freeze: pin in place, gravity suspended — the mob must
+					// stay where the round started, not fall to the ground.
+					pChr->SetScenarioPositionPinned(true, Frozen.Pos);
 					Frozen.Applied = true;
 				}
 				else if(!Freeze && Frozen.Applied)
 				{
+					pChr->SetScenarioPositionPinned(false, Frozen.Pos);
 					pChr->SetScenarioMovementDisabled(Frozen.OriginalMovementDisabled);
 					Frozen.Applied = false;
 				}
@@ -831,7 +836,10 @@ private:
 				if(auto* pChr = Bot.GetCharacter())
 				{
 					if(m_Freeze)
+					{
+						pChr->SetScenarioPositionPinned(false, Frozen.Pos);
 						pChr->SetScenarioMovementDisabled(Frozen.OriginalMovementDisabled);
+					}
 				}
 				if(!m_Invulnerable.empty())
 					Bot.GetMobInfo().m_Invulnerable = Frozen.OriginalInvulnerable;

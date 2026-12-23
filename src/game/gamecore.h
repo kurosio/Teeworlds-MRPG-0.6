@@ -298,7 +298,13 @@ public:
 	void ReadDDNet(const CNetObj_DDNetCharacter* pObjDDNet);
 	bool m_Solo;
 	bool m_Jetpack;
+	//! Soft freeze: input/control/jump/hook are disabled, but gravity still applies,
+	//! so the character falls to the ground and stays there.
 	bool m_MovingDisabled;
+	//! Hard freeze: the character is pinned exactly at m_PinnedPos, gravity suspended.
+	//! Used only for mobs holding a skill (mob_attack freeze).
+	bool m_PositionPinned;
+	vec2 m_PinnedPos;
 	bool m_CollisionDisabled;
 	bool m_EndlessHook;
 	bool m_EndlessJump;

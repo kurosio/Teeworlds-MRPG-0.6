@@ -267,6 +267,11 @@ private:
 /**
  * @class ScenarioCharacterRestrictionsComponent
  * @brief Sets movement and damage restrictions for participants with a character.
+ *
+ * `movement_disabled` is the soft freeze: input, control, jump and hook are blocked,
+ * but gravity still applies, so a restricted player in the air falls to the ground
+ * instead of hanging there. This is distinct from the hard pin used by `mob_attack`,
+ * which holds a casting mob exactly in place with gravity suspended.
  */
 class ScenarioCharacterRestrictionsComponent final : public PlayerAwareComponent
 {

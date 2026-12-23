@@ -143,9 +143,15 @@ public:
 	void SetVelocity(vec2 NewVelocity) override;
 	void AddVelocity(vec2 Addition);
 	void ApplyMoveRestrictions();
+	//! Soft freeze: blocks input/control/jump/hook but keeps gravity, so the
+	//! character falls to the ground instead of hanging in the air.
 	void SetScenarioMovementDisabled(bool MovementDisabled);
 	//! Holds the character exactly at Pos: entity, core and previous positions, no velocity.
+	//! Asserts the hard (pinned) freeze; use SetScenarioPositionPinned to release it.
 	void PinPosition(vec2 Pos);
+	//! Hard freeze for mobs casting a skill: pins the character at Pos in the air
+	//! (gravity suspended) and blocks movement; releases the pin when Pinned is false.
+	void SetScenarioPositionPinned(bool Pinned, vec2 Pos);
 	void SetScenarioRestrictions(bool MovementDisabled, bool IncomingDamageDisabled, bool OutgoingDamageDisabled);
 	void SetAttackSpeedReloadTimer(int Weapon, float WeaponDelayFactor = 1.0f);
 
