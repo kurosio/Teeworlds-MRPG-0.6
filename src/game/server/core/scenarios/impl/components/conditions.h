@@ -7,6 +7,7 @@
 #include <game/server/core/tools/event_listener.h>
 #include <game/server/gamecontext.h>
 #include <game/server/player.h>
+#include <game/server/playerbot.h>
 
 #include <cmath>
 #include <limits>
