@@ -571,16 +571,37 @@ int main(int argc, const char** argv)
 		PolicyRun.Start();
 		assert(PolicyRun.IsRunning());
 		assert(!PolicyRun.IsGroupQuorumActive());
-		assert(!PolicyRun.IsEntireGroupSatisfied(4, 3));
+		assert(PolicyRun.GetEntireGroupRequired(4) == 2);
+		assert(!PolicyRun.IsEntireGroupSatisfied(4, 4, 3));
 		PolicyArena.m_pServer->Advance(2);
 		assert(PolicyRun.IsGroupQuorumActive());
 		assert(PolicyRun.IsEntireGroupSatisfied(4, 3, 2));
 		assert(!PolicyRun.IsEntireGroupSatisfied(4, 3, 1));
 		assert(!PolicyRun.IsEntireGroupSatisfied(4, 1, 1));
 		assert(!PolicyRun.IsEntireGroupSatisfied(2, 1, 0));
-		assert(PolicyRun.IsEntireGroupSatisfied(2, 1, 1));
+		assert(!PolicyRun.IsEntireGroupSatisfied(2, 1, 1));
+		assert(PolicyRun.IsEntireGroupSatisfied(2, 2, 2));
 		assert(!PolicyRun.IsEntireGroupSatisfied(0, 0, 0));
 		PolicyRun.Stop();
+
+		// Fewer participants than the configured minimum: the requirement clamps to the
+		// roster, so two players in a scenario written for three still finish together.
+		// min_ratio also accepts percent form (50 == 0.5).
+		TestScenario SmallRun(SCENEKIND_DUNGEON);
+		SmallRun.Bind(&PolicyArena.m_Game, 93);
+		SmallRun.SetParticipants(2);
+		SmallRun.SetBlueprint(nlohmann::json::parse(R"({
+			"group_policy":{"resolve_after":1,"min_participants":3,"min_ratio":50},
+			"steps":[{"id":"gate","components":[{"type":"wait","duration":100}]}]
+		})"));
+		SmallRun.Start();
+		assert(SmallRun.IsRunning());
+		PolicyArena.m_pServer->Advance(1);
+		assert(SmallRun.IsGroupQuorumActive());
+		assert(SmallRun.GetEntireGroupRequired(2) == 2);
+		assert(!SmallRun.IsEntireGroupSatisfied(2, 2, 1));
+		assert(SmallRun.IsEntireGroupSatisfied(2, 2, 2));
+		SmallRun.Stop();
 
 		TestScenario SingleRun(SCENEKIND_UNIVERSAL);
 		SingleRun.Bind(&PolicyArena.m_Game, 91);
@@ -607,22 +628,24 @@ int main(int argc, const char** argv)
 	{
 		TestScenario Run(Kind);
 		auto& Registry = ComponentRegistry::GetInstance();
+		auto Created = [&](std::string_view Type, const nlohmann::json& Json)
+		{ return Registry.Create(Type, Json, &Run).m_Status == ComponentCreateStatus::Created; };
 		for(const char* pType : {"message", "emote", "follow_camera", "teleport", "moving_disable", "restore_resources",
 			"quest_action", "door_control", "group_set_flags", "group_set_lives", "group_set_spawn", "scenario_complete",
 			"dungeon_complete", "wait", "dynamic_condition", "condition_movement", "branch_random", "use_chat_code",
 			"item_condition", "shootmarkers", "pick_item_task", "defeat_mobs", "activate_point", "set_variable", "branch_variable", "random_variable"})
 		{
-			assert(Registry.Create(pType, {{"type", pType}, {"variable", "x"}, {"route_variable", "x"}}, &Run));
+			assert(Created(pType, {{"type", pType}, {"variable", "x"}, {"route_variable", "x"}}));
 		}
 
 		// actors refuse a blueprint without a tag (and actor_create one without a bot)
 		for(const char* pType : {"actor_create", "actor_action", "actor_remove"})
 		{
-			assert(Registry.Create(pType, {{"type", pType}, {"tag", "guide"}, {"bot_id", 1}}, &Run));
-			assert(!Registry.Create(pType, {{"type", pType}, {"bot_id", 1}}, &Run));
+			assert(Created(pType, {{"type", pType}, {"tag", "guide"}, {"bot_id", 1}}));
+			assert(!Created(pType, {{"type", pType}, {"bot_id", 1}}));
 		}
-		assert(!Registry.Create("actor_create", {{"type", "actor_create"}, {"tag", "guide"}}, &Run));
-		assert(!Registry.Create("actor_action", {{"type", "actor_action"}, {"tag", "guide"}, {"action", "dialog"}}, &Run));
+		assert(!Created("actor_create", {{"type", "actor_create"}, {"tag", "guide"}}));
+		assert(!Created("actor_action", {{"type", "actor_action"}, {"tag", "guide"}, {"action", "dialog"}}));
 		// every action, target and behaviour of a blueprint is understood…
 		for(const nlohmann::json& Actor : {
 			nlohmann::json {{"type", "actor_create"}, {"tag", "a"}, {"bot_id", 1}, {"behavior", "patrol"},
@@ -640,7 +663,7 @@ int main(int argc, const char** argv)
 			nlohmann::json {{"type", "actor_action"}, {"tag", "a"}, {"action", "talk"}, {"lines", {{{"tag", "b"}, {"text", "Hi"}, {"emoticon", 2}}}}},
 			nlohmann::json {{"type", "actor_action"}, {"tag", "a"}, {"action", "behavior"}, {"behavior", "idle"}},
 			nlohmann::json {{"type", "actor_action"}, {"tag", "a"}, {"action", "wait_move"}}})
-			assert(Registry.Create(Actor.value("type", ""), Actor, &Run));
+			assert(Created(Actor.value("type", ""), Actor));
 		// …and the broken ones are refused
 		for(const nlohmann::json& Broken : {
 			nlohmann::json {{"type", "actor_create"}, {"tag", "a"}, {"bot_id", 1}, {"behavior", "dance"}},
@@ -648,7 +671,50 @@ int main(int argc, const char** argv)
 			nlohmann::json {{"type", "actor_action"}, {"tag", "a"}, {"action", "move_to"}, {"target", "actor"}},
 			nlohmann::json {{"type", "actor_action"}, {"tag", "a"}, {"action", "talk"}},
 			nlohmann::json {{"type", "actor_action"}, {"tag", "a"}, {"action", "behavior"}}})
-			assert(!Registry.Create(Broken.value("type", ""), Broken, &Run));
+			assert(!Created(Broken.value("type", ""), Broken));
+
+		// mob attacks: ring/blast are understood, unknown shape/effect refuse the blueprint
+		assert(Created("mob_attack", {{"type", "mob_attack"}, {"tag", "wolves"}, {"shape", "ring"}, {"radius", 200},
+			{"inner_radius", 80}, {"effect", "blast"}, {"trigger_range", 300}}));
+		assert(Created("mob_attack", {{"type", "mob_attack"}, {"tag", "wolves"}, {"shape", "cone"}, {"anchor", "player"}}));
+		assert(!Created("mob_attack", {{"type", "mob_attack"}, {"tag", "wolves"}, {"shape", "star"}}));
+		assert(!Created("mob_attack", {{"type", "mob_attack"}, {"tag", "wolves"}, {"effect", "fireball"}}));
+		assert(!Created("mob_attack", {{"type", "mob_attack"}, {"shape", "circle"}}));
+
+		// strict enums: an unknown value refuses the blueprint instead of silently
+		// changing meaning (a typo must not turn accept into reset, wave into annihilation)
+		assert(!Created("message", {{"type", "message"}, {"mode", "pigeon"}}));
+		assert(!Created("quest_action", {{"type", "quest_action"}, {"quest_id", 1}, {"action", "dance"}}));
+		assert(!Created("door_control", {{"type", "door_control"}, {"key", "d"}, {"action", "explode"}}));
+		assert(!Created("group_set_lives", {{"type", "group_set_lives"}, {"action", "multiply"}}));
+		assert(!Created("defeat_mobs", {{"type", "defeat_mobs"}, {"mode", "dance"}}));
+		assert(!Created("dynamic_condition", {{"type", "dynamic_condition"}, {"condition_type", "dance"}}));
+		assert(!Created("dynamic_condition", {{"type", "dynamic_condition"}, {"compare", "~="}}));
+
+		// rank_ending picks the highest met threshold, not the last matching entry
+		const auto RankBlueprint = [](int ScoreValue) {
+			auto Blueprint = nlohmann::json::parse(R"({"steps":[
+				{"id":"prep","components":[{"type":"set_variable","variable":"score","value":0}]},
+				{"id":"pick","components":[{"type":"rank_ending","score_variable":"score","result_variable":"rank",
+					"ranks":[{"min_score":100,"step_id":"gold"},{"min_score":0,"step_id":"basic"}]}]},
+				{"id":"gold"},{"id":"basic"}]})");
+			Blueprint["steps"][0]["components"][0]["value"] = ScoreValue;
+			return Blueprint;
+		};
+		Run.SetBlueprint(RankBlueprint(150));
+		Run.Start();
+		Run.Tick();
+		Run.Tick();
+		assert(Run.GetCurrentStep() && Run.GetCurrentStep()->GetID() == "gold");
+		assert(Run.GetVariable("rank") == 0);
+		Run.Stop();
+		Run.SetBlueprint(RankBlueprint(50));
+		Run.Start();
+		Run.Tick();
+		Run.Tick();
+		assert(Run.GetCurrentStep() && Run.GetCurrentStep()->GetID() == "basic");
+		assert(Run.GetVariable("rank") == 1);
+		Run.Stop();
 
 		for(const char* pLogic : {"all_of", "any_of", "sequential"})
 		{
@@ -660,6 +726,9 @@ int main(int argc, const char** argv)
 						{"type":"dynamic_condition","condition_type":"players_count","value":0,"pass_step_id":"wrong"}]},
 					{"id":"wrong"},{"id":"yes"},{"id":"no"}]})");
 				Data["steps"][0]["completion_logic"] = pLogic;
+				// an all_of step allows only one component with a branch target
+				if(std::string(pLogic) == "all_of")
+					Data["steps"][0]["components"][1].erase("pass_step_id");
 				auto& Branch = Data["steps"][0]["components"][0];
 				if(Choice == 2)
 					Branch = {{"type","branch_variable"}, {"route_variable","score"}, {"equal_step_id","yes"}};

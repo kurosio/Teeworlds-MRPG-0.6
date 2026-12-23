@@ -32,7 +32,7 @@ Do not trade correctness or required verification for fewer tokens. Do not promi
   `cmake --build build --target mmoteeworlds_srv --parallel`
 - Relay build when relevant:
   `cmake --build build --target mmoteeworlds_relay --parallel`
-- `libraries` and `web-tools` are separate Git submodules/repositories. Do not recursively inspect, modify, update or replace them unless the task explicitly targets them.
+- `libraries` is a separate Git submodule/repository. Do not recursively inspect, modify, update or replace it unless the task explicitly targets it. The web utilities (Editor Studio and friends) live in the separate `Teeworlds-MRPG-0.6-Web` repository and are not part of this server repository; develop them there.
 - Use the existing project documentation before changing specialized subsystems:
   - Database: `docs/database.md`, `docs/mariadb.md`
   - Cross-server synchronization: `docs/server_sync.md`

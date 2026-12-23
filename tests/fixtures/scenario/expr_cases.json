@@ -1,0 +1,277 @@
+[
+  {
+    "expr": "0",
+    "result": 0
+  },
+  {
+    "expr": "42",
+    "result": 42
+  },
+  {
+    "expr": "001",
+    "result": 1
+  },
+  {
+    "expr": "  9 \t ",
+    "result": 9
+  },
+  {
+    "expr": "-42",
+    "result": -42
+  },
+  {
+    "expr": "--2",
+    "result": 2
+  },
+  {
+    "expr": "!7",
+    "result": 0
+  },
+  {
+    "expr": "!0",
+    "result": 1
+  },
+  {
+    "expr": "!(1-1)",
+    "result": 1
+  },
+  {
+    "expr": "2+3*4",
+    "result": 14
+  },
+  {
+    "expr": "(2+3)*4",
+    "result": 20
+  },
+  {
+    "expr": "20-5-3",
+    "result": 12
+  },
+  {
+    "expr": "20/4/2",
+    "result": 2
+  },
+  {
+    "expr": "-7/3",
+    "result": -2
+  },
+  {
+    "expr": "-7%3",
+    "result": -1
+  },
+  {
+    "expr": "7%-3",
+    "result": 1
+  },
+  {
+    "expr": "5/0+5%0",
+    "result": 0
+  },
+  {
+    "expr": "1||0&&0",
+    "result": 1
+  },
+  {
+    "expr": "0||3&&-2",
+    "result": 1
+  },
+  {
+    "expr": "0||0",
+    "result": 0
+  },
+  {
+    "expr": "2&&0",
+    "result": 0
+  },
+  {
+    "expr": "2<3==1",
+    "result": 1
+  },
+  {
+    "expr": "4<=4",
+    "result": 1
+  },
+  {
+    "expr": "4>=5",
+    "result": 0
+  },
+  {
+    "expr": "4>2",
+    "result": 1
+  },
+  {
+    "expr": "2!=2",
+    "result": 0
+  },
+  {
+    "expr": "min(7, -2, 0)",
+    "result": -2
+  },
+  {
+    "expr": "max(7, -2, 0)",
+    "result": 7
+  },
+  {
+    "expr": "clamp(7,1,5)",
+    "result": 5
+  },
+  {
+    "expr": "clamp(-1,5,1)",
+    "result": 1
+  },
+  {
+    "expr": "clamp(4,1,5)",
+    "result": 4
+  },
+  {
+    "expr": "2147483647 + 4",
+    "result": 2147483647
+  },
+  {
+    "expr": "-2147483648 - 1",
+    "result": -2147483648
+  },
+  {
+    "expr": "(2147483647+1)/2",
+    "result": 1073741824
+  },
+  {
+    "expr": "9223372036854775807*9223372036854775807 > 0",
+    "result": 1
+  },
+  {
+    "expr": "(-9223372036854775807-1) % -1",
+    "result": 0
+  },
+  {
+    "expr": "(-9223372036854775807-1) / -1",
+    "result": 2147483647
+  },
+  {
+    "expr": "(-9223372036854775807-1)*-1",
+    "result": 2147483647
+  },
+  {
+    "expr": "${missing}",
+    "result": 0
+  },
+  {
+    "expr": "players+alive+avg_level+max_level+step_time",
+    "result": 18,
+    "names": {
+      "players": 2,
+      "alive": 1,
+      "avg_level": 4,
+      "max_level": 8,
+      "step_time": 3
+    }
+  },
+  {
+    "expr": "${deaths}>=3&&players>=2",
+    "result": 1,
+    "vars": {
+      "deaths": 3
+    },
+    "names": {
+      "players": 2
+    }
+  },
+  {
+    "expr": "rand(4,1)+rand(10,12)",
+    "result": 14,
+    "rand": [
+      3,
+      11
+    ]
+  },
+  {
+    "expr": "1 || rand(2,3)",
+    "result": 1,
+    "rand": []
+  },
+  {
+    "expr": "0 && rand(2,3)",
+    "result": 0,
+    "rand": []
+  },
+  {
+    "expr": "event_value + 1",
+    "result": 4,
+    "event": true,
+    "names": {
+      "event_value": 3
+    }
+  },
+  {
+    "expr": "",
+    "error": true
+  },
+  {
+    "expr": "unknown",
+    "error": true
+  },
+  {
+    "expr": "event_value",
+    "error": true
+  },
+  {
+    "expr": "foo(1,2)",
+    "error": true
+  },
+  {
+    "expr": "min(1)",
+    "error": true
+  },
+  {
+    "expr": "max()",
+    "error": true
+  },
+  {
+    "expr": "clamp(1,2)",
+    "error": true
+  },
+  {
+    "expr": "rand(1,2,3)",
+    "error": true
+  },
+  {
+    "expr": "(1+2",
+    "error": true
+  },
+  {
+    "expr": "1 +",
+    "error": true
+  },
+  {
+    "expr": "2 3",
+    "error": true
+  },
+  {
+    "expr": "2^3",
+    "error": true
+  },
+  {
+    "expr": "1.5",
+    "error": true
+  },
+  {
+    "expr": "${}",
+    "error": true
+  },
+  {
+    "expr": "${x",
+    "error": true
+  },
+  {
+    "expr": "min(1,)",
+    "error": true
+  },
+  {
+    "expr": "+1",
+    "error": true
+  },
+  {
+    "expr": "1 & 2",
+    "error": true
+  }
+]

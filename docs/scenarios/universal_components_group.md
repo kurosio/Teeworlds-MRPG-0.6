@@ -6,8 +6,7 @@
 не сломав старые сценарии. Сделано рефакторингом сценариев, а не заплаткой в общем классе.
 
 - Сервер: `kurosio/Teeworlds-MRPG-0.6` (этот репозиторий) — реализовано в исходниках.
-- Редактор: `kurosio/Teeworlds-MRPG-0.6-Web` — один патч
-  `docs/patches/scenario-kinds-and-forms-web.patch`.
+- Редактор: `kurosio/Teeworlds-MRPG-0.6-Web` — разработка ведётся в том репозитории.
 
 Документ — журнал раундов: в §1–§13 имена компонентов те, с которыми раунды делались
 (`universal_door_control`, `world_complete`, `quest_condition`…). Текущие имена, правило, по
@@ -156,7 +155,7 @@ static constexpr std::string_view Name = "universal_pick_item_task"; // Scenario
 
 ## 4. Редактор (`Teeworlds-MRPG-0.6-Web`)
 
-Один патч `docs/patches/universal-objectives-web.patch`:
+Изменения в редакторе:
 
 1. `editor-studio/editor-core/registry.js` — `scenarioModeSchemas.dungeon.componentTypes`
    и `.world.componentTypes`;
@@ -165,11 +164,6 @@ static constexpr std::string_view Name = "universal_pick_item_task"; // Scenario
 
 `editor-studio/api/scenario-files.php` править не нужно: оба типа уже в
 `scenario_known_component_types()`. Поля компонентов не менялись.
-
-```bash
-cd Teeworlds-MRPG-0.6-Web
-git apply /path/to/Teeworlds-MRPG-0.6/docs/patches/universal-objectives-web.patch
-```
 
 JSON шага остаётся прежним:
 
@@ -1616,3 +1610,92 @@ grep -n "void ScenarioBase::SyncActors" -A50 src/game/server/core/scenarios/base
 # юнит-тесты: приход, встреча, номера путей, патруль, поведения
 g++ -std=c++20 -Isrc -I<build>/src src/test/scenario_actors.cpp -lgtest -lgtest_main -pthread && ./a.out
 ```
+
+## 19. Группа в процентах, честные атаки мобов и чистка
+
+### 19.1. Политика группы: процент и кламп к ростеру
+
+`group_policy` (`resolve_after`, `min_participants`, `min_ratio`) работает только в
+групповых сценариях. После `resolve_after` секунд для ворот с `entire_group: true`
+требуется `max(min_participants, ceil(ростер × min_ratio))` живых прошедших, но
+требование зажато размером ростера: сценарий на троих, начатый двумя, требует двух,
+а не недостижимых трёх. `min_ratio` больше 1 и до 100 читается как процент (`50` = `0.5`).
+Вышедший участник уходит из ростера, поэтому знаменатель считается по текущим
+участникам; до `resolve_after` ворота по-прежнему требуют всех.
+
+### 19.2. `mob_attack`: без пустых ударов, freeze только в раунде
+
+- Раунд от моба не создаётся, если живой участник не в досягаемости фигуры
+  (или явного `trigger_range`): нет «удара в воздух» маленьким радиусом вокруг
+  моба, когда рядом никого нет. Пропущенный раунд не считается в `strikes`
+  и повторяется через `interval`.
+- Freeze (направленные формы автоматически, прочие по `freeze`) держится только
+  на время телеграфа и удара и снимается в кулдауне: моб между раундами
+  сражается обычным AI, а не стоит неподвижно и получает урон.
+- Позиция при freeze фиксируется каждый тик в сущностной и ядерной позиции
+  (`CCharacter::PinPosition`), гравитация при отключённом движении равна нулю:
+  раньше `SetPos` менял только сущностную позицию, ядро продолжало падать под
+  гравитацией, и моб медленно уезжал вниз.
+- Новые форма `ring` (`inner_radius`..`radius`, центр безопасен) и эффект `blast`
+  (взрывы по периметру фигуры через `CreateCircleExplosion`).
+- Мобы, появившиеся после старта компонента, регистрируются лениво и так же
+  пинятся/освобождаются и возвращают исходные щит и движение в конце.
+
+### 19.3. Broadcast без обрезки слева
+
+`FormatBroadcastBasicStats` больше не дополняет append-текст до 200 символов
+(`%-200s`): клиент центрирует строку, и её края уезжали за экран. Текст цели
+теперь переносится по словам на строки до 72 символов (разрывы только по
+пробелу или между целыми UTF-8 символами), поэтому начало строки всегда видно.
+
+### 19.4. Убрано мёртвое
+
+Неиспользуемые геттеры и хуки без переопределений: `ScenarioBase::HasDoor` и
+`ScenarioDoors::Has`, `GetScenarioFlags`, `ScenarioStep::GetComponentCount` и
+`GetCompletionLogic`, `ComponentRegistry::GetRegisteredCount`,
+`ScenarioParticipants::None`, `GroupScenarioBase::OnPlayerJoin/OnPlayerLeave`.
+Поведение не меняется: вызывающих не было.
+
+## 20. Полный аудит согласованности компонентов, редактора и AI-библиотеки
+
+### 20.1. Сервер: найденные и исправленные ошибки
+
+- `rank_ending`: при несортированных рангах побеждал последний подошедший порог, а не
+  максимальный `min_score` (ранги `[{100,gold},{0,basic}]` при счёте 150 вели в `basic`).
+  Теперь выбирается высший порог, при равенстве — первый по блюпринту.
+- Шаги `any_of`: `IsConditionMet`/`GetBranchTarget` учитывали все компоненты, включая
+  незапущенный «хвост» — на повторном визите шага он хранил `finished`/цель прошлого визита
+  и мог завершить шаг или увести сценарий без запуска. Теперь учитываются только запущенные.
+- Строгие enum: неизвестные значения `message.mode` (кроме `""`), `quest_action.action`,
+  `door_control.action`, `group_set_lives.action`, `defeat_mobs.mode`,
+  `dynamic_condition.condition_type/compare/item_scope` раньше молча трактовались как
+  значение по умолчанию (опечатка `accept` превращалась в `reset`). Теперь блюпринт
+  отклоняется при создании компонента — как и у остальных компонентов с enum.
+- `character_restrictions` применялся в первый же тик и пропускал участников без персонажа
+  (ещё спавнятся). Теперь ждёт персонажа у всех участников, как `teleport`.
+
+### 20.2. Веб-редактор
+
+- `actor_action`: для роли `behavior: follow` не было полей `target/distance/catch_up/run` —
+  следование настраивалось только через `actor_create`. Поля добавлены (общий `target`).
+- Роль `behavior: "fight"` (стоящий боец) сервер принимает, редактор не предлагал —
+  добавлена опция и видимость `fight_tag/radius/power`.
+- `actor_remove`: сервер читает `follow_camera` (камера остаётся на месте исчезновения),
+  в редакторе поля не было — добавлены.
+- Подпись пустого режима `message` «No message (server default)» → «Silent (send nothing)».
+
+### 20.3. AI-библиотека (ai-schema.php)
+
+- В манифесте ИИ получал только имена типов компонентов. Добавлена таблица
+  `scenario_schema.component_fields` (поля, enum, обязательные, defaults по серверам),
+  `step_fields` и описание `group_policy`; в cookbook — раздел `scenarios` (структура,
+  тики vs секунды, правила ветвления all_of, переменные, цикл validate → analyze).
+- Обучающий пример сценария учил битой форме `message {chat, delay}` — сервер читает
+  `mode`+`text`. Пример исправлен, добавлен групповой пример с `group_policy`,
+  `defeat_mobs` и `mob_attack` (ring/blast).
+- Валидатор PHP теперь проверяет `call_step_id` (тип и существование цели), как остальные ссылки.
+
+Поля компонентов в реестре редактора сверены с конструкторами сервера автоматически —
+расхождений, кроме общих полей и наследованных, не найдено. Тесты: `mmoteeworlds_srv`
++ `run_scenario_variables.py` зелёные (добавлены проверки строгих enum и выбора ранга);
+веб: compat/descriptions/logic/links/events/core/AI — всё зелёное.

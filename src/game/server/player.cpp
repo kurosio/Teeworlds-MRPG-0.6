@@ -835,7 +835,48 @@ void CPlayer::FormatBroadcastBasicStats(char* pBuffer, int Size, const char* pAp
 		Result.append(MaxLines - Lines, '\n');
 	}
 
-	str_format(pBuffer, Size, "%s%-200s", Result.c_str(), pAppendStr);
+	// The client centers every broadcast line, so a long append must be wrapped to
+	// lines that fit the screen instead of one padded line whose edges are clipped
+	// (the left part of the objective is exactly what got cut off). Breaks happen at
+	// spaces, or between whole UTF-8 characters for a single over-long word.
+	constexpr size_t MaxAppendLine = 72;
+	std::string Append;
+	const size_t AppendSize = strlen(pAppendStr);
+	size_t LineLength = 0;
+	for(size_t Pos = 0; Pos < AppendSize;)
+	{
+		const unsigned char Byte = static_cast<unsigned char>(pAppendStr[Pos]);
+		size_t CharLength = Byte < 0x80 ? 1 : Byte >= 0xF0 ? 4 : Byte >= 0xE0 ? 3 : 2;
+		CharLength = std::min(CharLength, AppendSize - Pos);
+		if(pAppendStr[Pos] == '\n')
+		{
+			Append += '\n';
+			LineLength = 0;
+			++Pos;
+			continue;
+		}
+		if(LineLength + CharLength > MaxAppendLine)
+		{
+			// prefer the last space of this line; hard-break only inside one long word
+			const size_t LastSpace = Append.rfind(' ', Append.size() - LineLength);
+			if(LastSpace != std::string::npos && LastSpace >= Append.size() - LineLength)
+			{
+				Append[LastSpace] = '\n';
+				LineLength = Append.size() - LastSpace - 1;
+				Append += std::string(pAppendStr + Pos, CharLength);
+				LineLength += CharLength;
+				Pos += CharLength;
+				continue;
+			}
+			Append += '\n';
+			LineLength = 0;
+		}
+		Append.append(pAppendStr + Pos, CharLength);
+		LineLength += CharLength;
+		Pos += CharLength;
+	}
+
+	str_format(pBuffer, Size, "%s%s", Result.c_str(), Append.c_str());
 }
 
 /* #########################################################################

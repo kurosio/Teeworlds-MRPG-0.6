@@ -184,7 +184,9 @@ class ScenarioDynamicConditionComponent : public ConditionBranchComponent
 			return EConditionType::ItemCount;
 		if(Type == "quest_state")
 			return EConditionType::QuestState;
-		return EConditionType::PlayersCount;
+		if(Type == "players_count")
+			return EConditionType::PlayersCount;
+		throw std::invalid_argument("unknown condition_type '" + Type + "'");
 	}
 
 	static ECompare ParseCompare(const std::string& Compare)
@@ -199,7 +201,9 @@ class ScenarioDynamicConditionComponent : public ConditionBranchComponent
 			return ECompare::LessOrEqual;
 		if(Compare == "==" || Compare == "=")
 			return ECompare::Equal;
-		return ECompare::GreaterOrEqual;
+		if(Compare == ">=")
+			return ECompare::GreaterOrEqual;
+		throw std::invalid_argument("unknown compare '" + Compare + "'");
 	}
 
 	//! Reads the scope; the legacy `all_players` is "per player, everybody", i.e. entire_group.
@@ -210,8 +214,11 @@ class ScenarioDynamicConditionComponent : public ConditionBranchComponent
 			EntireGroup = true;
 			return EItemScope::PerPlayer;
 		}
-
-		return Scope == "total" ? EItemScope::Total : EItemScope::PerPlayer;
+		if(Scope == "total")
+			return EItemScope::Total;
+		if(Scope == "any_player")
+			return EItemScope::PerPlayer;
+		throw std::invalid_argument("unknown item_scope '" + Scope + "'");
 	}
 
 	bool CompareInt(int Left, int Right) const

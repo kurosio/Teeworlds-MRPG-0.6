@@ -1,0 +1,213 @@
+{
+  "triggers": [
+    {
+      "event": "CharacterDeath",
+      "filter": {
+        "participant": true
+      },
+      "do": {
+        "variable": "deaths",
+        "operation": "add",
+        "value": 1
+      }
+    }
+  ],
+  "steps": [
+    {
+      "id": "arena",
+      "components": [
+        {
+          "type": "spawn_mobs",
+          "tag": "boss",
+          "keep": "scenario",
+          "position": {
+            "x": 2400,
+            "y": 900
+          },
+          "mobs": [
+            {
+              "bot_id": 51,
+              "count": 1,
+              "boss": true,
+              "power": "100 + 10*players",
+              "level": "max_level"
+            }
+          ]
+        },
+        {
+          "type": "mob_condition",
+          "tag": "boss",
+          "hp_below_percent": 50,
+          "pass_step_id": "phase2"
+        }
+      ]
+    },
+    {
+      "id": "phase2",
+      "timeout": 240,
+      "timeout_step_id": "too_long",
+      "completion_logic": "sequential",
+      "components": [
+        {
+          "type": "message",
+          "mode": "broadcast",
+          "text": "Босс призвал жрецов и закрылся щитом!"
+        },
+        {
+          "type": "mob_control",
+          "tag": "boss",
+          "behavior": [
+            "poisonous"
+          ],
+          "invulnerable": true
+        },
+        {
+          "type": "spawn_mobs",
+          "tag": "priests",
+          "keep": "scenario",
+          "position": {
+            "x": 2150,
+            "y": 900
+          },
+          "mobs": [
+            {
+              "bot_id": 52,
+              "count": "1 + players"
+            }
+          ]
+        },
+        {
+          "type": "mob_condition",
+          "tag": "priests",
+          "all_dead": true
+        },
+        {
+          "type": "mob_control",
+          "tag": "boss",
+          "invulnerable": false
+        },
+        {
+          "type": "mob_condition",
+          "tag": "boss",
+          "all_dead": true,
+          "pass_step_id": "victory"
+        }
+      ]
+    },
+    {
+      "id": "too_long",
+      "components": [
+        {
+          "type": "check",
+          "expr": "${deaths} >= 3",
+          "pass_step_id": "mercy",
+          "fail_step_id": "enrage"
+        }
+      ]
+    },
+    {
+      "id": "mercy",
+      "components": [
+        {
+          "type": "message",
+          "mode": "broadcast",
+          "text": "Жрецы бегут, щит пал!"
+        },
+        {
+          "type": "mob_control",
+          "tag": "priests",
+          "despawn": true
+        },
+        {
+          "type": "mob_control",
+          "tag": "boss",
+          "invulnerable": false
+        },
+        {
+          "type": "mob_condition",
+          "tag": "boss",
+          "all_dead": true,
+          "pass_step_id": "victory"
+        }
+      ],
+      "completion_logic": "sequential"
+    },
+    {
+      "id": "enrage",
+      "components": [
+        {
+          "type": "message",
+          "mode": "broadcast",
+          "text": "Время вышло — подкрепление!"
+        },
+        {
+          "type": "spawn_mobs",
+          "tag": "reinforcements",
+          "position": {
+            "x": 2650,
+            "y": 900
+          },
+          "mobs": [
+            {
+              "bot_id": 52,
+              "count": "2 + players"
+            }
+          ]
+        },
+        {
+          "type": "mob_condition",
+          "tag": "reinforcements",
+          "all_dead": true
+        },
+        {
+          "type": "mob_control",
+          "tag": "priests",
+          "despawn": true
+        },
+        {
+          "type": "mob_control",
+          "tag": "boss",
+          "invulnerable": false
+        },
+        {
+          "type": "mob_condition",
+          "tag": "boss",
+          "all_dead": true,
+          "pass_step_id": "victory"
+        }
+      ],
+      "completion_logic": "sequential"
+    },
+    {
+      "id": "victory",
+      "components": [
+        {
+          "type": "message",
+          "mode": "chat",
+          "text": "Победа! Смертей: ${deaths}"
+        },
+        {
+          "type": "dungeon_complete",
+          "successful": true
+        }
+      ]
+    }
+  ],
+  "scenario_mode": "dungeon",
+  "editor_data": {
+    "groups": [],
+    "ungrouped_steps": [
+      "arena",
+      "phase2",
+      "too_long",
+      "mercy",
+      "enrage",
+      "victory"
+    ]
+  },
+  "group_policy": {
+    "resolve_after": 30,
+    "min_participants": 2,
+    "min_ratio": 0.5
+  }
+}

@@ -234,8 +234,6 @@ public:
 		return {std::move(pComponent), ComponentCreateStatus::Created};
 	}
 
-	//! Number of registered types, used by the editor checks and by the log at start up.
-	size_t GetRegisteredCount() const { return m_Factories.size(); }
 };
 
 /**

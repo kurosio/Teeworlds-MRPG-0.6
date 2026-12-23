@@ -1657,6 +1657,15 @@ void CCharacter::SetScenarioMovementDisabled(bool MovementDisabled)
 	m_Core.m_MovingDisabled = MovementDisabled;
 }
 
+void CCharacter::PinPosition(vec2 Pos)
+{
+	m_Pos = Pos;
+	m_PrevPos = Pos;
+	m_Core.m_Pos = Pos;
+	m_Core.m_Vel = {};
+	SetVelocity({});
+}
+
 void CCharacter::SetScenarioRestrictions(bool MovementDisabled, bool IncomingDamageDisabled, bool OutgoingDamageDisabled)
 {
 	SetScenarioMovementDisabled(MovementDisabled);
@@ -1677,6 +1686,7 @@ void CCharacter::HandleIndependentTuning()
 	// freeze moving
 	if(m_Core.m_MovingDisabled)
 	{
+		pTuningParams->m_Gravity = 0.0f;
 		pTuningParams->m_GroundFriction = 0.0f;
 		pTuningParams->m_GroundControlSpeed = 0.0f;
 		pTuningParams->m_GroundControlAccel = 0.0f;

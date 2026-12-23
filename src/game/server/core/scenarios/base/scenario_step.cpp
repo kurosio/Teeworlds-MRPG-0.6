@@ -298,9 +298,15 @@ bool ScenarioStep::IsConditionMet() const
 		return m_ActiveComponentIndex >= m_vComponents.size();
 
 	auto IsComponentFinished = [](const auto& pComponent) { return pComponent->IsFinished(); };
-	return (m_CompletionLogic == StepCompletionLogic::ANY_OF)
-		? std::ranges::any_of(m_vComponents, IsComponentFinished)
-		: std::ranges::all_of(m_vComponents, IsComponentFinished);
+	if(m_CompletionLogic == StepCompletionLogic::ANY_OF)
+	{
+		// only the started candidates count: an unstarted tail keeps the finished
+		// state of a previous visit and must not complete the step sight unseen
+		const size_t Count = std::min(m_StartedComponentCount, m_vComponents.size());
+		return std::any_of(m_vComponents.begin(), m_vComponents.begin() + Count,
+			[](const auto& pComponent) { return pComponent->IsFinished(); });
+	}
+	return std::ranges::all_of(m_vComponents, IsComponentFinished);
 }
 
 bool ScenarioStep::IsTimerElapsed() const
@@ -328,7 +334,9 @@ std::optional<StepId> ScenarioStep::GetBranchTarget() const
 {
 	if(m_ImmediateTarget)
 		return m_ImmediateTarget;
-	const size_t Started = IsSequential() ? std::min(m_ActiveComponentIndex + 1, m_vComponents.size()) : m_vComponents.size();
+	const size_t Started = IsSequential() ? std::min(m_ActiveComponentIndex + 1, m_vComponents.size())
+		: m_CompletionLogic == StepCompletionLogic::ANY_OF ? std::min(m_StartedComponentCount, m_vComponents.size())
+		: m_vComponents.size();
 	for(size_t Index = 0; Index < Started; ++Index)
 	{
 		if(auto NextStepId = m_vComponents[Index]->GetNextStepId())

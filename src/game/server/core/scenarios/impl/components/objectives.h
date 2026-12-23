@@ -441,7 +441,9 @@ class ScenarioDefeatMobsComponent final : public TimedObjectiveComponent, public
 			return EMode::Wave;
 		if(Mode == "survival")
 			return EMode::Survival;
-		return EMode::Annihilation;
+		if(Mode.empty() || Mode == "annihilation")
+			return EMode::Annihilation;
+		throw std::invalid_argument("unknown defeat_mobs mode '" + std::string(Mode) + "'");
 	}
 
 	ScopedEventListener m_ListenerScope {};
@@ -643,7 +645,8 @@ private:
 		int BestIndex = -1;
 		for(size_t i = 0; i < m_vRanks.size(); ++i)
 		{
-			if(Score >= m_vRanks[i].m_MinScore)
+			if(Score >= m_vRanks[i].m_MinScore &&
+				(BestIndex < 0 || m_vRanks[i].m_MinScore > m_vRanks[BestIndex].m_MinScore))
 				BestIndex = static_cast<int>(i);
 		}
 

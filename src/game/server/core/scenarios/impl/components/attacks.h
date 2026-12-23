@@ -71,10 +71,18 @@ namespace
  * stops), `interval` seconds between rounds, and `simultaneous` decides whether all areas in a
  * round strike together or one after another.
  *
- * Directional shapes (rectangle, line and cone) automatically pin the tagged mobs in place
- * for the component lifetime; other shapes can opt into `freeze`. This disables movement/gravity
+ * Directional shapes (rectangle, line and cone) automatically pin the tagged mobs while a
+ * strike is telegraphed and lands; other shapes can opt into `freeze`. Between rounds the
+ * mobs are released and keep fighting with their normal AI. This disables movement/gravity
  * only — incoming damage remains enabled. `invulnerable` is an independent optional shield
  * override and its original value is restored when the component ends.
+ *
+ * A round only happens when it can reach somebody: a mob-anchored area needs a live
+ * participant within `trigger_range` (0 — inside the shape itself), and an authored
+ * `position`/`random` area only when `trigger_range` is set above 0. Without a target the
+ * component waits in cooldown instead of striking empty air while the mob stands still.
+ * The `ring` shape hits an annulus between `inner_radius` (0 — half of `radius`) and
+ * `radius`; the `blast` effect detonates around the shape perimeter instead of its center.
  */
 class ScenarioMobAttackComponent final : public PlayerAwareComponent
 {
@@ -93,6 +101,7 @@ class ScenarioMobAttackComponent final : public PlayerAwareComponent
 		vec2 Pos {};
 		bool OriginalInvulnerable {};
 		bool OriginalMovementDisabled {};
+		bool Applied {};
 	};
 
 	enum Phase
@@ -108,7 +117,7 @@ class ScenarioMobAttackComponent final : public PlayerAwareComponent
 	std::string m_DirectionMode;
 	vec2 m_Position {};
 	vec2 m_Offset {};
-	ScenarioNumberField m_Radius {100}, m_Width {0}, m_Height {0}, m_Length {0}, m_TargetRange {0};
+	ScenarioNumberField m_Radius {100}, m_InnerRadius {0}, m_Width {0}, m_Height {0}, m_Length {0}, m_TargetRange {0}, m_TriggerRange {0};
 	ScenarioNumberField m_Angle {0}, m_Spread {90}, m_Prepare {2}, m_Damage {10};
 	ScenarioNumberField m_Strikes {1}, m_Interval {0};
 	int m_Count {1};
@@ -129,10 +138,12 @@ class ScenarioMobAttackComponent final : public PlayerAwareComponent
 	int64_t m_MarkerMask {};
 	bool m_MarkerUrgent {};
 	float m_ResolvedRadius {100.f};
+	float m_ResolvedInnerRadius {};
 	float m_ResolvedWidth {};
 	float m_ResolvedHeight {};
 	float m_ResolvedLength {};
 	float m_ResolvedSpread {90.f};
+	bool m_FreezeApplied {};
 
 public:
 	static constexpr std::string_view Name = "mob_attack";
@@ -144,8 +155,8 @@ public:
 		if(m_Tag.empty())
 			throw std::invalid_argument("tag is required");
 		m_Shape = j.value("shape", std::string("circle"));
-		if(m_Shape != "circle" && m_Shape != "rect" && m_Shape != "line" && m_Shape != "cone")
-			throw std::invalid_argument("shape must be circle, rect, line or cone");
+		if(m_Shape != "circle" && m_Shape != "ring" && m_Shape != "rect" && m_Shape != "line" && m_Shape != "cone")
+			throw std::invalid_argument("shape must be circle, ring, rect, line or cone");
 		m_Anchor = j.value("anchor", std::string("mob"));
 		if(m_Anchor != "mob" && m_Anchor != "player" && m_Anchor != "position" && m_Anchor != "random")
 			throw std::invalid_argument("anchor must be mob, player, position or random");
@@ -159,6 +170,8 @@ public:
 		m_Height = ParseNumberField(j, "height", 0);
 		m_Length = ParseNumberField(j, "length", 0);
 		m_TargetRange = ParseNumberField(j, "target_range", 0);
+		m_InnerRadius = ParseNumberField(j, "inner_radius", 0);
+		m_TriggerRange = ParseNumberField(j, "trigger_range", 0);
 		m_Angle = ParseNumberField(j, "angle", 0);
 		m_Spread = ParseNumberField(j, "spread", 90);
 		m_Prepare = ParseNumberField(j, "prepare", 2);
@@ -174,8 +187,8 @@ public:
 		if(!m_Invulnerable.empty() && m_Invulnerable != "true" && m_Invulnerable != "false")
 			throw std::invalid_argument("invulnerable must be true or false");
 		m_Effect = j.value("effect", std::string("explosion"));
-		if(m_Effect != "hammer" && m_Effect != "explosion")
-			throw std::invalid_argument("effect must be hammer or explosion");
+		if(m_Effect != "hammer" && m_Effect != "explosion" && m_Effect != "blast")
+			throw std::invalid_argument("effect must be hammer, explosion or blast");
 	}
 
 private:
@@ -188,11 +201,36 @@ private:
 	{
 		if(m_Shape == "circle" || m_Shape == "cone")
 			return m_ResolvedRadius > 0.f;
+		if(m_Shape == "ring")
+			return m_ResolvedRadius > 0.f && m_ResolvedInnerRadius >= 0.f && m_ResolvedInnerRadius < m_ResolvedRadius;
 		if(m_Shape == "rect")
 			return m_ResolvedWidth > 0.f && m_ResolvedHeight > 0.f;
 		if(m_Shape == "line")
 			return m_ResolvedLength > 0.f && m_ResolvedWidth > 0.f;
 		return false;
+	}
+
+	//! Farthest distance from the center to a point of the shape: the default trigger reach.
+	float ShapeExtent() const
+	{
+		if(m_Shape == "rect")
+			return 0.5f * sqrtf(m_ResolvedWidth * m_ResolvedWidth + m_ResolvedHeight * m_ResolvedHeight);
+		if(m_Shape == "line")
+			return 0.5f * sqrtf(m_ResolvedLength * m_ResolvedLength + m_ResolvedWidth * m_ResolvedWidth);
+		return m_ResolvedRadius;
+	}
+
+	//! True when a live participant is within `Range` of the center: the strike can reach somebody.
+	bool HasTargetNear(vec2 Center, float Range) const
+	{
+		bool Found = false;
+		ForEachScenarioPlayer([&](CPlayer* pPlayer)
+		{
+			const auto* pChr = pPlayer->GetCharacter();
+			if(!Found && pChr && pChr->IsAlive() && distance(pChr->GetPos(), Center) <= Range)
+				Found = true;
+		});
+		return Found;
 	}
 
 	float AngleFromTo(vec2 From, vec2 To, float FallbackAngle) const
@@ -213,6 +251,11 @@ private:
 				IsInRotatedRect(Pos, Center, m_ResolvedLength, m_ResolvedWidth, AngleDeg);
 		if(m_Shape == "cone")
 			return m_ResolvedRadius > 0.f && IsInCone(Pos, Center, m_ResolvedRadius, AngleDeg, m_ResolvedSpread);
+		if(m_Shape == "ring")
+		{
+			const float Distance = distance(Pos, Center);
+			return Distance >= m_ResolvedInnerRadius && Distance <= m_ResolvedRadius;
+		}
 		return IsInCircle(Pos, Center, m_ResolvedRadius);
 	}
 
@@ -348,6 +391,23 @@ private:
 			return;
 		}
 
+		if(m_Shape == "ring")
+		{
+			ScenarioVisuals::DrawCircleOutline(Center.Pos, m_ResolvedRadius,
+				[this](vec2 From, vec2 To) { AddMarker(From, To); });
+			ScenarioVisuals::DrawCircleOutline(Center.Pos, m_ResolvedInnerRadius,
+				[this](vec2 From, vec2 To) { AddMarker(From, To); });
+			// Four spokes tie the two outlines into one readable annulus.
+			for(int i = 0; i < 4; ++i)
+			{
+				const float Angle = i * pi * 0.5f;
+				const vec2 Direction = vec2(cos(Angle), sin(Angle));
+				AddMarker(Center.Pos + Direction * m_ResolvedInnerRadius,
+					Center.Pos + Direction * m_ResolvedRadius);
+			}
+			return;
+		}
+
 		if(m_Shape == "rect" || m_Shape == "line")
 		{
 			const float HalfWidth = (m_Shape == "line" ? m_ResolvedLength : m_ResolvedWidth) * 0.5f;
@@ -416,6 +476,9 @@ private:
 		m_Phase = PhaseWarning;
 		m_AreaIndex = 0;
 		m_ResolvedRadius = std::max(0.f, float(EvalNumberField(m_Radius)));
+		m_ResolvedInnerRadius = std::max(0.f, float(EvalNumberField(m_InnerRadius)));
+		if(m_Shape == "ring" && m_ResolvedInnerRadius <= 0.f)
+			m_ResolvedInnerRadius = m_ResolvedRadius * 0.5f;
 		m_ResolvedWidth = std::max(0.f, float(EvalNumberField(m_Width)));
 		m_ResolvedHeight = std::max(0.f, float(EvalNumberField(m_Height)));
 		m_ResolvedLength = std::max(0.f, float(EvalNumberField(m_Length)));
@@ -475,6 +538,28 @@ private:
 			std::remove_if(m_vStrikeCenters.begin(), m_vStrikeCenters.end(),
 				[](const Center& Area) { return !Area.TargetResolved; }),
 			m_vStrikeCenters.end());
+
+		// No empty strikes: a mob-anchored area needs a participant it can reach, an
+		// authored area only when the author set a trigger range. With nobody in reach
+		// the round is skipped (not counted) and retried after the interval.
+		const float TriggerRange = std::max(0.f, float(EvalNumberField(m_TriggerRange)));
+		const bool GateByPresence = m_Anchor == "mob" || TriggerRange > 0.f;
+		if(GateByPresence)
+		{
+			const float Reach = TriggerRange > 0.f ? TriggerRange : ShapeExtent();
+			std::erase_if(m_vStrikeCenters, [&](const Center& Area) { return !HasTargetNear(Area.Pos, Reach); });
+		}
+		if(m_vStrikeCenters.empty())
+		{
+			ApplyFreeze(false);
+			ClearMarkers();
+			m_Phase = PhaseCooldown;
+			m_DeadlineTick = int64_t(Server()->Tick()) + m_IntervalTick;
+			return;
+		}
+
+		// Pin the attackers exactly at the locked centers for this round only.
+		ApplyFreeze(true);
 		const int PrepareTicks = std::max(1, round_to_int(std::max(0.f, float(EvalNumberField(m_Prepare))) * Server()->TickSpeed()));
 		m_DeadlineTick = int64_t(Server()->Tick()) + PrepareTicks;
 
@@ -494,7 +579,9 @@ private:
 		if(Strikes <= 0 || m_Round < Strikes)
 		{
 			// Separate repeated rounds. Without a cooldown, strikes: 0 and prepare: 0
-			// can redraw and hit every server tick.
+			// can redraw and hit every server tick. The mobs are free during the
+			// cooldown, so between rounds they reposition and fight normally.
+			ApplyFreeze(false);
 			ClearMarkers();
 			m_Phase = PhaseCooldown;
 			m_DeadlineTick = int64_t(Server()->Tick()) + m_IntervalTick;
@@ -503,26 +590,84 @@ private:
 			Finish();
 	}
 
-	// holds the frozen mobs exactly where they were, gravity included
-	void EnforceFreeze()
+	// remembers every attacking mob once (including late spawns) and applies the shield
+	// override for the component lifetime; movement itself is toggled by ApplyFreeze
+	void RegisterMobs()
 	{
-		if(!m_Freeze || m_vFrozen.empty() || !Server())
+		if(!m_Freeze && m_Invulnerable.empty())
 			return;
 		Scenario()->ForEachTagged(m_Tag, [&](CPlayerBot& Bot)
 		{
 			const int CID = Bot.GetCID();
+			for(const auto& Frozen : m_vFrozen)
+			{
+				if(Frozen.CID == CID)
+					return;
+			}
+			auto* pChr = Bot.GetCharacter();
+			const bool OriginalMovementDisabled = pChr ? pChr->m_Core.m_MovingDisabled : false;
+			const bool OriginalInvulnerable = Bot.GetMobInfo().m_Invulnerable;
+			if(!m_Invulnerable.empty())
+				Bot.GetMobInfo().m_Invulnerable = (m_Invulnerable == "true");
+			m_vFrozen.push_back({CID, pChr ? pChr->GetPos() : vec2 {}, OriginalInvulnerable, OriginalMovementDisabled});
+		});
+	}
+
+	//! Pins or releases the attacking mobs. Pinning refreshes the held position to the
+	//! mob's current one, so each round freezes the mob where the round started.
+	void ApplyFreeze(bool Freeze)
+	{
+		if(!m_Freeze)
+			return;
+		RegisterMobs();
+		m_FreezeApplied = Freeze;
+		Scenario()->ForEachTagged(m_Tag, [&](CPlayerBot& Bot)
+		{
+			auto* pChr = Bot.GetCharacter();
+			if(!pChr)
+				return;
+			for(auto& Frozen : m_vFrozen)
+			{
+				if(Frozen.CID != Bot.GetCID())
+					continue;
+				// per-mob state: a mob spawned mid-round is pinned on the next pass
+				// without refreshing the position of the mobs already held
+				if(Freeze && !Frozen.Applied)
+				{
+					Frozen.Pos = pChr->GetPos();
+					pChr->SetScenarioMovementDisabled(true);
+					pChr->PinPosition(Frozen.Pos);
+					Frozen.Applied = true;
+				}
+				else if(!Freeze && Frozen.Applied)
+				{
+					pChr->SetScenarioMovementDisabled(Frozen.OriginalMovementDisabled);
+					Frozen.Applied = false;
+				}
+				return;
+			}
+		});
+	}
+
+	// holds the frozen mobs exactly where the round pinned them, gravity included:
+	// every tick, entity and core position alike (SetPos alone is overwritten by the core)
+	void EnforceFreeze()
+	{
+		if(!m_Freeze || !m_FreezeApplied || !Server())
+			return;
+		RegisterMobs();
+		Scenario()->ForEachTagged(m_Tag, [&](CPlayerBot& Bot)
+		{
 			auto* pChr = Bot.GetCharacter();
 			if(!pChr)
 				return;
 			for(const auto& Frozen : m_vFrozen)
 			{
-				if(Frozen.CID != CID)
-					continue;
-
-				pChr->SetPos(Frozen.Pos);
-				pChr->SetVelocity({});
-				pChr->m_Core.m_Vel = {};
-				return;
+				if(Frozen.CID == Bot.GetCID())
+				{
+					pChr->PinPosition(Frozen.Pos);
+					return;
+				}
 			}
 		});
 	}
@@ -531,25 +676,9 @@ private:
 	{
 		m_IntervalTick = Server() ? std::max(1, round_to_int(std::max(0.5f, float(EvalNumberField(m_Interval))) * Server()->TickSpeed())) : 1;
 
-		// the attacking mobs are the only ones this component may pin down
-		if(m_Freeze || !m_Invulnerable.empty())
-		{
-			Scenario()->ForEachTagged(m_Tag, [&](CPlayerBot& Bot)
-			{
-				auto* pChr = Bot.GetCharacter();
-				if(!pChr)
-					return;
-				const bool OriginalInvulnerable = Bot.GetMobInfo().m_Invulnerable;
-				const bool OriginalMovementDisabled = pChr->m_Core.m_MovingDisabled;
-				// Movement-only freeze: incoming damage and the mob shield remain untouched.
-				if(m_Freeze)
-					pChr->SetScenarioMovementDisabled(true);
-				if(!m_Invulnerable.empty())
-					Bot.GetMobInfo().m_Invulnerable = (m_Invulnerable == "true");
-				if(m_Freeze || !m_Invulnerable.empty())
-					m_vFrozen.push_back({Bot.GetCID(), pChr->GetPos(), OriginalInvulnerable, OriginalMovementDisabled});
-			});
-		}
+		// the attacking mobs are the only ones this component may pin down; the freeze
+		// itself is applied per round by BeginRound, the shield lasts the whole component
+		RegisterMobs();
 
 		BeginRound();
 	}
@@ -642,6 +771,13 @@ private:
 		const int Damage = std::max(0, EvalNumberField(m_Damage));
 		if(m_Effect == "hammer")
 			GS()->CreateHammerHit(Center.Pos);
+		else if(m_Effect == "blast")
+		{
+			// Detonations walk the shape perimeter instead of piling up in its center.
+			const float BlastRadius = std::max(30.f, ShapeExtent() * 0.8f);
+			const int Count = std::clamp(round_to_int(2.f * pi * BlastRadius / 90.f), 6, 20);
+			GS()->CreateCircleExplosion(Count, BlastRadius, Center.Pos, -1, WEAPON_WORLD, 0);
+		}
 		else
 			GS()->CreateExplosion(Center.Pos, -1, WEAPON_WORLD, 0);
 
@@ -680,6 +816,9 @@ private:
 		m_vStrikeCenters.clear();
 
 		// put every pinned mob back: movement, damage and its original shield
+		if(Server())
+			RegisterMobs();
+		m_FreezeApplied = false;
 		if(m_vFrozen.empty() || !Server())
 			return;
 		Scenario()->ForEachTagged(m_Tag, [&](CPlayerBot& Bot)
