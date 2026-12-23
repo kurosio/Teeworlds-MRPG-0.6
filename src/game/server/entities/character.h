@@ -143,6 +143,7 @@ public:
 	void SetVelocity(vec2 NewVelocity) override;
 	void AddVelocity(vec2 Addition);
 	void ApplyMoveRestrictions();
+	void SetScenarioMovementDisabled(bool MovementDisabled);
 	void SetScenarioRestrictions(bool MovementDisabled, bool IncomingDamageDisabled, bool OutgoingDamageDisabled);
 	void SetAttackSpeedReloadTimer(int Weapon, float WeaponDelayFactor = 1.0f);
 
