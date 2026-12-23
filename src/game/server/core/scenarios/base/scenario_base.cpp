@@ -13,6 +13,9 @@
 
 namespace
 {
+	//! Maximum nested phase-subroutine calls; protects the server from runaway call stacks.
+	constexpr size_t MAX_PHASE_CALL_DEPTH = 32;
+
 	//! Guard for the timing helpers: a broken tick speed must not turn into a division by zero.
 	int GetSafeInterval(int TickSpeed, int Rate)
 	{
@@ -917,8 +920,23 @@ void ScenarioBase::AdvanceStep(std::optional<StepId> Target)
 	// successor instead of continuing in order.
 	if(!pStep->GetCallStepId().empty() && m_mSteps.contains(pStep->GetCallStepId()))
 	{
+		// Phase calls are a stack of active subroutines, not ordinary graph edges.
+		// A recursive call re-enters a step that is already on that stack and can
+		// grow the return stack forever without making progress. Reject that cycle
+		// at runtime as a last line of defence (the editor also validates the graph).
+		const StepId& CalledStepId = pStep->GetCallStepId();
+		if(std::ranges::any_of(m_vPhaseReturnStack, [&](const StepId& ReturnStep)
+			{ return ReturnStep == CalledStepId; }) ||
+			CalledStepId == pStep->GetID() || m_vPhaseReturnStack.size() >= MAX_PHASE_CALL_DEPTH)
+		{
+			dbg_msg("scenario", "scenario %d rejected recursive or excessively deep phase call: '%s' -> '%s' (depth %zu)",
+				m_ScenarioID, pStep->GetID().c_str(), CalledStepId.c_str(), m_vPhaseReturnStack.size());
+			Stop();
+			return;
+		}
+
 		m_vPhaseReturnStack.push_back(NextStepId.value_or(END_SCENARIO_STEP_ID));
-		m_CurrentStepId = pStep->GetCallStepId();
+		m_CurrentStepId = CalledStepId;
 		if(ScenarioStep* pNextStep = GetCurrentStep())
 		{
 			pNextStep->SetPhaseBody(true);
