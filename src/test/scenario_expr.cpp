@@ -3,6 +3,7 @@
 #include <game/server/core/scenarios/base/scenario_expr.h>
 #include <teeother/tools/nlohmann_json.h>
 
+#include <algorithm>
 #include <fstream>
 
 namespace
@@ -97,5 +98,25 @@ TEST(ScenarioExpr, TaggedGroups)
 		std::string Error;
 		EXPECT_FALSE(CScenarioExpr::Parse(pBad, &Error)) << pBad;
 		EXPECT_NE(Error.find(" at "), std::string::npos) << pBad;
+	}
+}
+
+
+TEST(ScenarioExpr, DefeatMobsTargetAndSurvivalDurationFormulas)
+{
+	const auto Eval = [](const char* pFormula, int Players)
+	{
+		std::string Error;
+		const auto Expr = CScenarioExpr::Parse(pFormula, &Error);
+		EXPECT_TRUE(Expr) << pFormula << ": " << Error;
+		const auto Case = nlohmann::json{{"names", {{"players", Players}}}};
+		ExprContext Context(Case);
+		return Expr ? Expr->Eval(Context) : -1;
+	};
+
+	for(int Players = 1; Players <= 8; ++Players)
+	{
+		EXPECT_EQ(Eval("min(16, 10 + 2 * players)", Players), std::min(16, 10 + 2 * Players));
+		EXPECT_EQ(Eval("max(20, 30 - 2 * players)", Players), std::max(20, 30 - 2 * Players));
 	}
 }
