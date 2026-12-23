@@ -293,6 +293,7 @@ json AnalyzeRecipeGraph(const json& Snapshot, const std::map<int, std::vector<st
 	std::map<int, int> State;
 	std::vector<int> Stack;
 	std::set<std::string> Cycles;
+	bool DepthLimitHit = false;
 	std::function<void(int)> Visit = [&](int ItemID)
 	{
 		if(State[ItemID] == 2)
@@ -307,6 +308,11 @@ json AnalyzeRecipeGraph(const json& Snapshot, const std::map<int, std::vector<st
 			Cycles.insert(Cycle);
 			return;
 		}
+		if(Stack.size() >= 2048)
+		{
+			DepthLimitHit = true;
+			return;
+		}
 		State[ItemID] = 1;
 		Stack.push_back(ItemID);
 		for(const int IngredientID : Edges[ItemID])
@@ -319,6 +325,8 @@ json AnalyzeRecipeGraph(const json& Snapshot, const std::map<int, std::vector<st
 
 	for(const auto& Cycle : Cycles)
 		Issues.push_back(Error("recipe_cycle", "Craft dependency cycle: " + Cycle, "recipes"));
+	if(DepthLimitHit)
+		Issues.push_back(Error("recipe_graph_depth_limit", "Recipe dependency depth exceeds the 2,048-level safety limit; deeper paths were not traversed.", "recipes"));
 
 	for(const auto& [OutputID, Ingredients] : Edges)
 	{
@@ -902,6 +910,14 @@ json Simulate(const json& Snapshot)
 	};
 
 	Report["recipe_issues"] = AnalyzeRecipeGraph(Snapshot, Sources);
+	for(const auto& Issue : Report["recipe_issues"])
+	{
+		const std::string Code = String(Issue, "code");
+		if(Code == "unreachable_recipe_ingredient")
+			Warnings.push_back(Issue);
+		else
+			Errors.push_back(Issue);
+	}
 	Report["trade_analysis"] = AnalyzeTradeEconomy(Snapshot);
 	for(const auto& Shop : Array(Snapshot, "shops"))
 	{
