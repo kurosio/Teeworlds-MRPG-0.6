@@ -102,13 +102,22 @@ bool CCharacterBotAI::TakeDamage(vec2 Force, int Dmg, int From, int Weapon, int 
 	if (!pFrom || !IsAllowedPVP(From))
 		return false;
 
+	// Resolve eidolon damage to its owner; never credit autonomous bots.
+	if (pFrom->IsBot())
+	{
+		const auto* pFromBot = dynamic_cast<CPlayerBot*>(pFrom);
+		if (!pFromBot || pFromBot->GetBotType() != TYPE_BOT_EIDOLON)
+			return false;
+
+		const auto* pOwner = pFromBot->GetEidolonOwner();
+		if (!pOwner || pOwner->IsBot() || !pOwner->GetCharacter())
+			return false;
+
+		From = pOwner->GetCID();
+	}
+
 	const int HealthBefore = m_Health;
 	CCharacter::TakeDamage(Force, Dmg, From, Weapon);
-
-	if (const auto* pFromBot = dynamic_cast<CPlayerBot*>(pFrom); pFromBot && pFromBot->GetBotType() == TYPE_BOT_EIDOLON)
-	{
-		From = pFromBot->GetEidolonOwner()->GetCID();
-	}
 
 	const int AppliedDamage = maximum(0, HealthBefore - m_Health);
 	if (AppliedDamage > 0)
