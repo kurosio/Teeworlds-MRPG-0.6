@@ -1,0 +1,248 @@
+{
+  "scenario_mode": "world",
+  "editor_data": {
+    "groups": [],
+    "ungrouped_steps": []
+  },
+  "steps": [],
+  "on_use": {
+    "scenario_mode": "world",
+    "editor_data": {
+      "groups": [],
+      "ungrouped_steps": [
+        "start",
+        "hunt",
+        "piglets",
+        "rage",
+        "victory",
+        "escaped"
+      ]
+    },
+    "steps": [
+      {
+        "id": "start",
+        "components": [
+          {
+            "type": "group_set_flags",
+            "disable_group_damage": false,
+            "disable_group_collision": false,
+            "disable_group_hooking": false,
+            "disable_group_pvp": true
+          },
+          {
+            "type": "group_set_spawn",
+            "enable_spawn": true,
+            "position": {
+              "x": 17461,
+              "y": 4332
+            }
+          },
+          {
+            "type": "group_set_lives",
+            "action": "set",
+            "value": 5
+          },
+          {
+            "type": "teleport",
+            "position": {
+              "x": 17461,
+              "y": 4332
+            }
+          },
+          {
+            "type": "message",
+            "mode": "full",
+            "text": "The herd is trampling the fields. Something very big is coming!"
+          },
+          {
+            "type": "wait",
+            "duration": 6
+          }
+        ]
+      },
+      {
+        "id": "hunt",
+        "timeout": 180,
+        "timeout_step_id": "escaped",
+        "components": [
+          {
+            "type": "spawn_mobs",
+            "tag": "pig",
+            "keep": "scenario",
+            "position": {
+              "x": 17532,
+              "y": 4380
+            },
+            "radius": 800,
+            "mobs": [
+              {
+                "bot_id": 1060,
+                "level": 10,
+                "power": 1000,
+                "count": 1,
+                "boss": true
+              }
+            ]
+          },
+          {
+            "type": "message",
+            "mode": "full",
+            "text": "Big Pig is here! When it takes aim, get out of the marked path."
+          },
+          {
+            "type": "mob_attack",
+            "tag": "pig",
+            "strikes": 0,
+            "shape": "line",
+            "anchor": "mob",
+            "direction": "target",
+            "length": 450,
+            "width": 90,
+            "target_range": 600,
+            "prepare": 2,
+            "interval": 5,
+            "damage": "8 + avg_level / 4",
+            "effect": "hammer"
+          },
+          {
+            "type": "mob_condition",
+            "tag": "pig",
+            "hp_below_percent": 66,
+            "pass_step_id": "piglets"
+          }
+        ]
+      },
+      {
+        "id": "piglets",
+        "timeout": 90,
+        "timeout_step_id": "rage",
+        "components": [
+          {
+            "type": "mob_control",
+            "tag": "pig",
+            "invulnerable": true
+          },
+          {
+            "type": "spawn_mobs",
+            "tag": "piglets",
+            "position": {
+              "x": 17532,
+              "y": 4380
+            },
+            "radius": 800,
+            "mobs": [
+              {
+                "bot_id": 55,
+                "level": 10,
+                "power": 100,
+                "count": "min(2 + players, 6)"
+              }
+            ]
+          },
+          {
+            "type": "message",
+            "mode": "full",
+            "text": "Big Pig squeals for help and cannot be hurt. Chase down the piglets!"
+          },
+          {
+            "type": "mob_attack",
+            "tag": "pig",
+            "strikes": 0,
+            "shape": "circle",
+            "anchor": "player",
+            "radius": 80,
+            "prepare": 2,
+            "interval": 6,
+            "damage": "4 + avg_level / 6",
+            "effect": "explosion"
+          },
+          {
+            "type": "mob_condition",
+            "tag": "piglets",
+            "all_dead": true,
+            "pass_step_id": "rage"
+          }
+        ]
+      },
+      {
+        "id": "rage",
+        "timeout": 180,
+        "timeout_step_id": "escaped",
+        "components": [
+          {
+            "type": "mob_control",
+            "tag": "pig",
+            "invulnerable": false
+          },
+          {
+            "type": "message",
+            "mode": "full",
+            "text": "Big Pig is furious! Stay close to it or get far away when the ground shakes."
+          },
+          {
+            "type": "mob_attack",
+            "tag": "pig",
+            "strikes": 0,
+            "shape": "line",
+            "anchor": "mob",
+            "direction": "target",
+            "length": 550,
+            "width": 110,
+            "target_range": 700,
+            "prepare": 2,
+            "interval": 4,
+            "damage": "10 + avg_level / 4",
+            "effect": "hammer"
+          },
+          {
+            "type": "mob_attack",
+            "tag": "pig",
+            "strikes": 0,
+            "shape": "ring",
+            "anchor": "mob",
+            "radius": 320,
+            "inner_radius": 130,
+            "prepare": 3,
+            "interval": 7,
+            "damage": "8 + avg_level / 4",
+            "effect": "blast"
+          },
+          {
+            "type": "mob_condition",
+            "tag": "pig",
+            "all_dead": true,
+            "pass_step_id": "victory"
+          }
+        ]
+      },
+      {
+        "id": "victory",
+        "components": [
+          {
+            "type": "message",
+            "mode": "full",
+            "text": "Big Pig is down. The fields are safe again!"
+          },
+          {
+            "type": "scenario_complete",
+            "successful": true
+          }
+        ]
+      },
+      {
+        "id": "escaped",
+        "components": [
+          {
+            "type": "message",
+            "mode": "full",
+            "text": "Big Pig broke through the fence and escaped."
+          },
+          {
+            "type": "scenario_complete",
+            "successful": false
+          }
+        ]
+      }
+    ]
+  }
+}
