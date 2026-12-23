@@ -106,7 +106,7 @@ inline size_t CountUtf8Characters(std::string_view Text)
 inline void PadLastVisibleLineToWidth(std::string &Text, size_t TargetCharacters)
 {
 	size_t LastLineEnd = Text.size();
-	while(LastLineEnd > 0 && Text[LastLineEnd - 1] == '\\n')
+	while(LastLineEnd > 0 && Text[LastLineEnd - 1] == '\n')
 		--LastLineEnd;
 
 	if(LastLineEnd == 0)
@@ -115,7 +115,7 @@ inline void PadLastVisibleLineToWidth(std::string &Text, size_t TargetCharacters
 		return;
 	}
 
-	const size_t Newline = Text.rfind('\\n', LastLineEnd - 1);
+	const size_t Newline = Text.rfind('\n', LastLineEnd - 1);
 	const size_t LastLineStart = Newline == std::string::npos ? 0 : Newline + 1;
 	const size_t CurrentCharacters = CountUtf8Characters(
 		std::string_view(Text).substr(LastLineStart, LastLineEnd - LastLineStart));
@@ -125,7 +125,7 @@ inline void PadLastVisibleLineToWidth(std::string &Text, size_t TargetCharacters
 
 inline size_t CountLineBreaks(std::string_view Text)
 {
-	return static_cast<size_t>(std::count(Text.begin(), Text.end(), '\\n'));
+	return static_cast<size_t>(std::count(Text.begin(), Text.end(), '\n'));
 }
 
 // Reserve the vertical line budget for the complete broadcast, including lines
