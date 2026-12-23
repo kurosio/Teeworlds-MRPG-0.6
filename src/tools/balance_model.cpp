@@ -169,6 +169,43 @@ namespace
 		};
 	}
 
+	json SimulateScenarioMobRewards(const json& Input)
+	{
+		const int BasePower = IntOr(Input, "base_power", 1);
+		if(BasePower < 1)
+			throw std::runtime_error("scenario mob base_power must be positive.");
+
+		const bool IsGroup = Input.value("is_group", false);
+		const auto BudgetIt = Input.find("player_stat_budgets");
+		if(BudgetIt == Input.end() || !BudgetIt->is_array())
+			throw std::runtime_error("scenario mob player_stat_budgets must be an array.");
+
+		std::vector<int64_t> Budgets;
+		Budgets.reserve(BudgetIt->size());
+		for(const auto& Value : *BudgetIt)
+		{
+			if(!Value.is_number_integer() && !Value.is_number_unsigned())
+				throw std::runtime_error("Each scenario player stat budget must be an integer.");
+			const int64_t Budget = Value.get<int64_t>();
+			if(Budget < 0)
+				throw std::runtime_error("Scenario player stat budgets cannot be negative.");
+			Budgets.push_back(Budget);
+		}
+
+		const int ScaledPower = BalanceMath::CalculateScenarioMobPower(Budgets, BasePower, IsGroup);
+		json RewardInput = Input;
+		RewardInput["mob_power"] = ScaledPower;
+		auto Result = SimulateMobRewards(RewardInput);
+		Result["base_power"] = BasePower;
+		Result["scaled_power"] = ScaledPower;
+		Result["is_group"] = IsGroup;
+		Result["player_count"] = Budgets.size();
+		Result["spawn_count"] = std::clamp(IntOr(Input, "spawn_count", 1), 1, 100000);
+		Result["source_owner"] = IdOr(Input, "source_owner", "unknown");
+		Result["confidence"] = "verified_scenario_power_and_mob_reward_formulas; player_budget_and_profile_values_are_supplied_inputs";
+		return Result;
+	}
+
 	json SimulateProgression(const json& Input)
 	{
 		const int StartLevel = IntOr(Input, "current_level", 1);
@@ -272,6 +309,15 @@ int main()
 			Output["scenario_mob_power"] = json::array();
 			for(const auto& Scenario : *It)
 				Output["scenario_mob_power"].push_back(SimulateScenarioPower(Scenario));
+		}
+
+		if(const auto It = Input.find("scenario_mobs"); It != Input.end())
+		{
+			if(!It->is_array())
+				throw std::runtime_error("scenario_mobs must be an array.");
+			Output["scenario_mob_rewards"] = json::array();
+			for(const auto& ScenarioMob : *It)
+				Output["scenario_mob_rewards"].push_back(SimulateScenarioMobRewards(ScenarioMob));
 		}
 
 		if(const auto It = Input.find("experience_targets"); It != Input.end())
