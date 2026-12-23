@@ -7,12 +7,17 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <functional>
+#include <map>
 #include <optional>
 #include <random>
 #include <utility>
 
 namespace
 {
+	//! Maximum nested phase-subroutine calls; protects the server from runaway call stacks.
+	constexpr size_t MAX_PHASE_CALL_DEPTH = 32;
+
 	//! Guard for the timing helpers: a broken tick speed must not turn into a division by zero.
 	int GetSafeInterval(int TickSpeed, int Rate)
 	{
@@ -359,6 +364,43 @@ void ScenarioBase::SetupFromBlueprint(const nlohmann::json& Blueprint)
 		{
 			m_InvalidBlueprint = true;
 			dbg_msg("scenario", "scenario %d has invalid step fields at index %zu: %s", m_ScenarioID, Index, e.what());
+		}
+	}
+
+	// call_step_id is a subroutine edge, not an ordinary branch. Reject recursive
+	// call graphs before any component OnStart side effects can run. Ordinary scenario
+	// loops remain valid because only the explicit call_step_id edges are traversed.
+	std::map<StepId, uint8_t, std::less<>> CallVisitState;
+	std::function<bool(const StepId&)> HasRecursivePhaseCall = [&](const StepId& StepID)
+	{
+		auto& State = CallVisitState[StepID];
+		if(State == 1)
+			return true;
+		if(State == 2)
+			return false;
+
+		State = 1;
+		const auto It = m_mSteps.find(StepID);
+		if(It != m_mSteps.end())
+		{
+			const auto& CalledStepID = It->second.GetCallStepId();
+			if(!CalledStepID.empty() && m_mSteps.contains(CalledStepID) && HasRecursivePhaseCall(CalledStepID))
+			{
+				dbg_msg("scenario", "scenario %d has a recursive phase call at step '%s' -> '%s'",
+					m_ScenarioID, StepID.c_str(), CalledStepID.c_str());
+				return true;
+			}
+		}
+		State = 2;
+		return false;
+	};
+	for(const auto& [StepID, Step] : m_mSteps)
+	{
+		(void)Step;
+		if(HasRecursivePhaseCall(StepID))
+		{
+			m_InvalidBlueprint = true;
+			break;
 		}
 	}
 
@@ -917,8 +959,19 @@ void ScenarioBase::AdvanceStep(std::optional<StepId> Target)
 	// successor instead of continuing in order.
 	if(!pStep->GetCallStepId().empty() && m_mSteps.contains(pStep->GetCallStepId()))
 	{
+		// Keep nested phase calls bounded as a final runtime safeguard. Recursive
+		// call_step_id cycles are rejected from the explicit call graph during setup.
+		const StepId& CalledStepId = pStep->GetCallStepId();
+		if(m_vPhaseReturnStack.size() >= MAX_PHASE_CALL_DEPTH)
+		{
+			dbg_msg("scenario", "scenario %d rejected excessively deep phase call: '%s' -> '%s' (depth %zu)",
+				m_ScenarioID, pStep->GetID().c_str(), CalledStepId.c_str(), m_vPhaseReturnStack.size());
+			Stop();
+			return;
+		}
+
 		m_vPhaseReturnStack.push_back(NextStepId.value_or(END_SCENARIO_STEP_ID));
-		m_CurrentStepId = pStep->GetCallStepId();
+		m_CurrentStepId = CalledStepId;
 		if(ScenarioStep* pNextStep = GetCurrentStep())
 		{
 			pNextStep->SetPhaseBody(true);

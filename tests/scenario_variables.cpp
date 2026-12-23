@@ -556,6 +556,58 @@ int main(int argc, const char** argv)
 	}
 
 
+
+	// Phase subroutine calls must reject direct and indirect recursion, while allowing
+	// finite nested calls into distinct steps.
+	{
+		TestArena PhaseArena;
+		TestScenario Recursive(SCENEKIND_DUNGEON);
+		Recursive.Bind(&PhaseArena.m_Game, 94);
+		Recursive.SetBlueprint(nlohmann::json::parse(R"({
+			"steps":[
+				{"id":"call","call_step_id":"body","components":[{"type":"wait","duration":0}]},
+				{"id":"body","call_step_id":"body","components":[{"type":"wait","duration":0}]},
+				{"id":"after","components":[{"type":"wait","duration":100}]}
+			]
+		})"));
+		Recursive.Start();
+		assert(!Recursive.IsRunning());
+	}
+	{
+		TestArena PhaseArena;
+		TestScenario Indirect(SCENEKIND_DUNGEON);
+		Indirect.Bind(&PhaseArena.m_Game, 95);
+		Indirect.SetBlueprint(nlohmann::json::parse(R"({
+			"steps":[
+				{"id":"call_a","call_step_id":"body_a","components":[{"type":"wait","duration":0}]},
+				{"id":"body_a","call_step_id":"body_b","components":[{"type":"wait","duration":0}]},
+				{"id":"body_b","call_step_id":"body_a","components":[{"type":"wait","duration":0}]},
+				{"id":"after","components":[{"type":"wait","duration":100}]}
+			]
+		})"));
+		Indirect.Start();
+		assert(!Indirect.IsRunning());
+	}
+	{
+		TestArena PhaseArena;
+		TestScenario Nested(SCENEKIND_DUNGEON);
+		Nested.Bind(&PhaseArena.m_Game, 96);
+		Nested.SetBlueprint(nlohmann::json::parse(R"({
+			"steps":[
+				{"id":"call_a","call_step_id":"body_a","components":[{"type":"wait","duration":0}]},
+				{"id":"body_a","call_step_id":"body_b","components":[{"type":"wait","duration":0}]},
+				{"id":"body_b","components":[{"type":"wait","duration":0}]},
+				{"id":"after","components":[{"type":"wait","duration":100}]}
+			]
+		})"));
+		Nested.Start();
+		assert(Nested.IsRunning());
+		Nested.Tick();
+		assert(Nested.IsRunning());
+		assert(Nested.GetCurrentStep()->GetID() == "after");
+		Nested.Stop();
+	}
+
 	// Group policy is scenario-scoped, strict before the deadline and quorum-based afterwards.
 	{
 		TestArena PolicyArena;
