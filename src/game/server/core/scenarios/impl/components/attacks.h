@@ -155,7 +155,7 @@ public:
 		m_Interval = ParseNumberField(j, "interval", 0);
 		m_Count = j.value("count", 1);
 		m_Simultaneous = j.value("simultaneous", true);
-		m_Freeze = (m_Shape == "rect" || m_Shape == "line" || m_Shape == "cone") || j.value("freeze", false);
+		m_Freeze = IsDirectionalShape() || j.value("freeze", false);
 		m_Invulnerable = j.value("invulnerable", std::string(""));
 		m_Effect = j.value("effect", std::string("explosion"));
 	}
