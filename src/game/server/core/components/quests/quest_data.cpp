@@ -7,6 +7,7 @@
 #include <game/server/gamecontext.h>
 #include <generated/server_data.h>
 #include <game/server/core/components/guilds/guild_data.h>
+#include <base/balance_math.h>
 
 #include <algorithm>
 #include <limits>
@@ -23,11 +24,7 @@ int CQuestDescription::GetRewardLevel(int PlayerLevel) const
 CQuestDescription::CReward CQuestDescription::CalculateReward(CPlayer* pPlayer) const
 {
 	const int ExtraLevels = GetRewardLevel(pPlayer->Account()->GetLevel()) - 1;
-	const auto ApplyBonus = [](int Amount, double BonusPercent)
-	{
-		const double Scaled = Amount * (100.0 + BonusPercent) / 100.0;
-		return static_cast<int>(std::clamp(Scaled, 0.0, double(std::numeric_limits<int>::max())));
-	};
+
 
 	auto* pGuild = pPlayer->Account()->GetGuild();
 	const int QuestExperienceBonus = pGuild ? pGuild->GetProgressionLevel(GuildProgression::QuestExperience) * GUILD_PROGRESSION_PERCENT_PER_LEVEL : 0;
@@ -35,8 +32,8 @@ CQuestDescription::CReward CQuestDescription::CalculateReward(CPlayer* pPlayer) 
 
 	CReward Reward;
 	Reward.Init(
-		ApplyBonus(ApplyBonus(m_Reward.GetExperience(), double(ExtraLevels) * g_Config.m_SvQuestExperiencePercentPerLevel), QuestExperienceBonus),
-		ApplyBonus(ApplyBonus(m_Reward.GetGold(), double(ExtraLevels) * g_Config.m_SvQuestGoldPercentPerLevel), QuestGoldBonus));
+		mrpg::balance::calculate_quest_reward(m_Reward.GetExperience(), ExtraLevels, g_Config.m_SvQuestExperiencePercentPerLevel, QuestExperienceBonus),
+		mrpg::balance::calculate_quest_reward(m_Reward.GetGold(), ExtraLevels, g_Config.m_SvQuestGoldPercentPerLevel, QuestGoldBonus));
 	return Reward;
 }
 
