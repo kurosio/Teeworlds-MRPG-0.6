@@ -88,9 +88,44 @@ inline std::string WrapAppend(std::string_view Text, size_t MaxCharactersPerLine
 	return Result;
 }
 
+inline size_t CountUtf8Characters(std::string_view Text)
+{
+	size_t Characters = 0;
+	for(size_t Position = 0; Position < Text.size();)
+	{
+		Position += Utf8SequenceLength(Text, Position);
+		++Characters;
+	}
+	return Characters;
+}
+
+// Recreate the width anchor historically provided by "%-200s". The client
+// centers the full broadcast block using its widest line; padding the last
+// visible append line keeps every stats line anchored at the same left edge.
+// The spaces are trailing and invisible, and do not add another display line.
+inline void PadLastVisibleLineToWidth(std::string &Text, size_t TargetCharacters)
+{
+	size_t LastLineEnd = Text.size();
+	while(LastLineEnd > 0 && Text[LastLineEnd - 1] == '\\n')
+		--LastLineEnd;
+
+	if(LastLineEnd == 0)
+	{
+		Text.insert(0, TargetCharacters, ' ');
+		return;
+	}
+
+	const size_t Newline = Text.rfind('\\n', LastLineEnd - 1);
+	const size_t LastLineStart = Newline == std::string::npos ? 0 : Newline + 1;
+	const size_t CurrentCharacters = CountUtf8Characters(
+		std::string_view(Text).substr(LastLineStart, LastLineEnd - LastLineStart));
+	if(CurrentCharacters < TargetCharacters)
+		Text.insert(LastLineEnd, TargetCharacters - CurrentCharacters, ' ');
+}
+
 inline size_t CountLineBreaks(std::string_view Text)
 {
-	return static_cast<size_t>(std::count(Text.begin(), Text.end(), '\n'));
+	return static_cast<size_t>(std::count(Text.begin(), Text.end(), '\\n'));
 }
 
 // Reserve the vertical line budget for the complete broadcast, including lines
