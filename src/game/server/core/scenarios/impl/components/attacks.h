@@ -113,7 +113,6 @@ class ScenarioMobAttackComponent final : public PlayerAwareComponent
 	int m_AreaIndex {};
 	int64_t m_DeadlineTick {};
 	int64_t m_AreaDeadlineTick {};
-	int64_t m_NextWarningTick {};
 	int m_IntervalTick {};
 	std::vector<FrozenMob> m_vFrozen;
 	std::vector<Center> m_vStrikeCenters;
@@ -174,10 +173,11 @@ private:
 	vec2 RotateOffset(vec2 Offset) const
 	{
 		const float Angle = m_ResolvedAngle * pi / 180.f;
-		return {
-			Offset.x * cos(Angle) - Offset.y * sin(Angle),
-			Offset.x * sin(Angle) + Offset.y * cos(Angle)
-		};
+		const float CosAngle = std::cos(Angle);
+		const float SinAngle = std::sin(Angle);
+		return vec2(
+			Offset.x * CosAngle - Offset.y * SinAngle,
+			Offset.x * SinAngle + Offset.y * CosAngle);
 	}
 
 	void ClearMarkers()
@@ -346,7 +346,6 @@ private:
 		m_vStrikeCenters = Centers();
 		const int PrepareTicks = std::max(1, round_to_int(std::max(0.f, float(EvalNumberField(m_Prepare))) * Server()->TickSpeed()));
 		m_DeadlineTick = int64_t(Server()->Tick()) + PrepareTicks;
-		m_NextWarningTick = Server()->Tick() + std::max(1, Server()->TickSpeed() / 2);
 
 		// Keep the laser outline private to the participants of this scenario.
 		m_MarkerMask = 0;
@@ -463,13 +462,8 @@ private:
 
 		if(m_Phase == PhaseWarning)
 		{
-			// the warning: one pulse of the area visual per second, at the exact strike centers
-			if(Tick >= m_NextWarningTick)
-			{
-				for(const auto& Center : m_vStrikeCenters)
-					GS()->CreateExplosion(Center.Pos, -1, WEAPON_WORLD, 0);
-				m_NextWarningTick = Tick + std::max(1, Server()->TickSpeed() / 2);
-			}
+			// The fixed danger outline and its urgent color change are the warning. Replaying
+			// an explosion before damage is resolved makes a warning look like a confirmed hit.
 			if(Tick >= m_DeadlineTick)
 			{
 				if(m_Simultaneous)
@@ -518,14 +512,26 @@ private:
 			if(!pChr || !Hits(pChr->GetPos(), Center.Pos))
 				return;
 
-			// A short outward shockwave makes a successful hit spatially clear. The vector is
-			// zeroed at the exact center only by using a deterministic upward fallback.
-			vec2 Knockback = pChr->GetPos() - Center.Pos;
+			// TakeDamage also returns false for lethal hits. Compare health instead so a death
+			// is still recognized as a confirmed hit, while immunity and zero damage are not.
+			const vec2 HitPos = pChr->GetPos();
+			const int HealthBefore = pChr->Health();
+			pChr->TakeDamage({}, Damage, Center.FromCID, WEAPON_WORLD);
+			if(pChr->Health() >= HealthBefore)
+				return;
+
+			// The per-target spark is only shown after health decreases. The area impact alone
+			// therefore represents the strike, while this additional event confirms a real hit.
+			GS()->CreateHammerHit(HitPos);
+
+			// Apply the shockwave only after confirmed damage, so blocked hits cannot push players.
+			vec2 Knockback = HitPos - Center.Pos;
 			if(length(Knockback) < 0.01f)
 				Knockback = vec2(0.f, -1.f);
 			Knockback = normalize(Knockback) * (m_Effect == "hammer" ? 11.f : 7.f);
 			Knockback.y -= 2.f;
-			pChr->TakeDamage(Knockback, Damage, Center.FromCID, WEAPON_WORLD);
+			if(pChr->IsAlive())
+				pChr->AddVelocity(Knockback);
 		});
 	}
 
