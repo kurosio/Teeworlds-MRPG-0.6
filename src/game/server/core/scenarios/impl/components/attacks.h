@@ -428,7 +428,6 @@ private:
 			std::remove_if(m_vStrikeCenters.begin(), m_vStrikeCenters.end(),
 				[](const Center& Area) { return !Area.TargetResolved; }),
 			m_vStrikeCenters.end());
-		}
 		const int PrepareTicks = std::max(1, round_to_int(std::max(0.f, float(EvalNumberField(m_Prepare))) * Server()->TickSpeed()));
 		m_DeadlineTick = int64_t(Server()->Tick()) + PrepareTicks;
 
