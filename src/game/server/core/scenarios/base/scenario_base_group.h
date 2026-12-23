@@ -20,8 +20,6 @@ protected:
 	bool OnPauseConditions() override;
 	bool OnStopConditions() override;
 	void OnScenarioEnd() override;
-	virtual void OnPlayerJoin(int ClientID) { }
-	virtual void OnPlayerLeave(int ClientID, bool scenarioEnding) { }
 
 public:
 	GroupScenarioBase() = default;

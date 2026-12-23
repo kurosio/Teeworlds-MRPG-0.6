@@ -235,8 +235,7 @@
             "x": 267,
             "y": 1594
           },
-          "type": "teleport",
-          "world_id": 0
+          "type": "teleport"
         }
       ],
       "delay": 150,

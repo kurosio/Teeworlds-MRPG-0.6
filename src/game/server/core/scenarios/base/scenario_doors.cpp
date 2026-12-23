@@ -25,11 +25,6 @@ bool ScenarioDoors::Remove(std::string_view Key)
 	return true;
 }
 
-bool ScenarioDoors::Has(std::string_view Key) const
-{
-	return m_DoorsByKey.contains(Key);
-}
-
 void ScenarioDoors::Clear()
 {
 	// the destructor of every door removes its collision tiles

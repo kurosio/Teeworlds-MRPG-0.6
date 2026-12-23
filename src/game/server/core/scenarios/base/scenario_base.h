@@ -204,7 +204,6 @@ public:
 	bool CreateDoor(const std::string& Key, vec2 Position);
 	//! Removes the door created under the key; does nothing when there is none.
 	bool RemoveDoor(std::string_view Key);
-	bool HasDoor(std::string_view Key) const { return m_Doors.Has(Key); }
 
 	/**
 	 * @brief Creates the actor of the tag, or replaces the existing one (see scenario_actors.h).
@@ -310,6 +309,10 @@ public:
 	bool IsGroupQuorumActive() const;
 	//! Checks the active-participant quorum; caller passes live participants and those who passed.
 	int GetParticipantCount() const;
+	//! Participants the group policy requires for a roster of this size: the configured
+	//! minimum and ratio, but never more than the roster itself, so a smaller group than
+	//! the configured minimum still completes when everyone present passes.
+	int GetEntireGroupRequired(int TotalParticipants) const;
 	bool IsEntireGroupSatisfied(int TotalParticipants, int ActiveParticipants, int SatisfiedParticipants) const;
 	/**
 	 * @brief Players this scenario currently drives.

@@ -291,13 +291,16 @@ void ScenarioBase::SetupFromBlueprint(const nlohmann::json& Blueprint)
 			int ResolveAfter = 0;
 			int MinParticipants = 0;
 			const auto& RatioValue = Policy["min_ratio"];
+			double MinRatio = RatioValue.is_number() ? RatioValue.get<double>() : -1.0;
+			// Authors think in percent: a value above 1 up to 100 is read as a percentage.
+			if(MinRatio > 1.0 && MinRatio <= 100.0)
+				MinRatio /= 100.0;
 			if(!ReadBoundedInteger(Policy["resolve_after"], 1, 86400, ResolveAfter) ||
 				!ReadBoundedInteger(Policy["min_participants"], 1, MAX_PLAYERS, MinParticipants) ||
-				!RatioValue.is_number() || !std::isfinite(RatioValue.get<double>()) ||
-				RatioValue.get<double>() < 0.0 || RatioValue.get<double>() > 1.0)
-				Invalid("resolve_after must be 1..86400, min_participants 1..MAX_PLAYERS and min_ratio 0..1");
+				!std::isfinite(MinRatio) || MinRatio < 0.0 || MinRatio > 1.0)
+				Invalid("resolve_after must be 1..86400, min_participants 1..MAX_PLAYERS and min_ratio 0..1 (or 0..100 as percent)");
 			else
-				m_GroupPolicy = GroupPolicy{ResolveAfter, MinParticipants, RatioValue.get<double>()};
+				m_GroupPolicy = GroupPolicy{ResolveAfter, MinParticipants, MinRatio};
 		}
 	}
 
@@ -394,6 +397,21 @@ int ScenarioBase::GetParticipantCount() const
 	return Count;
 }
 
+int ScenarioBase::GetEntireGroupRequired(int TotalParticipants) const
+{
+	if(TotalParticipants <= 0)
+		return 0;
+	if(!m_GroupPolicy)
+		return TotalParticipants;
+
+	// The denominator is the current scenario roster, not just survivors. This prevents
+	// a large group from collapsing to a one-player quorum when most members are dead.
+	// The requirement is clamped to the roster: with fewer participants than the
+	// configured minimum, everyone present is required instead of an unreachable count.
+	const int RequiredByRatio = static_cast<int>(std::ceil(TotalParticipants * m_GroupPolicy->m_MinRatio));
+	return std::clamp(std::max(m_GroupPolicy->m_MinParticipants, RequiredByRatio), 1, TotalParticipants);
+}
+
 bool ScenarioBase::IsEntireGroupSatisfied(int TotalParticipants, int ActiveParticipants, int SatisfiedParticipants) const
 {
 	if(TotalParticipants <= 0 || ActiveParticipants < 0 || ActiveParticipants > TotalParticipants ||
@@ -402,10 +420,7 @@ bool ScenarioBase::IsEntireGroupSatisfied(int TotalParticipants, int ActiveParti
 	if(!IsGroupQuorumActive())
 		return SatisfiedParticipants == TotalParticipants;
 
-	// The denominator is the current scenario roster, not just survivors. This prevents
-	// a large group from collapsing to a one-player quorum when most members are dead.
-	const int RequiredByRatio = static_cast<int>(std::ceil(TotalParticipants * m_GroupPolicy->m_MinRatio));
-	const int Required = std::max(m_GroupPolicy->m_MinParticipants, RequiredByRatio);
+	const int Required = GetEntireGroupRequired(TotalParticipants);
 	return ActiveParticipants >= Required && SatisfiedParticipants >= Required;
 }
 

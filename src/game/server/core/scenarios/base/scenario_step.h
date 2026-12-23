@@ -39,8 +39,6 @@ public:
 	const StepId& GetID() const noexcept { return m_ID; }
 	//! Text broadcast to the participants once per second while the step runs.
 	const std::string& GetMessage() const noexcept { return m_Message; }
-	size_t GetComponentCount() const noexcept { return m_vComponents.size(); }
-	StepCompletionLogic GetCompletionLogic() const noexcept { return m_CompletionLogic; }
 	bool IsSequential() const noexcept { return m_CompletionLogic == StepCompletionLogic::SEQUENTIAL; }
 
 	// --- building (before the scenario starts) ----------------------------------------

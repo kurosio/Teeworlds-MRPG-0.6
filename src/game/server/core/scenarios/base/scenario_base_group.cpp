@@ -39,19 +39,11 @@ bool GroupScenarioBase::AddParticipant(int ClientID)
 		return false;
 
 	// one lookup: insert reports whether the client was not a member yet
-	if(!m_vParticipantIDs.insert(ClientID).second)
-		return false;
-
-	OnPlayerJoin(ClientID);
-	return true;
+	return m_vParticipantIDs.insert(ClientID).second;
 }
 bool GroupScenarioBase::RemoveParticipant(int ClientID)
 {
-	if(m_vParticipantIDs.erase(ClientID) == 0)
-		return false;
-
-	OnPlayerLeave(ClientID, !IsRunning());
-	return true;
+	return m_vParticipantIDs.erase(ClientID) != 0;
 }
 
 bool GroupScenarioBase::SpendParticipantLife(int ClientID)

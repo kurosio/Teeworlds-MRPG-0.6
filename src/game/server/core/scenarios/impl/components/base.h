@@ -97,10 +97,6 @@ public:
 	template<typename P>
 	bool Any(P&& Pred) const { return CountIf(std::forward<P>(Pred)) > 0; }
 
-	//! True when no participant satisfies `Pred` (also true without participants).
-	template<typename P>
-	bool None(P&& Pred) const { return CountIf(std::forward<P>(Pred)) == 0; }
-
 	//! True when every participant satisfies `Pred` (false without participants).
 	template<typename P>
 	bool All(P&& Pred) const

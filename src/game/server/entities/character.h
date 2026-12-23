@@ -144,6 +144,8 @@ public:
 	void AddVelocity(vec2 Addition);
 	void ApplyMoveRestrictions();
 	void SetScenarioMovementDisabled(bool MovementDisabled);
+	//! Holds the character exactly at Pos: entity, core and previous positions, no velocity.
+	void PinPosition(vec2 Pos);
 	void SetScenarioRestrictions(bool MovementDisabled, bool IncomingDamageDisabled, bool OutgoingDamageDisabled);
 	void SetAttackSpeedReloadTimer(int Weapon, float WeaponDelayFactor = 1.0f);
 

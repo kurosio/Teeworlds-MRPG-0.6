@@ -1,0 +1,886 @@
+Web editor update for: group_policy percent panel (top-level group_policy
+load/save), mob_attack (ring/blast/trigger_range/inner_radius), choice,
+mob_distance, world_objective, rank_ending and actor_* component schemas,
+character_restrictions replacing moving_disable (state -> movement_disabled
+alias kept), clearer component names, Russian translations, SCENARIO_LOGIC
+catalogue, PHP validation for mob_attack/group_policy, updated samples
+(tutorial_data.json legacy fields, dynamic_boss.json group_policy example),
+compat tests. Apply from the web-tools repository root: git apply <patch>.
+diff --git a/editor-studio/SCENARIO_LOGIC.md b/editor-studio/SCENARIO_LOGIC.md
+index 646b119..621d1c2 100644
+--- a/editor-studio/SCENARIO_LOGIC.md
++++ b/editor-studio/SCENARIO_LOGIC.md
+@@ -17,7 +17,7 @@ Components use the scenario participants in every mode. Per-participant conditio
+ `entire_group`: `false` — one participant is enough, `true` — every participant. The dynamic
+ condition's participant counts are numeric comparisons; its item-count condition can also compare
+ the sum across the group. Actions
+-(`message`, `emote`, `follow_camera`, `teleport`, `moving_disable`, `restore_resources`) apply
++(`message`, `emote`, `follow_camera`, `teleport`, `character_restrictions`, `restore_resources`) apply
+ to all participants and have no switch; `teleport` additionally waits until everybody has a
+ character, so a group is not split.
+ 
+@@ -33,7 +33,7 @@ not necessarily end its step: the step completion logic, other components and st
+ | `emote` | Sets an emote and optionally sends an emoticon for participants with a character. |
+ | `follow_camera` | Locks participant cameras to a position while its execution-time counter is positive; resets the view when the component ends. A zero duration does not lock the camera. |
+ | `teleport` | Waits until all participants have characters, then teleports them to the position. |
+-| `moving_disable` | Enables or disables movement on participants with a character. |
++| `character_restrictions` | Disables movement and/or incoming/outgoing damage on participants with a character. Turn it off with the same component set to `false`. The old name `moving_disable` (with `state`) is still accepted and rewritten on load. |
+ | `restore_resources` | Restores selected health, mana and ammunition for participants with a character. |
+ | `quest_action` | Accepts or resets a quest for each participant. Accepting an already accepted quest resets it first. |
+ | `door_control` | Creates or removes a scenario-owned door by key in every scenario type. Creation uses the position; an empty key does nothing. |
+@@ -59,6 +59,14 @@ not necessarily end its step: the step completion logic, other components and st
+ | `mob_condition` | Проверяет здоровье живого моба либо гибель всей группы с тегом. |
+ | `mob_control` | Добавляет поведение, меняет неуязвимость или удаляет группу с тегом. |
+ | `activate_point` | Requires one or all participants at a point for `duration` seconds. Leaving interrupts the capture and resets its timer. |
++| `choice` | Asks participants to type an option number or label in chat (2–4 options). Stores the picked `value` into `variable` and jumps to that option's `step_id`. An option with `when` is unavailable unless the expression holds; at least one option must be unconditional. |
++| `mob_distance` | Routes by the closest distance between the tagged mobs and their target (participants by default, or another `target_tag`). `ranges` must strictly increase; routes exist for no-target and out-of-range states, plus the shared timeout outcome. |
++| `world_objective` | World goal: `escort` a moving cargo point to `destination`, `defend` a circle against mobs of `tag`, or `boss` — damage the `tag` group to `hp_target` percent (0 = defeat it). |
++| `rank_ending` | Reads `score_variable` once on entry and jumps to the `step_id` of the highest `ranks` entry whose `min_score` is met; optionally stores the winning rank index into `result_variable`. |
++| `mob_attack` | Tagged mobs telegraph an area and strike participants inside it. Shapes: `circle`, `ring` (`inner_radius`..`radius`, center safe), `cone`, `rect`, `line`. Effects: `hammer`, `explosion`, `blast` (detonations around the perimeter). Anchors: `mob`, `player`, `position`, `random`. A mob-anchored round only happens when a participant is within reach (`trigger_range`, default the shape itself) — no empty strikes into thin air; skipped rounds do not count toward `strikes`. Directional shapes (and `freeze: true`) pin the mobs only while telegraphing and striking; between rounds they fight normally. `prepare` seconds of warning, the outline turns urgent shortly before impact, then `strikes` rounds every `interval` seconds. |
++| `actor_create` | Creates or replaces a scripted actor (`bot_id`) at `position` under `tag`: optional hammer `dialog`, a lasting role (`behavior`: idle/patrol/follow), optional fight-on-top (`fight`, `fight_tag`, `radius`, `power`), optional `follow_camera`. |
++| `actor_action` | One command for an actor by `tag`: `move_to` (target point/group/player/actor, `wait` or background, `on_move_timeout`), `wait_move`, `teleport`, `look_at`, `say`, `talk` (lines every `interval` seconds), `emote`, `emoticon`, `dialog`, `hammer_dialog`, or `behavior` to replace the role. |
++| `actor_remove` | Removes the actor of `tag` without death or rewards. |
+ 
+ ## Doors
+ 
+@@ -91,6 +99,26 @@ Every component reads these fields; the form exposes group selection where the s
+   reads: `false` needs one participant, `true` needs all of them. The item and pick-up objectives
+   default to `true`, because that is what their names always meant.
+ 
++## Group policy (`group_policy`)
++
++Dungeon and world blueprints may carry one root object next to `steps` (set it in the
++editor's **Group policy** panel; it is stored as a fraction, the panel works in percent):
++
++```json
++{"group_policy": {"resolve_after": 60, "min_participants": 2, "min_ratio": 0.5},
++ "steps": [ ... ]}
++```
++
++Until `resolve_after` seconds from the start, an `entire_group` check needs **every**
++participant. Afterwards it needs `max(min_participants, ceil(roster × min_ratio))` living
++participants who pass — but never more than the current roster. A scenario written for
++3 players (`min_participants: 3`) started by 2 therefore requires both of them instead of
++an unreachable 3, and a 4-player roster at 50% requires 2 living passers, so one survivor
++cannot finish a whole-group gate alone. Participants who left the scenario (disconnect,
++world change, lost last life) leave the roster and stop counting. `min_ratio` above 1 up
++to 100 is read as a percent (`50` = `0.5`) for hand-written blueprints. Without a
++`group_policy`, `entire_group` always means everyone.
++
+ ## Outcome links
+ 
+ For item_condition, condition_movement and dynamic_condition, a matching pass_step_id or
+@@ -133,6 +161,7 @@ steps:
+ | -------- | ----------------- | ---- |
+ | `universal_door_control`, `dungeon_door_control` | `door_control` | one door for every scenario type |
+ | `universal_condition_item` | `item_condition` | every participant unless `entire_group` is false |
++| `moving_disable` | `character_restrictions` | `state` becomes `movement_disabled` |
+ | `universal_pick_item_task` | `pick_item_task` | same |
+ | `universal_shootmarkers` | `shootmarkers` | same |
+ | `world_complete` | `scenario_complete` | the completion of every scenario type |
+diff --git a/editor-studio/api/scenario-files.php b/editor-studio/api/scenario-files.php
+index 392dafb..0153072 100644
+--- a/editor-studio/api/scenario-files.php
++++ b/editor-studio/api/scenario-files.php
+@@ -320,7 +320,7 @@ function scenario_known_component_types(): array
+         'dynamic_condition',
+         'condition_movement',
+         'teleport',
+-        'moving_disable',
++        'character_restrictions',
+         'emote',
+         'quest_action',
+         'defeat_mobs',
+@@ -331,6 +331,14 @@ function scenario_known_component_types(): array
+         'shootmarkers',
+         'scenario_complete',
+         'activate_point',
++        'mob_attack',
++        'choice',
++        'mob_distance',
++        'world_objective',
++        'rank_ending',
++        'actor_create',
++        'actor_action',
++        'actor_remove',
+         // group_: the group form only
+         'group_set_flags',
+         'group_set_lives',
+@@ -361,6 +369,7 @@ function scenario_component_aliases(): array
+         'set_group_lives' => 'group_set_lives',
+         'world_group_lives' => 'group_set_lives',
+         'set_group_spawn' => 'group_set_spawn',
++        'moving_disable' => 'character_restrictions',
+         'quest_condition' => 'dynamic_condition',
+         // older editor names
+         'check_has_item' => 'item_condition',
+@@ -770,6 +779,28 @@ function scenario_validate_content(
+                         if ($cType === 'random_variable' && ($comp['minimum'] ?? 0) > ($comp['maximum'] ?? 0)) {
+                             $errors[] = ['code'=>'out_of_range', 'field'=>"{$cPath}.maximum", 'message'=>'Максимум меньше минимума.'];
+                         }
++                        if ($cType === 'mob_attack') {
++                            $shape = $comp['shape'] ?? 'circle';
++                            if (!in_array($shape, ['circle', 'ring', 'rect', 'line', 'cone'], true)) {
++                                $errors[] = ['code' => 'invalid_enum_value', 'field' => "{$cPath}.shape", 'message' => 'Форма атаки: circle, ring, rect, line или cone.'];
++                            }
++                            $anchor = $comp['anchor'] ?? 'mob';
++                            if (!in_array($anchor, ['mob', 'player', 'position', 'random'], true)) {
++                                $errors[] = ['code' => 'invalid_enum_value', 'field' => "{$cPath}.anchor", 'message' => 'Центр атаки: mob, player, position или random.'];
++                            }
++                            $effect = $comp['effect'] ?? 'explosion';
++                            if (!in_array($effect, ['hammer', 'explosion', 'blast'], true)) {
++                                $errors[] = ['code' => 'invalid_enum_value', 'field' => "{$cPath}.effect", 'message' => 'Эффект атаки: hammer, explosion или blast.'];
++                            }
++                            if (($comp['tag'] ?? '') === '') {
++                                $errors[] = ['code' => 'missing_required_field', 'field' => "{$cPath}.tag", 'message' => 'Атаке мобов нужен тег группы (tag).'];
++                            }
++                            $attackRadius = $comp['radius'] ?? null;
++                            if ($anchor === 'mob' && $shape === 'circle' && is_int($attackRadius) && $attackRadius > 0 && $attackRadius < 60) {
++                                $warnings[] = ['code' => 'attack_too_small', 'field' => "{$cPath}.radius",
++                                    'message' => 'Очень маленький радиус атаки от моба: удар будет срабатывать только вплотную. Сервер не создаст раунд без участника в радиусе.'];
++                            }
++                        }
+                         foreach (['variable', 'source_variable', 'execution_time_variable', 'route_variable', 'route_source'] as $key) {
+                             if (in_array($key, ['variable', 'source_variable'], true) && !$writesVariable) continue;
+                             $required = ($key === 'variable' && $writesVariable) ||
+@@ -896,10 +927,32 @@ function scenario_validate_content(
+         }
+     }
+ 
++    // group_policy: ровно resolve_after/min_participants/min_ratio; min_ratio — доля 0..1
++    // либо процент 0..100 (сервер сам делит процент на 100).
++    $validateGroupPolicy = static function (array $block, string $prefix) use (&$errors): void {
++        if (!isset($block['group_policy'])) {
++            return;
++        }
++        $policy = $block['group_policy'];
++        $field = "{$prefix}.group_policy";
++        $valid = is_array($policy) && !array_is_list($policy) && count($policy) === 3
++            && isset($policy['resolve_after'], $policy['min_participants'], $policy['min_ratio'])
++            && is_int($policy['resolve_after']) && $policy['resolve_after'] >= 1 && $policy['resolve_after'] <= 86400
++            && is_int($policy['min_participants']) && $policy['min_participants'] >= 1 && $policy['min_participants'] <= 64
++            && (is_int($policy['min_ratio']) || is_float($policy['min_ratio']))
++            && $policy['min_ratio'] >= 0 && $policy['min_ratio'] <= 100;
++        if (!$valid) {
++            $errors[] = ['code' => 'invalid_group_policy', 'field' => $field,
++                'message' => 'group_policy: resolve_after 1..86400, min_participants 1..64, min_ratio 0..1 (или 0..100 — проценты).'];
++        }
++    };
++    $validateGroupPolicy($content, 'content');
++
+     foreach ($content as $eventKey => $eventVal) {
+         if (!is_string($eventKey) || !str_starts_with($eventKey, 'on_') || !is_array($eventVal)) {
+             continue;
+         }
++        $validateGroupPolicy($eventVal, "content.{$eventKey}");
+         if (isset($eventVal['steps'])) {
+             if (!is_array($eventVal['steps'])) {
+                 $errors[] = [
+diff --git a/editor-studio/editor-core/registry.js b/editor-studio/editor-core/registry.js
+index 32e4c0b..60b2a86 100644
+--- a/editor-studio/editor-core/registry.js
++++ b/editor-studio/editor-core/registry.js
+@@ -300,7 +300,7 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+     },
+ 
+     dynamic_condition: {
+-      name: 'Universal condition',
++      name: 'Condition: players / items / quest',
+       class: 'condition',
+       icon: 'fa-solid fa-sliders',
+       desc: 'Check participant counts, item counts or quest state; wait, branch once, or time out.',
+@@ -383,13 +383,13 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+       linkTargets: ['pass_step_id', 'fail_step_id']
+     },
+     condition_movement: {
+-      name: 'Condition: Movement',
++      name: 'Wait: reach the area',
+       class: 'interactive',
+       icon: 'fa-solid fa-person-running',
+       desc: 'Wait for one or all participants to reach an area; optionally branch on success or timeout.',
+       fields: {
+         position: createField('vec2', 'Position', { x: 0, y: 0 }, { ui: { min: -99999, max: 99999, step: 0.1 } }),
+-        entire_group: createField('boolean', 'Whole group', false),
++        entire_group: createField('boolean', 'Require all participants (whole group)', false),
+         timeout: createField('number', 'Timeout in seconds (0 disables timer)', 0, { ui: { min: 0, max: 999999 } }),
+         pass_step_id: createField('text', 'Step on success', ''),
+         fail_step_id: createField('text', 'Step on failure or timeout', '')
+@@ -405,13 +405,15 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+         position: createField('vec2', 'Position', { x: 1497, y: 529 }, { ui: { min: -99999, max: 99999, step: 0.1 } })
+       }
+     },
+-	moving_disable: {
+-      name: 'Disable movement',
++	character_restrictions: {
++      name: 'Character restrictions',
+       class: 'interactive',
+       icon: 'fa-solid fa-person-walking-dashed-line-arrow-right',
+-      desc: 'Enable or disable movement for participants with a character.',
++      desc: 'Freeze movement and/or incoming/outgoing damage for participants with a character. Turn restrictions off with the same component set to false.',
+       fields: {
+-        state: createField('boolean', 'Movement disabled', true)
++        movement_disabled: createField('boolean', 'Movement disabled (freeze in place)', true),
++        incoming_damage_disabled: createField('boolean', 'Incoming damage disabled', false),
++        outgoing_damage_disabled: createField('boolean', 'Outgoing damage disabled', false)
+       }
+     },
+     emote: {
+@@ -433,7 +435,7 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+       fields: {
+         position: createField('vec2', 'Position', { x: 400, y: 3000 }, { ui: { min: -99999, max: 99999, step: 0.1 } }),
+         duration: createField('number', 'Duration (seconds)', 5, { ui: { min: 0, max: 9999 } }),
+-        entire_group: createField('boolean', 'Whole group', false),
++        entire_group: createField('boolean', 'Require all participants (whole group)', false),
+         action_text: createField('text', 'Action text', 'Main reactor overload', { ui: { placeholder: 'Action description', format: 'textarea' } })
+       }
+     },
+@@ -549,6 +551,242 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+     }
+   };
+ 
++  // A mob strike with a readable telegraph. The server refuses unknown shapes/effects and
++  // skips rounds that cannot reach any participant, so the defaults here are always playable.
++  componentSchemas.mob_attack = {
++    name: 'Mob attack', icon: 'fa-solid fa-burst', class: 'danger',
++    desc: 'Tagged mobs telegraph an area (circle, ring, rectangle, line or cone) and strike everyone still inside. Rounds without a reachable participant are skipped.',
++    category: 'mobs',
++    fields: {
++      tag: tagField(true),
++      shape: createField('text', 'Shape', 'circle', { ui: { type: 'select', options: ['circle', 'ring', 'rect', 'line', 'cone'],
++        help: 'Ring hits only between inner_radius and radius — the center is safe. Directional shapes pin the mob while telegraphing.' } }),
++      anchor: createField('text', 'Centered on', 'mob', { ui: { type: 'select', options: [
++        { value: 'mob', label: 'Each tagged mob' },
++        { value: 'player', label: 'Each participant (locked at telegraph)' },
++        { value: 'position', label: 'Fixed position' },
++        { value: 'random', label: 'Random points around position' }
++      ], help: 'Mob-centered attacks only happen when a participant is within reach (see trigger_range).' } }),
++      position: createField('vec2', 'Position', { x: 0, y: 0 }, { optional: true, ui: { min: -99999, max: 99999, step: 0.1,
++        showWhen: data => data.anchor === 'position' || data.anchor === 'random' } }),
++      offset: createField('vec2', 'Offset from center', { x: 0, y: 0 }, { optional: true, ui: { min: -99999, max: 99999, step: 0.1 } }),
++      count: createField('number', 'Areas per round', 1, { optional: true, ui: { min: 1, max: 32, showWhen: data => data.anchor === 'random' } }),
++      radius: createField('number', 'Radius (outer)', 120, { expr: true, showWhen: data => ['circle', 'ring', 'cone'].includes(data.shape), ui: { min: 0, max: 99999, help: 'For mob-centered attacks keep this big enough to actually reach a participant.' } }),
++      inner_radius: createField('number', 'Inner radius (ring, 0 = half of radius)', 0, { expr: true, optional: true, ui: { min: 0, max: 99999, showWhen: data => data.shape === 'ring' } }),
++      width: createField('number', 'Width', 200, { expr: true, showWhen: data => data.shape === 'rect', ui: { min: 0, max: 99999 } }),
++      height: createField('number', 'Height', 120, { expr: true, showWhen: data => data.shape === 'rect', ui: { min: 0, max: 99999 } }),
++      length: createField('number', 'Length', 400, { expr: true, showWhen: data => data.shape === 'line', ui: { min: 0, max: 99999 } }),
++      spread: createField('number', 'Cone spread (degrees)', 90, { expr: true, optional: true, ui: { min: 1, max: 360, showWhen: data => data.shape === 'cone' } }),
++      direction: createField('text', 'Direction', 'target', { optional: true, ui: { type: 'select', options: [
++        { value: 'target', label: 'Toward nearest participant' },
++        { value: 'angle', label: 'Fixed angle' }
++      ], showWhen: data => ['rect', 'line', 'cone'].includes(data.shape) } }),
++      angle: createField('number', 'Angle (degrees)', 0, { expr: true, optional: true, ui: { showWhen: data => data.direction === 'angle' } }),
++      target_range: createField('number', 'Target search range (0 = nearest anywhere)', 0, { expr: true, optional: true, ui: { min: 0, max: 99999, help: 'Directional strikes need a participant within this range of the center, otherwise that area is skipped.' } }),
++      trigger_range: createField('number', 'Only attack when a participant is within (0 = inside the shape)', 0, { expr: true, optional: true, ui: { min: 0, max: 99999,
++        help: 'Prevents empty strikes into thin air. For position/random anchors 0 means always strike.' } }),
++      prepare: createField('number', 'Warning time (seconds)', 2, { expr: true, ui: { min: 0, max: 9999 } }),
++      damage: createField('number', 'Damage', 10, { expr: true, ui: { min: 0, max: 999999 } }),
++      strikes: createField('number', 'Rounds (0 = until step ends)', 1, { expr: true, ui: { min: 0, max: 9999 } }),
++      interval: createField('number', 'Seconds between rounds', 1, { expr: true, ui: { min: 0, max: 9999, help: 'Also the pause while an unreachable round is retried and mobs fight freely.' } }),
++      simultaneous: createField('boolean', 'All areas strike together', true, { optional: true }),
++      freeze: createField('boolean', 'Freeze mobs while telegraphing', false, { optional: true, ui: { help: 'Automatic for rect/line/cone. Mobs are released between rounds.' } }),
++      invulnerable: createField('text', 'Shield while attacking', '', { optional: true, ui: { type: 'select', options: [
++        { value: '', label: 'Leave as is' }, { value: 'true', label: 'Enable shield' }, { value: 'false', label: 'Remove shield' }
++      ] } }),
++      effect: createField('text', 'Impact effect', 'explosion', { ui: { type: 'select', options: [
++        { value: 'explosion', label: 'Explosion at center' },
++        { value: 'hammer', label: 'Hammer hit at center' },
++        { value: 'blast', label: 'Detonations around the perimeter' }
++      ] } })
++    }
++  };
++
++  componentSchemas.choice = {
++    name: 'Choice question', icon: 'fa-solid fa-list-check', class: 'interactive',
++    desc: 'Ask participants to type an option number or label in chat. Stores the picked value into a variable and jumps to that option step.',
++    category: 'logic',
++    fields: {
++      options: createField('list', 'Options (2–4, at least one without a condition)', [], {
++        ui: { layout: 'compact', addLabel: 'Add option' },
++        itemFields: {
++          label: createField('text', 'Label players type', ''),
++          variable: createField('text', 'Store into variable', ''),
++          value: createField('number', 'Value', 0),
++          step_id: createField('text', 'Go to step', ''),
++          when: createField('text', 'Only available when (expression, empty = always)', '', { expr: 'text', allowEmpty: true, optional: true })
++        }
++      }),
++      entire_group: createField('boolean', 'Every participant must pick the same option', false),
++      hidden: createField('boolean', 'Hide the options prompt', false, { optional: true }),
++      timeout: createField('number', 'Timeout in seconds (0 disables timer)', 0, { expr: true, ui: { min: 0, max: 999999 } }),
++      fail_step_id: createField('text', 'Step on timeout', '')
++    },
++    linkTargets: ['fail_step_id']
++  };
++
++  componentSchemas.mob_distance = {
++    name: 'Mob distance branch', icon: 'fa-solid fa-ruler-horizontal', class: 'condition',
++    desc: 'Pick a step by the closest distance between the tagged mobs and their target (participants or another mob tag). Ranges must increase.',
++    category: 'mobs',
++    fields: {
++      tag: tagField(true),
++      target_mode: createField('text', 'Target', 'participants', { optional: true, ui: { type: 'select', options: [
++        { value: 'participants', label: 'Scenario participants' },
++        { value: 'mob_tag', label: 'Another mob tag' }
++      ] } }),
++      target_tag: createField('text', 'Target mob tag', '', { optional: true, ui: { showWhen: data => data.target_mode === 'mob_tag' } }),
++      ranges: createField('list', 'Distance ranges (increasing radius)', [], {
++        ui: { layout: 'compact', addLabel: 'Add range' },
++        itemFields: {
++          radius: createField('number', 'Within radius', 300, { ui: { min: 1, max: 99999 } }),
++          step_id: createField('text', 'Go to step', ''),
++          label: createField('text', 'Label shown to players', '', { optional: true })
++        }
++      }),
++      no_target_step_id: createField('text', 'Step when no target exists', '', { optional: true }),
++      out_of_range_step_id: createField('text', 'Step when target is beyond all ranges', '', { optional: true }),
++      timeout: createField('number', 'Timeout in seconds (0 disables timer)', 0, { expr: true, optional: true, ui: { min: 0, max: 999999 } }),
++      pass_step_id: createField('text', 'Step on success', '', { optional: true }),
++      fail_step_id: createField('text', 'Step on failure or timeout', '', { optional: true })
++    },
++    linkTargets: ['pass_step_id', 'fail_step_id', 'no_target_step_id', 'out_of_range_step_id']
++  };
++
++  componentSchemas.world_objective = {
++    name: 'World objective', icon: 'fa-solid fa-map-location-dot', class: 'combat',
++    desc: 'Escort a moving cargo point, defend a circle against a mob tag, or damage a boss tag to a health threshold.',
++    category: 'mobs',
++    fields: {
++      mode: createField('text', 'Mode', 'escort', { ui: { type: 'select', options: ['escort', 'defend', 'boss'] } }),
++      position: createField('vec2', 'Start position', { x: 0, y: 0 }, { ui: { min: -99999, max: 99999, step: 0.1 } }),
++      destination: createField('vec2', 'Destination', { x: 1000, y: 0 }, { optional: true, ui: { min: -99999, max: 99999, step: 0.1, showWhen: data => data.mode === 'escort' } }),
++      tag: createField('text', 'Mob tag', '', { optional: true, ui: { datalist: 'sc-mob-tags', showWhen: data => data.mode !== 'escort', help: 'Required for defend (contest) and boss modes.' } }),
++      radius: createField('number', 'Radius', 256, { expr: true, optional: true, ui: { min: 1, max: 99999, showWhen: data => data.mode !== 'boss' } }),
++      duration: createField('number', 'Duration (seconds)', 60, { expr: true, optional: true, ui: { min: 1, max: 86400, showWhen: data => data.mode !== 'boss' } }),
++      hp_target: createField('number', 'Boss health target % (0 = defeat all)', 50, { expr: true, optional: true, ui: { min: 0, max: 99, showWhen: data => data.mode === 'boss' } }),
++      entire_group: createField('boolean', 'Require all participants inside', false, { optional: true, ui: { showWhen: data => data.mode !== 'boss' } }),
++      timeout: createField('number', 'Timeout in seconds (0 disables timer)', 0, { expr: true, optional: true, ui: { min: 0, max: 999999 } }),
++      pass_step_id: createField('text', 'Step on success', '', { optional: true }),
++      fail_step_id: createField('text', 'Step on failure or timeout', '', { optional: true })
++    },
++    linkTargets: ['pass_step_id', 'fail_step_id']
++  };
++
++  componentSchemas.rank_ending = {
++    name: 'Ranked ending', icon: 'fa-solid fa-trophy', class: 'logic',
++    desc: 'Read a score variable once on entry and jump to the ending step of the highest rank whose min_score the score meets.',
++    category: 'logic',
++    fields: {
++      score_variable: createField('text', 'Score variable', 'score', { optional: true }),
++      ranks: createField('list', 'Ranks (best match wins)', [], {
++        ui: { layout: 'compact', addLabel: 'Add rank' },
++        itemFields: {
++          min_score: createField('number', 'At least score', 0),
++          step_id: createField('text', 'Go to step', ''),
++          label: createField('text', 'Rank label (for humans)', '', { optional: true })
++        }
++      }),
++      result_variable: createField('text', 'Store winning rank index into', '', { optional: true }),
++      default_step_id: createField('text', 'Step when no rank matches', '', { optional: true })
++    }
++  };
++
++  const actorDialogField = createField('list', 'Dialog lines', [], {
++    optional: true, ui: { layout: 'compact', addLabel: 'Add line' },
++    itemFields: {
++      speaker: createField('text', 'Speaker', 'actor', { ui: { type: 'select', options: [
++        { value: 'actor', label: 'Actor' }, { value: 'player', label: 'Player' }, { value: 'author', label: 'Author' }
++      ] } }),
++      tag: createField('text', 'Other actor tag', '', { optional: true, ui: { placeholder: 'Only for actor speaker', showWhen: data => data.speaker === 'actor' } }),
++      text: createField('text', 'Text', '', { ui: { format: 'textarea' } })
++    }
++  });
++  const actorBehaviorFields = {
++    behavior: createField('text', 'Role', 'idle', { optional: true, ui: { type: 'select', options: [
++      { value: 'idle', label: 'Stand' }, { value: 'patrol', label: 'Patrol points' }, { value: 'follow', label: 'Follow' }
++    ], help: 'The role lasts until another behavior (or a new actor_create) replaces it.' } }),
++    points: createField('list', 'Patrol points', [], { optional: true, ui: { layout: 'compact', addLabel: 'Add point', showWhen: data => data.behavior === 'patrol' },
++      itemFields: {
++        position: createField('vec2', 'Position', { x: 0, y: 0 }, { ui: { min: -99999, max: 99999, step: 0.1 } }),
++        wait: createField('number', 'Wait (seconds)', 0, { optional: true, ui: { min: 0, max: 9999 } })
++      } }),
++    loop: createField('boolean', 'Patrol loops (off = back and forth)', true, { optional: true, ui: { showWhen: data => data.behavior === 'patrol' } }),
++    run: createField('boolean', 'Run', false, { optional: true }),
++    target: createField('text', 'Follow target', 'group', { optional: true, ui: { type: 'select', options: ['group', 'player', 'actor'], showWhen: data => data.behavior === 'follow' } }),
++    target_tag: createField('text', 'Follow actor tag', '', { optional: true, ui: { showWhen: data => data.behavior === 'follow' && data.target === 'actor' } }),
++    distance: createField('number', 'Follow distance', 64, { optional: true, ui: { min: 24, max: 2000, showWhen: data => data.behavior === 'follow' } }),
++    catch_up: createField('number', 'Teleport-catch distance (0 = never)', 1200, { optional: true, ui: { min: 0, max: 99999, showWhen: data => data.behavior === 'follow' } }),
++    fight: createField('boolean', 'Fight scenario mobs', false, { optional: true, ui: { help: 'Works on top of any role; the actor returns to its role afterwards.' } }),
++    fight_tag: createField('text', 'Fight only this mob tag (empty = all)', '', { optional: true, ui: { datalist: 'sc-mob-tags', showWhen: data => data.fight } }),
++    radius: createField('number', 'Fight radius', 400, { optional: true, ui: { min: 64, max: 3000, showWhen: data => data.fight } }),
++    power: createField('number', 'Fight power', 1, { expr: true, optional: true, ui: { min: 0, max: 99999, showWhen: data => data.fight } })
++  };
++  const actorTagField = createField('text', 'Actor tag', '', { ui: { datalist: 'sc-actor-tags', placeholder: 'guide', help: 'Latin letters, digits and underscore. Tags are shared by actor_create/action/remove.' } });
++
++  componentSchemas.actor_create = {
++    name: 'Create actor', icon: 'fa-solid fa-person', class: 'interactive',
++    desc: 'Create (or replace) a scripted actor from a bot template at a position, with an optional role and hammer dialog.',
++    category: 'messages',
++    fields: {
++      tag: actorTagField,
++      bot_id: createDbSelect('Bot template', 0, 'mob', { ui: { placeholder: '— select a bot —' } }),
++      position: createField('vec2', 'Position', { x: 0, y: 0 }, { ui: { min: -99999, max: 99999, step: 0.1 } }),
++      follow_camera: createField('boolean', 'Participants camera follows the actor', false, { optional: true }),
++      camera_smooth: createField('boolean', 'Smooth camera switch', true, { optional: true, ui: { showWhen: data => data.follow_camera } }),
++      dialog: actorDialogField,
++      ...actorBehaviorFields
++    }
++  };
++
++  componentSchemas.actor_action = {
++    name: 'Actor action', icon: 'fa-solid fa-person-running', class: 'interactive',
++    desc: 'One command for an actor: move, teleport, look, say/talk, emote, dialog, behavior role or wait for a background move.',
++    category: 'messages',
++    fields: {
++      tag: actorTagField,
++      action: createField('text', 'Action', 'move_to', { ui: { type: 'select', options: ['move_to', 'wait_move', 'teleport', 'look_at', 'say', 'talk', 'emote', 'emoticon', 'dialog', 'hammer_dialog', 'behavior'] } }),
++      follow_camera: createField('boolean', 'Participants camera follows', false, { optional: true }),
++      camera_smooth: createField('boolean', 'Smooth camera switch', true, { optional: true, ui: { showWhen: data => data.follow_camera } }),
++      target: createField('text', 'Move/teleport target', 'point', { optional: true, ui: { type: 'select', options: ['point', 'group', 'player', 'actor'], showWhen: data => ['move_to', 'teleport', 'look_at'].includes(data.action) } }),
++      position: createField('vec2', 'Target position', { x: 0, y: 0 }, { optional: true, ui: { min: -99999, max: 99999, step: 0.1, showWhen: data => ['move_to', 'teleport', 'look_at'].includes(data.action) && data.target !== 'actor' } }),
++      target_tag: createField('text', 'Target actor tag', '', { optional: true, ui: { datalist: 'sc-actor-tags', showWhen: data => ['move_to', 'teleport', 'look_at'].includes(data.action) && data.target === 'actor' } }),
++      distance: createField('number', 'Stop distance', 64, { optional: true, ui: { min: 24, max: 2000, showWhen: data => data.action === 'move_to' } }),
++      run: createField('boolean', 'Run', false, { optional: true, ui: { showWhen: data => data.action === 'move_to' } }),
++      wait: createField('boolean', 'Wait until arrived (off = walk in background)', true, { optional: true, ui: { showWhen: data => data.action === 'move_to' } }),
++      timeout: createField('number', 'Move timeout (seconds)', 10, { expr: true, optional: true, ui: { min: 0, max: 9999, showWhen: data => data.action === 'move_to' } }),
++      on_move_timeout: createField('text', 'On move timeout', 'teleport', { optional: true, ui: { type: 'select', options: ['teleport', 'stop'], showWhen: data => data.action === 'move_to' } }),
++      text: createField('text', 'Text (say)', '', { optional: true, ui: { format: 'textarea', showWhen: data => data.action === 'say' } }),
++      lines: createField('list', 'Talk lines', [], { optional: true, ui: { layout: 'compact', addLabel: 'Add line', showWhen: data => data.action === 'talk' },
++        itemFields: {
++          tag: createField('text', 'Actor tag (empty = this actor)', '', { optional: true, ui: { datalist: 'sc-actor-tags' } }),
++          text: createField('text', 'Text', '', { ui: { format: 'textarea' } }),
++          emoticon: createField('number', 'Emoticon icon', -1, { optional: true, ui: { min: -1, max: 999 } })
++        } }),
++      interval: createField('number', 'Seconds between talk lines', 3, { optional: true, ui: { min: 1, max: 60, showWhen: data => data.action === 'talk' } }),
++      dialog: { ...actorDialogField, ui: { ...actorDialogField.ui, showWhen: data => ['dialog', 'hammer_dialog'].includes(data.action) } },
++      emote_type: createField('number', 'Emote (eyes)', 0, { optional: true, ui: { min: 0, max: 6, showWhen: data => data.action === 'emote' } }),
++      duration: createField('number', 'Emote duration (seconds)', 2, { optional: true, ui: { min: 1, max: 9999, showWhen: data => data.action === 'emote' } }),
++      emoticon_type: createField('number', 'Emoticon icon', 0, { optional: true, ui: { min: 0, max: 999, showWhen: data => data.action === 'emoticon' } }),
++      behavior: actorBehaviorFields.behavior,
++      points: actorBehaviorFields.points,
++      loop: actorBehaviorFields.loop,
++      fight: actorBehaviorFields.fight,
++      fight_tag: actorBehaviorFields.fight_tag,
++      radius: actorBehaviorFields.radius,
++      power: actorBehaviorFields.power
++    }
++  };
++
++  componentSchemas.actor_remove = {
++    name: 'Remove actor', icon: 'fa-solid fa-person-circle-xmark', class: 'interactive',
++    desc: 'Remove the actor of a tag without death or rewards.',
++    category: 'messages',
++    fields: {
++      tag: actorTagField
++    }
++  };
++
+   const componentCategories = {
+     variables: 'Variables', logic: 'Logic & conditions', mobs: 'Mobs',
+     messages: 'Messages & presentation', player: 'Player & quests',
+@@ -556,9 +794,9 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+   };
+   for (const [category, types] of Object.entries({
+     variables: ['set_variable', 'random_variable', 'branch_variable'],
+-    logic: ['branch_random', 'dynamic_condition', 'condition_movement', 'use_chat_code', 'item_condition', 'pick_item_task', 'shootmarkers'],
+-    mobs: ['defeat_mobs'], messages: ['message', 'wait', 'follow_camera', 'emote'],
+-    player: ['teleport', 'moving_disable', 'quest_action', 'restore_resources'],
++    logic: ['branch_random', 'dynamic_condition', 'condition_movement', 'use_chat_code', 'item_condition', 'pick_item_task', 'shootmarkers', 'choice', 'check', 'rank_ending'],
++    mobs: ['defeat_mobs', 'spawn_mobs', 'mob_control', 'mob_condition', 'mob_distance', 'mob_attack', 'world_objective'], messages: ['message', 'wait', 'follow_camera', 'emote', 'actor_create', 'actor_action', 'actor_remove'],
++    player: ['teleport', 'character_restrictions', 'quest_action', 'restore_resources'],
+     scenario: ['activate_point', 'door_control', 'scenario_complete'],
+     settings: ['group_set_flags', 'group_set_lives', 'group_set_spawn', 'dungeon_complete']
+   })) {
+@@ -655,6 +893,7 @@ const createDbSelect = (label, defaultValue, dbKey, { ui = {}, validate = null,
+     set_group_lives: { type: 'group_set_lives' },
+     world_group_lives: { type: 'group_set_lives' },
+     set_group_spawn: { type: 'group_set_spawn' },
++    moving_disable: { type: 'character_restrictions', rename: { state: 'movement_disabled' } },
+     quest_condition: { type: 'dynamic_condition', defaults: { condition_type: 'quest_state', step: -1, show_progress: false } },
+     // older editor names
+     check_has_item: { type: 'item_condition' },
+diff --git a/editor-studio/localization/lang_ru.js b/editor-studio/localization/lang_ru.js
+index 8264400..5ef51e9 100644
+--- a/editor-studio/localization/lang_ru.js
++++ b/editor-studio/localization/lang_ru.js
+@@ -1010,6 +1010,15 @@ window.EditorCoreLocalization.register({
+     "Forward to the next editor (Alt+Right)": "Вперёд к следующему редактору (Alt+→)",
+     "Found: {0}": "Найдено: {0}",
+     "Freeze movement": "Заморозить движение",
++    "Freeze movement and/or incoming/outgoing damage for participants with a character. Turn restrictions off with the same component set to false.": "Замораживает движение и/или входящий/исходящий урон участников с персонажем. Выключается тем же компонентом со значением false.",
++    "Tagged mobs telegraph an area (circle, ring, rectangle, line or cone) and strike everyone still inside. Rounds without a reachable participant are skipped.": "Мобы с тегом показывают зону (круг, кольцо, прямоугольник, линия или конус) и бьют всех, кто остался внутри. Раунды без достижимого участника пропускаются.",
++    "Ask participants to type an option number or label in chat. Stores the picked value into a variable and jumps to that option step.": "Просит участников написать номер или название варианта в чат. Сохраняет выбранное значение в переменную и переходит к шагу этого варианта.",
++    "Pick a step by the closest distance between the tagged mobs and their target (participants or another mob tag). Ranges must increase.": "Выбирает шаг по ближайшему расстоянию между мобами с тегом и их целью (участники или другой тег мобов). Диапазоны должны возрастать.",
++    "Escort a moving cargo point, defend a circle against a mob tag, or damage a boss tag to a health threshold.": "Эскорт движущейся точки груза, защита круга от мобов с тегом или урон боссу с тегом до порога здоровья.",
++    "Read a score variable once on entry and jump to the ending step of the highest rank whose min_score the score meets.": "Читает переменную очков один раз при входе и переходит к финальному шагу высшего ранга, чей min_score не выше очков.",
++    "Create (or replace) a scripted actor from a bot template at a position, with an optional role and hammer dialog.": "Создаёт (или заменяет) скриптового актёра из шаблона бота в точке, с необязательной ролью и молотом-диалогом.",
++    "One command for an actor: move, teleport, look, say/talk, emote, dialog, behavior role or wait for a background move.": "Одна команда для актёра: движение, телепорт, взгляд, речь, эмоция, диалог, роль поведения или ожидание фонового движения.",
++    "Remove the actor of a tag without death or rewards.": "Удаляет актёра с тегом без смерти и наград.",
+     "from <b>": "от <b>",
+     "from the previous shared guest mode. It is ignored and will be removed when settings are saved — create personal accounts instead.": "от прежнего единого гостевого режима. Оно игнорируется и будет удалено при сохранении настроек — создайте личные аккаунты вместо него.",
+     "Full message": "Полное сообщение",
+diff --git a/editor-studio/scenario-editor.html b/editor-studio/scenario-editor.html
+index 3a5efee..af1dfaf 100644
+--- a/editor-studio/scenario-editor.html
++++ b/editor-studio/scenario-editor.html
+@@ -987,6 +987,10 @@
+         <summary><i class="fa-solid fa-bolt" aria-hidden="true"></i> Triggers <span data-trigger-count hidden></span></summary>
+         <div id="sc-trigger-body"></div>
+     </details>
++    <details id="sc-group-policy-panel" class="editor-text">
++        <summary><i class="fa-solid fa-users" aria-hidden="true"></i> Group policy <span data-group-policy-count hidden></span></summary>
++        <div id="sc-group-policy-body"></div>
++    </details>
+     <section class="scenario-overview" aria-label="Scenario summary">
+         <article class="scenario-overview-card"><span class="scenario-overview-icon" aria-hidden="true"><i class="fa-solid fa-list-ol"></i></span><span class="scenario-overview-text"><span class="label">Steps</span><span class="value" id="scenario-stat-steps">0</span></span></article>
+         <article class="scenario-overview-card"><span class="scenario-overview-icon" aria-hidden="true"><i class="fa-solid fa-puzzle-piece"></i></span><span class="scenario-overview-text"><span class="label">Components</span><span class="value" id="scenario-stat-components">0</span></span></article>
+@@ -1919,6 +1923,17 @@
+                 return this.collectMobTagsByRun(scope).get(scope) || new Set();
+             }
+ 
++            scenarioActorTags(scope) {
++                const tags = new Set();
++                for (const step of this.scenarioData.steps) {
++                    if (scope !== undefined && this.getStepEventKey(step.id) !== scope) continue;
++                    for (const component of step.components || []) {
++                        if (component?.type === 'actor_create' && component.tag) tags.add(component.tag);
++                    }
++                }
++                return tags;
++            }
++
+             collectMobTagsByRun(scope) {
+                 const runs = new Map();
+                 for (const step of this.scenarioData.steps) {
+@@ -2143,6 +2158,78 @@
+                 count.textContent = total || '';
+             }
+ 
++            // group_policy is stored as a fraction (0..1); the panel edits percent.
++            // A stored value above 1 is read back as percent too (50 -> 0.5), like the server.
++            getGroupPolicy() {
++                const policy = this.scenarioData.group_policy;
++                if (!policy || typeof policy !== 'object' || Array.isArray(policy)) return null;
++                const seconds = Math.floor(Number(policy.resolve_after));
++                const minimum = Math.floor(Number(policy.min_participants));
++                let ratio = Number(policy.min_ratio);
++                if (!Number.isFinite(seconds) || !Number.isFinite(minimum) || !Number.isFinite(ratio)) return null;
++                if (ratio > 1 && ratio <= 100) ratio /= 100;
++                if (seconds < 1 || seconds > 86400 || minimum < 1 || minimum > 64 || ratio < 0 || ratio > 1) return null;
++                return { resolve_after: seconds, min_participants: minimum, min_ratio: ratio };
++            }
++
++            updateGroupPolicyCount() {
++                const count = this.groupPolicyPanel?.querySelector('[data-group-policy-count]');
++                if (!count) return;
++                count.hidden = !this.getGroupPolicy();
++                count.textContent = count.hidden ? '' : '•';
++            }
++
++            renderGroupPolicy() {
++                const body = this.groupPolicyPanel?.querySelector('#sc-group-policy-body');
++                if (!body) return;
++                const policy = this.getGroupPolicy();
++                const t = text => this.escapeHtml(this.translateText(text));
++                const number = (name, value, attrs) =>
++                    `<input class="form-input" type="number" name="${name}" value="${value}" ${attrs}>`;
++                body.innerHTML = `
++                    <label><input type="checkbox" name="enabled" ${policy ? 'checked' : ''}> ${t('Require only part of the group after the deadline')}</label>
++                    <p>${t('Until the deadline every "whole group" check needs all participants. Afterwards it needs the larger of the minimum participants and the percent of the current roster — never more than the roster itself, so a smaller group than planned still finishes when everyone present passes.')}</p>
++                    <label>${t('Deadline after start (seconds)')}
++                        ${number('resolve_after', policy ? policy.resolve_after : 60, 'min="1" max="86400" step="1"')}</label>
++                    <label>${t('Minimum participants')}
++                        ${number('min_participants', policy ? policy.min_participants : 2, 'min="1" max="64" step="1"')}</label>
++                    <label>${t('Minimum share of the roster (%)')}
++                        ${number('min_ratio_percent', policy ? Math.round(policy.min_ratio * 100) : 50, 'min="0" max="100" step="1"')}</label>`;
++            }
++
++            applyGroupPolicyForm(body) {
++                const field = name => body.querySelector(`[name="${name}"]`);
++                const enabled = field('enabled')?.checked;
++                if (!enabled) {
++                    if (this.scenarioData.group_policy !== undefined) {
++                        delete this.scenarioData.group_policy;
++                        this.dirty.markDirty();
++                    }
++                } else {
++                    const seconds = Math.min(86400, Math.max(1, Math.floor(Number(field('resolve_after')?.value) || 60)));
++                    const minimum = Math.min(64, Math.max(1, Math.floor(Number(field('min_participants')?.value) || 1)));
++                    const percent = Math.min(100, Math.max(0, Number(field('min_ratio_percent')?.value) || 0));
++                    this.scenarioData.group_policy = {
++                        resolve_after: seconds,
++                        min_participants: minimum,
++                        min_ratio: percent / 100
++                    };
++                    this.dirty.markDirty();
++                }
++                this.updateGroupPolicyCount();
++            }
++
++            setupGroupPolicy() {
++                const panel = document.getElementById('sc-group-policy-panel');
++                if (!panel) return;
++                this.groupPolicyPanel = panel;
++                this.updateGroupPolicyCount();
++                panel.addEventListener('toggle', () => { if (panel.open && panel.isConnected) this.renderGroupPolicy(); });
++                const body = panel.querySelector('#sc-group-policy-body');
++                body.addEventListener('input', () => this.applyGroupPolicyForm(body));
++                body.addEventListener('change', () => this.applyGroupPolicyForm(body));
++            }
++
+             componentFieldError(component, step, tagsByRun) {
+                 const fields = this.allComponentTypes[component.type]?.fields || {};
+                 const expressionError = EditorCore.FieldRenderer?.expressionError;
+@@ -2724,6 +2811,7 @@
+                 // Quick-settings popover wiring
+                 this.setupQuickPopover();
+                 this.setupTriggers();
++                this.setupGroupPolicy();
+ 
+                 const handleEditorEvent = (e) => {
+                     const stepCard = e.target.closest('.step-card');
+@@ -2870,7 +2958,9 @@
+                 this.editorContainer.innerHTML = '';
+                 this.renderScenarioOverview(groups, ungroupedSteps);
+                 this.updateTriggerCount();
++                this.updateGroupPolicyCount();
+                 if (this.triggerPanel?.open) this.renderTriggers();
++                if (this.groupPolicyPanel?.open) this.renderGroupPolicy();
+ 
+                 if (this.scenarioData.steps.length === 0) {
+                     this.renderEmptyState();
+@@ -4189,6 +4279,7 @@
+                 });
+                 this.bindVariablePanel(body, step);
+                 this.fillDatalist(body, 'sc-mob-tags', this.scenarioMobTags(this.getStepEventKey(step?.id)));
++                this.fillDatalist(body, 'sc-actor-tags', this.scenarioActorTags(this.getStepEventKey(step?.id)));
+                 const markerPreview = body.querySelector('[data-marker-progress]');
+                 if (markerPreview) {
+                     const updatePreview = () => {
+@@ -4533,7 +4624,7 @@
+                     : data.type === 'set_variable' ? '<p class="editor-muted-text">Runs once per visit. Enter a number or choose another variable. To build a loop, set the branches below.</p>' : '';
+                 const navHtml = navRows.length ? `<div class="sc-modal-nav">${navRows.join('')}</div>` : '';
+                 const markerPreview = data.type === 'shootmarkers' ? '<p data-marker-progress aria-live="polite"></p>' : '';
+-                return `<form class="sc-modal-form" onsubmit="return false;">${outcomes}${navHtml}${markerPreview}${help}<div class="sc-modal-fields">${fields}</div><datalist id="sc-mob-tags"></datalist>${panel}</form>`;
++                return `<form class="sc-modal-form" onsubmit="return false;">${outcomes}${navHtml}${markerPreview}${help}<div class="sc-modal-fields">${fields}</div><datalist id="sc-mob-tags"></datalist><datalist id="sc-actor-tags"></datalist>${panel}</form>`;
+             }
+ 
+             async loadScenarioList() {
+@@ -4703,6 +4794,7 @@
+                     this.scenarioData = {
+                         steps: payload.steps,
+                         ...(payload.triggers === undefined ? {} : { triggers: payload.triggers }),
++                        ...(payload.group_policy === undefined ? {} : { group_policy: payload.group_policy }),
+                         ...(Object.keys(eventTriggers).length ? { eventTriggers } : {}),
+                         editor_data: {
+                             ...(payload.editor_data || {}),
+@@ -4869,6 +4961,8 @@
+                 const basePayload = collectPayloadForGroups(baseGroups, true);
+                 if (this.scenarioData.triggers !== undefined)
+                     basePayload.triggers = EditorCore.utils.cloneData(this.scenarioData.triggers);
++                if (this.scenarioData.group_policy !== undefined)
++                    basePayload.group_policy = EditorCore.utils.cloneData(this.scenarioData.group_policy);
+ 
+                 const blueprintBlock = this.buildBlueprintBlock();
+ 
+diff --git a/editor-studio/scenarios/dynamic_boss.json b/editor-studio/scenarios/dynamic_boss.json
+index 5106c83..c392722 100644
+--- a/editor-studio/scenarios/dynamic_boss.json
++++ b/editor-studio/scenarios/dynamic_boss.json
+@@ -204,5 +204,10 @@
+       "enrage",
+       "victory"
+     ]
++  },
++  "group_policy": {
++    "resolve_after": 30,
++    "min_participants": 2,
++    "min_ratio": 0.5
+   }
+ }
+diff --git a/editor-studio/scenarios/tutorial_data.json b/editor-studio/scenarios/tutorial_data.json
+index 6c11094..507f1c5 100644
+--- a/editor-studio/scenarios/tutorial_data.json
++++ b/editor-studio/scenarios/tutorial_data.json
+@@ -207,8 +207,7 @@
+                         "x": 267,
+                         "y": 1594
+                     },
+-                    "type": "teleport",
+-                    "world_id": 0
++                    "type": "teleport"
+                 }
+             ],
+             "delay": 150,
+@@ -264,8 +263,8 @@
+                     "text": "Let's start by learning double jumps."
+                 },
+                 {
+-                    "type": "moving_disable",
+-                    "state": true
++                    "type": "character_restrictions",
++                    "movement_disabled": true
+                 },
+                 {
+                     "type": "follow_camera",
+@@ -277,8 +276,8 @@
+                     "smooth": true
+                 },
+                 {
+-                    "type": "moving_disable",
+-                    "state": false
++                    "type": "character_restrictions",
++                    "movement_disabled": false
+                 },
+                 {
+                     "type": "condition_movement",
+@@ -314,8 +313,8 @@
+                     "action": "create"
+                 },
+                 {
+-                    "type": "moving_disable",
+-                    "state": true
++                    "type": "character_restrictions",
++                    "movement_disabled": true
+                 },
+                 {
+                     "type": "follow_camera",
+@@ -327,8 +326,8 @@
+                     "smooth": true
+                 },
+                 {
+-                    "type": "moving_disable",
+-                    "state": false
++                    "type": "character_restrictions",
++                    "movement_disabled": false
+                 },
+                 {
+                     "type": "condition_movement",
+@@ -421,8 +420,8 @@
+             "id": "part_2_5",
+             "components": [
+                 {
+-                    "type": "moving_disable",
+-                    "state": true
++                    "type": "character_restrictions",
++                    "movement_disabled": true
+                 },
+                 {
+                     "type": "follow_camera",
+@@ -434,8 +433,8 @@
+                     "smooth": true
+                 },
+                 {
+-                    "type": "moving_disable",
+-                    "state": false
++                    "type": "character_restrictions",
++                    "movement_disabled": false
+                 },
+                 {
+                     "type": "condition_movement",
+@@ -618,8 +617,8 @@
+                     "text": "Take them to the house and process them by clicking the appropriate buttons in the voting menu. Click on 'Craft'."
+                 },
+                 {
+-                    "type": "moving_disable",
+-                    "state": true
++                    "type": "character_restrictions",
++                    "movement_disabled": true
+                 },
+                 {
+                     "type": "follow_camera",
+@@ -631,8 +630,8 @@
+                     "smooth": true
+                 },
+                 {
+-                    "type": "moving_disable",
+-                    "state": false
++                    "type": "character_restrictions",
++                    "movement_disabled": false
+                 },
+                 {
+                     "type": "condition_movement",
+diff --git a/editor-studio/tests/game-server-compat.test.cjs b/editor-studio/tests/game-server-compat.test.cjs
+index 678dd50..c72c2df 100644
+--- a/editor-studio/tests/game-server-compat.test.cjs
++++ b/editor-studio/tests/game-server-compat.test.cjs
+@@ -74,7 +74,7 @@ mainRepoTest('editor can represent every registered server scenario component',
+   // The server registry fills itself from these headers: the JSON `type` of a component is its
+   // `Name` constant, and no list of components is kept on the server side.
+   const dir = 'src/game/server/core/scenarios/impl/components';
+-  const names = ['actions.h', 'conditions.h', 'objectives.h']
++  const names = ['actions.h', 'conditions.h', 'objectives.h', 'attacks.h', 'actors.h']
+     .flatMap(file => [...fs.readFileSync(path.join(repo, dir, file), 'utf8')
+       .matchAll(/static constexpr std::string_view Name = "([^"]+)";/g)].map(m => m[1]));
+ 
+@@ -97,7 +97,8 @@ mainRepoTest('editor can represent every registered server scenario component',
+   // Historical prefixes remain valid in every mode.
+   for (const [type, schema] of Object.entries(componentSchemas)) {
+     for (const mode of Object.values(scenarioModeSchemas)) assert.ok(mode.componentTypes.includes(type), type);
+-    assert.doesNotMatch(type, /^universal_|^set_group_|^world_/, `${type} keeps a legacy scope prefix`);
++    // world_objective is a current server name, not a legacy scope prefix.
++    assert.doesNotMatch(type, /^universal_|^set_group_|^world_(?!objective$)/, `${type} keeps a legacy scope prefix`);
+     assert.ok(schema, type);
+   }
+ 
+@@ -221,3 +222,48 @@ mainRepoTest('scenario branch components, component defaults, completion_logic,
+   assert.deepEqual(npcOpts.map(o => o.value), [-1, 0, 1, 2]);
+   assert.match(read('editor-core/field-renderer.js'), /ui\.valueType\s*\?\s*`data-value-type=/);
+ });
++
++mainRepoTest('group policy percent, mob attack gating, freeze pinning and broadcast wrap match server C++', () => {
++  const context = { window: {} };
++  vm.runInNewContext(read('editor-core/registry.js'), context);
++  const { componentSchemas } = context.window.EditorCore.schemas;
++
++  // The old movement-only editor name becomes the server's character_restrictions.
++  const convert = (component) => {
++    context.window.EditorCore.schemas.normalizeComponent(component);
++    return plain(component);
++  };
++  assert.deepEqual(convert({ type: 'moving_disable', state: true }),
++    { type: 'character_restrictions', movement_disabled: true });
++  assert.ok(componentSchemas.character_restrictions.fields.incoming_damage_disabled);
++  assert.ok(componentSchemas.mob_attack.fields.trigger_range);
++  assert.ok(componentSchemas.mob_attack.fields.inner_radius);
++
++  // The editor stores the policy as a fraction and edits it in percent.
++  const html = read('scenario-editor.html');
++  assert.match(html, /sc-group-policy-panel/);
++  assert.match(html, /basePayload\.group_policy = EditorCore\.utils\.cloneData\(this\.scenarioData\.group_policy\)/);
++  assert.match(html, /payload\.group_policy === undefined/);
++
++  const baseCpp = fs.readFileSync(path.join(repo, 'src/game/server/core/scenarios/base/scenario_base.cpp'), 'utf8');
++  // Percent form above 1 (50 -> 0.5) and the requirement clamped to the roster.
++  assert.match(baseCpp, /if\(MinRatio > 1\.0 && MinRatio <= 100\.0\)\s*MinRatio \/= 100\.0;/);
++  assert.match(baseCpp, /std::clamp\(std::max\(m_GroupPolicy->m_MinParticipants, RequiredByRatio\), 1, TotalParticipants\)/);
++
++  const attacksH = fs.readFileSync(path.join(repo, 'src/game/server/core/scenarios/impl/components/attacks.h'), 'utf8');
++  // No empty strikes: mob-anchored rounds need a participant in reach; skipped rounds retry.
++  assert.match(attacksH, /bool HasTargetNear\(vec2 Center, float Range\) const/);
++  assert.match(attacksH, /GateByPresence = m_Anchor == "mob" \|\| TriggerRange > 0\.f/);
++  assert.match(attacksH, /m_Shape == "ring"/);
++  assert.match(attacksH, /CreateCircleExplosion\(Count, BlastRadius/);
++  // Freeze pins the core position too, and movement-disabled zeroes gravity.
++  assert.match(attacksH, /pChr->PinPosition\(Frozen\.Pos\)/);
++  const characterCpp = fs.readFileSync(path.join(repo, 'src/game/server/entities/character.cpp'), 'utf8');
++  assert.match(characterCpp, /pTuningParams->m_Gravity = 0\.0f;/);
++  assert.match(characterCpp, /void CCharacter::PinPosition\(vec2 Pos\)/);
++
++  // Broadcast appends are word-wrapped instead of one 200-char centered line.
++  const playerCpp = fs.readFileSync(path.join(repo, 'src/game/server/player.cpp'), 'utf8');
++  assert.doesNotMatch(playerCpp, /%-200s/);
++  assert.match(playerCpp, /MaxAppendLine = 72/);
++});
+diff --git a/editor-studio/tests/scenario-logic.test.cjs b/editor-studio/tests/scenario-logic.test.cjs
+index 6706457..2a7633b 100644
+--- a/editor-studio/tests/scenario-logic.test.cjs
++++ b/editor-studio/tests/scenario-logic.test.cjs
+@@ -46,7 +46,7 @@ test('one-shot branch survives serialization and server resets transient jumps o
+   assert.match(conditions, /class ItemConditionComponent final : public ConditionBranchComponent/);
+   const gate = read(serverGateBasePath);
+   assert.match(gate, /m_CheckOnce = j\.value\("check_once", false\)/);
+-  assert.match(gate, /m_CheckOnce \|\| \(!m_FailStepId.empty\(\) && !m_TimeoutSeconds\)/);
++  assert.match(gate, /m_CheckOnce \|\| \(!m_FailStepId.empty\(\) && !BranchTimeoutSeconds\(\)\)/);
+   if (gate.includes('static constexpr int64_t Deadline(')) {
+     assert.match(gate, /Deadline\(pServer->Tick\(\), pServer->TickSpeed\(\), m_TimeoutSeconds\)/);
+     assert.match(gate, /int64_t\(Tick\) \+ int64_t\(TickSpeed\) \* Seconds/);
