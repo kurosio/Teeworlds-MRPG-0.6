@@ -488,7 +488,7 @@ private:
 
 				pChr->SetPos(Frozen.Pos);
 				pChr->SetVelocity({});
-				pChr->Core()->m_Vel = {};
+				pChr->m_Core.m_Vel = {};
 				return;
 			}
 		});
@@ -507,7 +507,7 @@ private:
 				if(!pChr)
 					return;
 				const bool OriginalInvulnerable = Bot.GetMobInfo().m_Invulnerable;
-				const bool OriginalMovementDisabled = pChr->Core()->m_MovingDisabled;
+				const bool OriginalMovementDisabled = pChr->m_Core.m_MovingDisabled;
 				// Movement-only freeze: incoming damage and the mob shield remain untouched.
 				if(m_Freeze)
 					pChr->SetScenarioMovementDisabled(true);
