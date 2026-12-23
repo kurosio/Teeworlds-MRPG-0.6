@@ -22,9 +22,9 @@ class CWorldObjective
 
 	std::weak_ptr<CEntityGroup> m_Group;
 	std::vector<MovingLine> m_vMovingLines;
-	int m_BarID = -1;
-	int m_DestinationID = -1;
-	int m_ObjectiveID = -1;
+	CBaseEntity* m_pBar {};
+	CBaseEntity* m_pObjective {};
+	int64_t m_Mask {};
 
 public:
 	CWorldObjective() = default;
@@ -32,7 +32,7 @@ public:
 	CWorldObjective& operator=(const CWorldObjective&) = delete;
 	~CWorldObjective() { Reset(); }
 
-	void Setup(CGS* pGS, int Owner, int64_t Mask, vec2 Position, const vec2* pDestination, float Radius = 0.f);
+	void Setup(CGS* pGS, int Owner, int64_t Mask, vec2 Position, const vec2* pDestination, float Radius = 0.f, bool ShowProgress = true);
 	void Update(int64_t Mask, vec2 Position, float Progress);
 	void Reset();
 };

@@ -16,6 +16,7 @@
 #include <string>
 
 #include "base.h"
+#include <game/server/core/scenarios/entities/world_objective.h>
 
 /**
  * @file conditions.h
@@ -352,6 +353,7 @@ class ScenarioMovementConditionComponent final : public ConditionBranchComponent
 	static constexpr float ENTIRE_GROUP_RADIUS = 256.f;
 
 	vec2 m_Position {};
+	CWorldObjective m_Marker;
 
 	float GetZoneRadius() const
 	{
@@ -387,6 +389,12 @@ public:
 	static constexpr std::string_view Name = "condition_movement";
 
 protected:
+	void OnBranchStarted() override
+	{
+		m_Marker.Setup(GS(), Scenario()->GetObjectiveOwnerID(), Scenario()->GetClientsMask(),
+			m_Position, nullptr, GetZoneRadius(), false);
+	}
+
 	bool EvaluateCondition(const ScenarioParticipants& Participants) const override
 	{
 		const float Radius = GetZoneRadius();
@@ -406,13 +414,13 @@ private:
 		if(TickBranch(Participants))
 			return;
 
-		// the marker and the progress text are cosmetic, one update per half second is enough
-		if(Scenario()->IsHalfSecondBoundary())
-			GS()->CreateHammerHit(m_Position, Scenario()->GetClientsMask());
-
+		// The persistent circle shows the exact same radius used by EvaluateCondition().
+		m_Marker.Update(Scenario()->GetClientsMask(), m_Position, 0.f);
 		if(Scenario()->IsSecondBoundary())
 			AnnounceProgress(Participants);
 	}
+
+	void OnEndImpl() override { m_Marker.Reset(); }
 };
 
 // -------------------------------------------------------
