@@ -3,6 +3,7 @@
 #include "playerbot.h"
 
 #include <game/server/core/balance/balance.h>
+#include <base/balance_math.h>
 #include "gamecontext.h"
 
 #include "entities/character_bot.h"
@@ -242,8 +243,7 @@ int CPlayerBot::CalculateAttribute(AttributeIdentifier ID, int PowerLevel, bool 
 			Percent /= Divider;
 	}
 
-	const int SyncPercentSize = maximum(1, translate_to_percent_rest(AttributeValue + PowerLevel, Percent));
-	return SyncPercentSize;
+	return mrpg::balance::calculate_bot_attribute(AttributeValue, PowerLevel, Percent, Boss, ID == AttributeIdentifier::HP, Balance::Get().GetBotBossDownscaleDivider());
 }
 
 int CPlayerBot::GetTotalRawAttributeValue(AttributeIdentifier ID) const
