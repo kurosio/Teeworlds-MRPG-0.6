@@ -1,5 +1,7 @@
 #include "scenario_player_manager.h"
 
+#include <algorithm>
+
 void CScenarioPlayerManager::UpdateClientScenarios(int ClientID)
 {
 	auto clientIt = m_ClientScenarios.find(ClientID);
@@ -27,15 +29,10 @@ void CScenarioPlayerManager::UpdateClientScenarios(int ClientID)
 		}
 	};
 
-	const auto& IDs = clientIt->second;
-	if(IDs.size() == 1)
-		Update(*IDs.begin());
-	else
-	{
-		const std::vector<int> Snapshot(IDs.begin(), IDs.end());
-		for(int ScenarioID : Snapshot)
-			Update(ScenarioID);
-	}
+	std::vector<int> Snapshot(clientIt->second.begin(), clientIt->second.end());
+	std::ranges::sort(Snapshot);
+	for(int ScenarioID : Snapshot)
+		Update(ScenarioID);
 }
 
 void CScenarioPlayerManager::StopAll(int ClientID)
@@ -64,15 +61,12 @@ bool CScenarioPlayerManager::HasActiveScenarios(int ClientID) const noexcept
 ScenarioBase* CScenarioPlayerManager::GetActiveScenarioByPlayer(int ClientID) const
 {
 	const auto ClientIt = m_ClientScenarios.find(ClientID);
-	if(ClientIt == m_ClientScenarios.end())
+	if(ClientIt == m_ClientScenarios.end() || ClientIt->second.empty())
 		return nullptr;
-
-	for(const int ScenarioID : ClientIt->second)
-	{
-		const auto ScenarioIt = m_vScenarios.find({ ClientID, ScenarioID });
-		if(ScenarioIt != m_vScenarios.end() && ScenarioIt->second && ScenarioIt->second->IsRunning())
-			return ScenarioIt->second.get();
-	}
+	const int ScenarioID = *std::min_element(ClientIt->second.begin(), ClientIt->second.end());
+	const auto ScenarioIt = m_vScenarios.find({ ClientID, ScenarioID });
+	if(ScenarioIt != m_vScenarios.end() && ScenarioIt->second && ScenarioIt->second->IsRunning())
+		return ScenarioIt->second.get();
 
 	return nullptr;
 }

@@ -5,6 +5,7 @@
 #include <scenarios/base/scenario_base_group.h>
 
 #include <unordered_map>
+#include <limits>
 
 class CGS;
 
@@ -28,22 +29,25 @@ public:
 	template<typename T, typename... Args>
 	int RegisterScenario(int ClientID, Args&&... args) requires std::derived_from<T, GroupScenarioBase>
 	{
-		const int ScenarioID = m_NextScenarioID;
+		const int ScenarioID = m_NextScenarioID++;
 		auto pScenario = std::make_shared<T>(std::forward<Args>(args)...);
 		pScenario->Bind(m_pGS, ScenarioID);
 
-		if(ClientID > -1 && ClientID < MAX_PLAYERS && !pScenario->AddParticipant(ClientID))
+		if(ClientID != -1 && (ClientID < 0 || ClientID >= MAX_PLAYERS))
 			return -1;
-
+		if(!m_vScenarios.emplace(ScenarioID, pScenario).second)
+			return -1;
+		if(ClientID != -1 && !pScenario->AddParticipant(ClientID))
+		{
+			m_vScenarios.erase(ScenarioID);
+			return -1;
+		}
 		pScenario->Start();
 		if(!pScenario->IsRunning())
+		{
+			m_vScenarios.erase(ScenarioID);
 			return -1;
-
-		auto [it, inserted] = m_vScenarios.emplace(ScenarioID, pScenario);
-		if(!inserted)
-			return -1;
-
-		++m_NextScenarioID;
+		}
 		return ScenarioID;
 	}
 
@@ -61,16 +65,28 @@ public:
 	}
 
 	bool IsActive(int ScenarioID) const;
+	bool HasParticipant(int ClientID, int ExceptScenarioID = -1) const
+	{
+		for(const auto& [ID, pScenario] : m_vScenarios)
+			if(ID != ExceptScenarioID && pScenario && pScenario->IsParticipant(ClientID))
+				return true;
+		return false;
+	}
+
 
 	std::shared_ptr<GroupScenarioBase> GetActiveScenarioByPlayer(int ClientID) const
 	{
-		for(const auto& [id, pScenario] : m_vScenarios)
+		std::shared_ptr<GroupScenarioBase> Best;
+		int BestID = std::numeric_limits<int>::max();
+		for(const auto& [ID, pScenario] : m_vScenarios)
 		{
-			if(pScenario && pScenario->IsRunning() && pScenario->GetParticipants().contains(ClientID))
-				return pScenario;
+			if(ID < BestID && pScenario && pScenario->IsRunning() && pScenario->IsParticipant(ClientID))
+			{
+				Best = pScenario;
+				BestID = ID;
+			}
 		}
-
-		return nullptr;
+		return Best;
 	}
 };
 

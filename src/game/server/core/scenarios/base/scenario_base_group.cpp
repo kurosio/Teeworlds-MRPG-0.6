@@ -2,6 +2,8 @@
 
 #include <game/server/gamecontext.h>
 #include <game/server/player.h>
+#include <game/server/core/scenarios/managers/scenario_group_manager.h>
+#include <game/server/core/scenarios/managers/scenario_world_manager.h>
 
 #include <algorithm>
 #include <vector>
@@ -35,10 +37,15 @@ void GroupScenarioBase::OnScenarioEnd()
 }
 bool GroupScenarioBase::AddParticipant(int ClientID)
 {
-	if(ClientID < 0 || ClientID >= MAX_PLAYERS)
+	if(ClientID < 0 || ClientID >= MAX_PLAYERS || m_vParticipantIDs.contains(ClientID))
 		return false;
-
-	// one lookup: insert reports whether the client was not a member yet
+	if(GS())
+	{
+		if(GS()->ScenarioGroupManager()->HasParticipant(ClientID, GetScenarioID()))
+			return false;
+		if(GS()->ScenarioWorldManager()->GetActiveScenarioByPlayer(ClientID))
+			return false;
+	}
 	if(!m_vParticipantIDs.insert(ClientID).second)
 		return false;
 

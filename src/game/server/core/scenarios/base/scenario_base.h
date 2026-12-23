@@ -110,6 +110,16 @@ private:
 	std::vector<RewardEntry> m_vRewards {};
 	//! Set by CompleteScenario(), consumed by Tick(): the scenario ends as completed.
 	bool m_CompleteRequested {};
+	struct GroupPolicy
+	{
+		int m_MinParticipants { 1 };
+		int m_ResolveAfterSeconds {};
+		float m_MinRatio {};
+		int64_t m_ResolveAtTick {};
+		bool m_Enabled {};
+	};
+	GroupPolicy m_GroupPolicy {};
+
 
 protected:
 	// --- hooks for the scenario kinds --------------------------------------------------
@@ -336,6 +346,8 @@ public:
 	bool IsHalfSecondBoundary() const { return IsTickOf(2); }
 
 	int GetScenarioID() const noexcept { return m_ScenarioID; }
+	int RequiredGroupParticipants(int TotalParticipants) const;
+
 };
 
 #endif

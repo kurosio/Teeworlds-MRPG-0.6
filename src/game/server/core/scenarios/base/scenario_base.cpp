@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <limits>
 #include <optional>
 #include <random>
@@ -250,6 +251,65 @@ ScenarioStep& ScenarioBase::AddStep(StepId ID, std::string Message, int DelayTic
 	return it->second;
 }
 
+
+	m_GroupPolicy = {};
+	if(const auto Policy = Blueprint.find("group_policy"); Policy != Blueprint.end())
+	{
+		if(!Policy->is_object())
+		{
+			m_InvalidBlueprint = true;
+			dbg_msg("scenario", "scenario %d group_policy must be an object", m_ScenarioID);
+		}
+		else
+		{
+			try
+			{
+				const auto ReadInteger = [&Policy](const char* pKey, int Default, int Min, int Max)
+				{
+					const auto It = Policy->find(pKey);
+					if(It == Policy->end()) return Default;
+					if(It->is_number_unsigned())
+					{
+						const uint64_t Value = It->get<uint64_t>();
+						if(Value < static_cast<uint64_t>(Min) || Value > static_cast<uint64_t>(Max))
+							throw std::invalid_argument(std::string("group_policy.") + pKey + " is out of range");
+						return static_cast<int>(Value);
+					}
+					if(!It->is_number_integer())
+						throw std::invalid_argument(std::string("group_policy.") + pKey + " must be an integer");
+					const int64_t Value = It->get<int64_t>();
+					if(Value < Min || Value > Max)
+						throw std::invalid_argument(std::string("group_policy.") + pKey + " is out of range");
+					return static_cast<int>(Value);
+				};
+				static constexpr std::array<std::string_view, 3> AllowedFields = {
+					"resolve_after", "min_participants", "min_ratio"
+				};
+				for(auto It = Policy->begin(); It != Policy->end(); ++It)
+					if(std::ranges::find(AllowedFields, It.key()) == AllowedFields.end())
+						throw std::invalid_argument("group_policy contains an unknown field");
+				if(!IsGroupScenario())
+					throw std::invalid_argument("group_policy is only valid for group scenarios");
+				m_GroupPolicy.m_ResolveAfterSeconds = ReadInteger("resolve_after", 0, 1, 86400);
+				m_GroupPolicy.m_MinParticipants = ReadInteger("min_participants", 1, 1, MAX_PLAYERS);
+				if(const auto It = Policy->find("min_ratio"); It != Policy->end())
+				{
+					if(!It->is_number() || !std::isfinite(It->get<double>()))
+						throw std::invalid_argument("group_policy.min_ratio must be a finite number");
+					const double Ratio = It->get<double>();
+					if(Ratio < 0.0 || Ratio > 1.0)
+						throw std::invalid_argument("group_policy.min_ratio must be between 0 and 1");
+					m_GroupPolicy.m_MinRatio = static_cast<float>(Ratio);
+				}
+				m_GroupPolicy.m_Enabled = true;
+			}
+			catch(const std::exception& Error)
+			{
+				m_InvalidBlueprint = true;
+				dbg_msg("scenario", "scenario %d has invalid group_policy: %s", m_ScenarioID, Error.what());
+			}
+		}
+	}
 void ScenarioBase::SetupFromBlueprint(const nlohmann::json& Blueprint)
 {
 	// parsing replaces the steps: a blueprint is read from scratch, never merged into
@@ -318,6 +378,17 @@ void ScenarioBase::SetupFromBlueprint(const nlohmann::json& Blueprint)
 		m_pEvents = std::make_unique<ScenarioEvents>(*this, *Triggers);
 }
 
+int ScenarioBase::RequiredGroupParticipants(int TotalParticipants) const
+{
+	if(TotalParticipants <= 0) return 0;
+	if(!IsGroupScenario() || !m_GroupPolicy.m_Enabled || !m_GroupPolicy.m_ResolveAtTick ||
+		!Server() || Server()->Tick() < m_GroupPolicy.m_ResolveAtTick)
+		return TotalParticipants;
+	const int RatioRequired = m_GroupPolicy.m_MinRatio > 0.f
+		? static_cast<int>(std::ceil(TotalParticipants * m_GroupPolicy.m_MinRatio)) : 1;
+	return std::clamp(std::max(m_GroupPolicy.m_MinParticipants, RatioRequired), 1, TotalParticipants);
+}
+
 bool ScenarioBase::IsTickOf(int Rate) const
 {
 	const IServer* pServer = Server();
@@ -336,6 +407,7 @@ void ScenarioBase::Start()
 	if(m_Running)
 		return;
 
+	m_GroupPolicy = {};
 	m_InvalidBlueprint = false;
 	m_Variables.clear();
 	m_SpawnedTags.clear();
@@ -362,6 +434,9 @@ void ScenarioBase::Start()
 	m_CompleteRequested = false;
 	m_Running = true;
 	m_CurrentStepId = m_StartStepId;
+	if(m_GroupPolicy.m_Enabled && IsGroupScenario() && Server())
+		m_GroupPolicy.m_ResolveAtTick = int64_t(Server()->Tick()) +
+			int64_t(m_GroupPolicy.m_ResolveAfterSeconds) * std::max(1, Server()->TickSpeed());
 	if(m_pEvents)
 		m_pEvents->Start();
 	OnScenarioStart();

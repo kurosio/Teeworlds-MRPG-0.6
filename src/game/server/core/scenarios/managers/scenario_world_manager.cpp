@@ -1,5 +1,6 @@
 #include "scenario_world_manager.h"
 #include <game/server/player.h>
+#include <game/server/core/scenarios/managers/scenario_group_manager.h>
 
 bool CScenarioWorldManager::IsClientInScenarioWorld(int ClientID) const
 {
@@ -60,6 +61,11 @@ void CScenarioWorldManager::UpdateScenarios()
 	}
 }
 
+bool CScenarioWorldManager::CanWorldParticipantsJoin(int ClientID) const
+{
+	return m_pGS && !m_pGS->ScenarioGroupManager()->HasParticipant(ClientID);
+}
+
 void CScenarioWorldManager::RemoveClient(int ClientID)
 {
 	// remove from pending
@@ -97,7 +103,7 @@ void CScenarioWorldManager::TryFinalizePendingStart()
 	int ParticipantsAdded = 0;
 	for(const int joinedClientID : m_PendingStart.m_JoinedPlayers)
 	{
-		if(m_pScenario->AddParticipant(joinedClientID))
+		if(CanWorldParticipantsJoin(joinedClientID) && m_pScenario->AddParticipant(joinedClientID))
 			++ParticipantsAdded;
 	}
 
@@ -134,7 +140,8 @@ void CScenarioWorldManager::AttachVoteForPlayer(int ClientID)
 
 	// check valid client world ID
 	auto* pPlayer = m_pGS->GetPlayer(ClientID);
-	if(!pPlayer || pPlayer->GetCurrentWorldID() != m_pScenario->GetWorldID())
+	if(!pPlayer || pPlayer->GetCurrentWorldID() != m_pScenario->GetWorldID() ||
+		!CanWorldParticipantsJoin(ClientID))
 		return;
 
 	// register callback options vote
@@ -152,7 +159,7 @@ void CScenarioWorldManager::AttachVoteForPlayer(int ClientID)
 		if(!m_pScenario || pVotePlayer->GetCurrentWorldID() != m_pScenario->GetWorldID())
 			return;
 
-		if(isJoined)
+		if(isJoined && CanWorldParticipantsJoin(playerCID))
 			m_PendingStart.m_JoinedPlayers.insert(playerCID);
 		else
 			m_PendingStart.m_DeclinedPlayers.insert(playerCID);

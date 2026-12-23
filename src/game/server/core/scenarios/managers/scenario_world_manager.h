@@ -22,6 +22,8 @@ class CScenarioWorldManager
 	std::shared_ptr<WorldScenarioBase> m_pScenario {};
 	PendingScenarioStart m_PendingStart {};
 	int64_t m_ScenarioDeadlineTick { 0 };
+	bool CanWorldParticipantsJoin(int ClientID) const;
+
 
 	bool IsClientInScenarioWorld(int ClientID) const;
 	void PrunePlayersOutsideScenarioWorld();
@@ -36,7 +38,8 @@ public:
 		if(m_pScenario)
 			return -1;
 
-		if(WorldID < 0 || WorldID != m_pGS->GetWorldID() || !m_pGS->IsPlayerInWorld(StarterCID, WorldID))
+		if(WorldID < 0 || WorldID != m_pGS->GetWorldID() || !m_pGS->IsPlayerInWorld(StarterCID, WorldID) ||
+			!CanWorldParticipantsJoin(StarterCID))
 			return -1;
 
 		// initialize
