@@ -15,7 +15,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
-#include <limits>
 #include <optional>
 
 namespace
@@ -352,25 +351,6 @@ private:
 				m_vStrikeCenters.push_back({pChr->GetPos() + m_Offset, Bot.GetCID()});
 		});
 		return m_vStrikeCenters;
-	}
-
-	template<typename TVisit>
-	std::optional<vec2> FindNearestPosition(vec2 Origin, float MaxRange, TVisit&& Visit) const
-	{
-		std::optional<vec2> Best;
-		float BestDistanceSquared = MaxRange > 0.f
-			? MaxRange * MaxRange
-			: std::numeric_limits<float>::max();
-		Visit([&](vec2 Candidate)
-		{
-			const float CandidateDistance = distance_squared(Origin, Candidate);
-			if(CandidateDistance <= BestDistanceSquared)
-			{
-				Best = Candidate;
-				BestDistanceSquared = CandidateDistance;
-			}
-		});
-		return Best;
 	}
 
 	void BeginRound()
