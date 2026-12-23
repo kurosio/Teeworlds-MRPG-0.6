@@ -20,7 +20,7 @@ namespace
 		for(auto It = Component.begin(); It != Component.end(); ++It)
 		{
 			const auto& Key = It.key();
-			if(Key.size() > 9 && Key.ends_with("_step_id") &&
+			if(Key.size() >= 8 && Key.ends_with("_step_id") &&
 				It.value().is_string() && !It.value().get_ref<const std::string&>().empty())
 				return true;
 		}
@@ -174,7 +174,7 @@ void ScenarioStep::Setup(const nlohmann::json& StepJson)
 			AddComponent(std::move(Result.m_Component));
 	}
 
-	if(m_CompletionLogic != StepCompletionLogic::SEQUENTIAL && ConfiguredBranchComponents > 1)
+	if(m_CompletionLogic == StepCompletionLogic::ALL_OF && ConfiguredBranchComponents > 1)
 	{
 		if(m_pScenario)
 			m_pScenario->m_InvalidBlueprint = true;
