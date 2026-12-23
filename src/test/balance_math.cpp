@@ -25,6 +25,7 @@ TEST(BalanceMath, BonusManagerKeepsItsMinimumOneUnitAndTruncation)
 	EXPECT_EQ(mrpg::balance::apply_bonus_percent(3, 50.0f), 1);
 	EXPECT_EQ(mrpg::balance::apply_bonus_percent(1, 0.1f), 1);
 	EXPECT_EQ(mrpg::balance::apply_bonus_percent(100, 0.0f), 0);
+	EXPECT_EQ(mrpg::balance::apply_bonus_percent(0, 10.0f), 1);
 	EXPECT_EQ(mrpg::balance::apply_bonus_percent(std::numeric_limits<int>::max(), 100.0f), 0);
 	EXPECT_EQ(mrpg::balance::apply_bonus_percent(1u, 100.0f), 1u);
 }
