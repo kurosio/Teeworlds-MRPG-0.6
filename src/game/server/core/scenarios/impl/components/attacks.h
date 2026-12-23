@@ -12,6 +12,7 @@
 
 #include "base.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 
@@ -79,6 +80,7 @@ class ScenarioMobAttackComponent final : public PlayerAwareComponent
 		vec2 Pos {};
 		int FromCID {-1};
 		float AngleDeg {};
+		bool TargetResolved {true};
 	};
 
 	// a mob the component froze or re-shielded: remembered to put it back on end
@@ -87,12 +89,14 @@ class ScenarioMobAttackComponent final : public PlayerAwareComponent
 		int CID {};
 		vec2 Pos {};
 		bool OriginalInvulnerable {};
+		bool OriginalMovementDisabled {};
 	};
 
 	enum Phase
 	{
 		PhaseWarning,
-		PhaseStriking
+		PhaseStriking,
+		PhaseCooldown
 	};
 
 	std::string m_Tag;
@@ -138,9 +142,9 @@ public:
 			throw std::invalid_argument("tag is required");
 		m_Shape = j.value("shape", std::string("circle"));
 		m_Anchor = j.value("anchor", std::string("mob"));
-		m_DirectionMode = j.value("direction", std::string("angle"));
-		if(m_DirectionMode != "target")
-			m_DirectionMode = "angle";
+		m_DirectionMode = j.value("direction", std::string("target"));
+		if(m_DirectionMode != "target" && m_DirectionMode != "angle")
+			m_DirectionMode = "target";
 		m_Position = j.value("position", vec2 {});
 		m_Offset = j.value("offset", vec2 {});
 		m_Radius = ParseNumberField(j, "radius", 100);
@@ -152,7 +156,7 @@ public:
 		m_Prepare = ParseNumberField(j, "prepare", 2);
 		m_Damage = ParseNumberField(j, "damage", 10);
 		m_Strikes = ParseNumberField(j, "strikes", 1);
-		m_Interval = ParseNumberField(j, "interval", 0);
+		m_Interval = ParseNumberField(j, "interval", 1);
 		m_Count = j.value("count", 1);
 		m_Simultaneous = j.value("simultaneous", true);
 		m_Freeze = j.value("freeze", false);
@@ -367,8 +371,10 @@ private:
 			if(m_DirectionMode != "target" || !IsDirectionalShape())
 				continue;
 
+			Center.TargetResolved = false;
 			if(m_Anchor == "player")
 			{
+				// The area is centered on the participant, so face back toward the mob.
 				vec2 SourcePos {};
 				float BestDistance = 0.0f;
 				bool FoundSource = false;
@@ -387,7 +393,10 @@ private:
 					}
 				});
 				if(FoundSource)
-					Center.AngleDeg = AngleFromTo(SourcePos, Center.Pos, FixedAngle);
+				{
+					Center.AngleDeg = AngleFromTo(Center.Pos, SourcePos, FixedAngle);
+					Center.TargetResolved = true;
+				}
 			}
 			else
 			{
@@ -409,8 +418,16 @@ private:
 					}
 				});
 				if(FoundTarget)
+				{
 					Center.AngleDeg = AngleFromTo(Center.Pos, TargetPos, FixedAngle);
+					Center.TargetResolved = true;
+				}
 			}
+		}
+		m_vStrikeCenters.erase(
+			std::remove_if(m_vStrikeCenters.begin(), m_vStrikeCenters.end(),
+				[](const Center& Area) { return !Area.TargetResolved; }),
+			m_vStrikeCenters.end());
 		}
 		const int PrepareTicks = std::max(1, round_to_int(std::max(0.f, float(EvalNumberField(m_Prepare))) * Server()->TickSpeed()));
 		m_DeadlineTick = int64_t(Server()->Tick()) + PrepareTicks;
@@ -443,7 +460,13 @@ private:
 		++m_Round;
 		const int Strikes = EvalNumberField(m_Strikes);
 		if(Strikes <= 0 || m_Round < Strikes)
-			BeginRound();
+		{
+			// Separate repeated rounds. Without a cooldown, strikes: 0 and prepare: 0
+			// can redraw and hit every server tick.
+			ClearMarkers();
+			m_Phase = PhaseCooldown;
+			m_DeadlineTick = int64_t(Server()->Tick()) + m_IntervalTick;
+		}
 		else
 			Finish();
 	}
@@ -474,7 +497,7 @@ private:
 
 	void OnStartImpl() override
 	{
-		m_IntervalTick = Server() ? std::max(1, round_to_int(std::max(0.1f, float(EvalNumberField(m_Interval))) * Server()->TickSpeed())) : 1;
+		m_IntervalTick = Server() ? std::max(1, round_to_int(std::max(0.5f, float(EvalNumberField(m_Interval))) * Server()->TickSpeed())) : 1;
 
 		// the attacking mobs are the only ones this component may pin down
 		if(m_Freeze || !m_Invulnerable.empty())
@@ -485,13 +508,14 @@ private:
 				if(!pChr)
 					return;
 				const bool OriginalInvulnerable = Bot.GetMobInfo().m_Invulnerable;
-				// Save the original shield only for an explicitly requested temporary change.
+				const bool OriginalMovementDisabled = pChr->Core()->m_MovingDisabled;
+				// Movement-only freeze: incoming damage and the mob shield remain untouched.
 				if(m_Freeze)
-					pChr->SetScenarioRestrictions(true, true, false);
+					pChr->SetScenarioMovementDisabled(true);
 				if(!m_Invulnerable.empty())
 					Bot.GetMobInfo().m_Invulnerable = (m_Invulnerable == "true");
 				if(m_Freeze || !m_Invulnerable.empty())
-					m_vFrozen.push_back({Bot.GetCID(), pChr->GetPos(), OriginalInvulnerable});
+					m_vFrozen.push_back({Bot.GetCID(), pChr->GetPos(), OriginalInvulnerable, OriginalMovementDisabled});
 			});
 		}
 
@@ -514,6 +538,13 @@ private:
 		RefreshMarkerMask();
 
 		const int Tick = Server()->Tick();
+
+		if(m_Phase == PhaseCooldown)
+		{
+			if(Tick >= m_DeadlineTick)
+				BeginRound();
+			return;
+		}
 
 		// The turquoise outline is the safe-to-read telegraph; turn it red for the final
 		// 750 ms so the impact is visually imminent without flashing the entire preparation.
@@ -623,7 +654,7 @@ private:
 				if(auto* pChr = Bot.GetCharacter())
 				{
 					if(m_Freeze)
-						pChr->SetScenarioRestrictions(false, false, false);
+						pChr->SetScenarioMovementDisabled(Frozen.OriginalMovementDisabled);
 				}
 				if(!m_Invulnerable.empty())
 					Bot.GetMobInfo().m_Invulnerable = Frozen.OriginalInvulnerable;
