@@ -141,8 +141,6 @@ namespace
 	json SimulateScenarioPower(const json& Input)
 	{
 		const int BasePower = IntOr(Input, "base_power", 1);
-		if(BasePower < 1)
-			throw std::runtime_error("scenario base_power must be positive.");
 		const bool IsGroup = Input.value("is_group", false);
 		const auto It = Input.find("player_stat_budgets");
 		if(It == Input.end() || !It->is_array())
@@ -172,8 +170,6 @@ namespace
 	json SimulateScenarioMobRewards(const json& Input)
 	{
 		const int BasePower = IntOr(Input, "base_power", 1);
-		if(BasePower < 1)
-			throw std::runtime_error("scenario mob base_power must be positive.");
 
 		const bool IsGroup = Input.value("is_group", false);
 		const auto BudgetIt = Input.find("player_stat_budgets");
@@ -200,7 +196,7 @@ namespace
 		Result["scaled_power"] = ScaledPower;
 		Result["is_group"] = IsGroup;
 		Result["player_count"] = Budgets.size();
-		const int SpawnCount = std::clamp(IntOr(Input, "spawn_count", 1), 1, 100000);
+		const int SpawnCount = std::clamp(IntOr(Input, "spawn_count", 1), 0, 100000);
 		Result["spawn_count"] = SpawnCount;
 		Result["respawn_enabled"] = Input.value("respawn_enabled", false);
 		Result["source_owner"] = IdOr(Input, "source_owner", "unknown");
