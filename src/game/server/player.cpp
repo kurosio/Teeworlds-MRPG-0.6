@@ -1,6 +1,7 @@
 ﻿/* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "player.h"
+#include "broadcast_format.h"
 #include <base/color.h>
 
 #include <game/server/core/balance/balance.h>
@@ -769,6 +770,8 @@ int64_t CPlayer::GetAfkTime() const
 
 void CPlayer::FormatBroadcastBasicStats(char* pBuffer, int Size, const char* pAppendStr) const
 {
+	if(!pBuffer || Size <= 0)
+		return;
 	if(!IsAuthed() || !m_pCharacter || m_PlayerFlags & PLAYERFLAG_IN_MENU)
 		return;
 
@@ -827,54 +830,16 @@ void CPlayer::FormatBroadcastBasicStats(char* pBuffer, int Size, const char* pAp
 	// active mini-event info
 	GS()->Core()->MiniEventsManager()->FormatBroadcastLine(Result);
 
-	// normalize lines
-	constexpr int MaxLines = 20;
-	const auto Lines = std::ranges::count(Result, '\n');
-	if(Lines < MaxLines)
-	{
-		Result.append(MaxLines - Lines, '\n');
-	}
-
-	// The client centers every broadcast line, so a long append must be wrapped to
-	// lines that fit the screen instead of one padded line whose edges are clipped
-	// (the left part of the objective is exactly what got cut off). Breaks happen at
-	// spaces, or between whole UTF-8 characters for a single over-long word.
-	constexpr size_t MaxAppendLine = 72;
-	std::string Append;
-	const size_t AppendSize = strlen(pAppendStr);
-	size_t LineLength = 0;
-	for(size_t Pos = 0; Pos < AppendSize;)
-	{
-		const unsigned char Byte = static_cast<unsigned char>(pAppendStr[Pos]);
-		size_t CharLength = Byte < 0x80 ? 1 : Byte >= 0xF0 ? 4 : Byte >= 0xE0 ? 3 : 2;
-		CharLength = std::min(CharLength, AppendSize - Pos);
-		if(pAppendStr[Pos] == '\n')
-		{
-			Append += '\n';
-			LineLength = 0;
-			++Pos;
-			continue;
-		}
-		if(LineLength + CharLength > MaxAppendLine)
-		{
-			// prefer the last space of this line; hard-break only inside one long word
-			const size_t LastSpace = Append.rfind(' ', Append.size() - LineLength);
-			if(LastSpace != std::string::npos && LastSpace >= Append.size() - LineLength)
-			{
-				Append[LastSpace] = '\n';
-				LineLength = Append.size() - LastSpace - 1;
-				Append += std::string(pAppendStr + Pos, CharLength);
-				LineLength += CharLength;
-				Pos += CharLength;
-				continue;
-			}
-			Append += '\n';
-			LineLength = 0;
-		}
-		Append.append(pAppendStr + Pos, CharLength);
-		LineLength += CharLength;
-		Pos += CharLength;
-	}
+	// Wrap the appended objective by Unicode characters, preserving UTF-8 sequences.
+	// Keep the total line budget shared between the stats and the appended message:
+	// wrapped lines must consume padding too, otherwise the final line is clipped below
+	// the client's fixed-height broadcast area.
+	constexpr size_t MaxAppendLineCharacters = 72;
+	constexpr size_t MaxBroadcastLineBreaks = 20;
+	const std::string Append = BroadcastText::WrapAppend(
+		pAppendStr ? std::string_view(pAppendStr) : std::string_view{},
+		MaxAppendLineCharacters);
+	BroadcastText::PadBeforeAppend(Result, Append, MaxBroadcastLineBreaks);
 
 	str_format(pBuffer, Size, "%s%s", Result.c_str(), Append.c_str());
 }
