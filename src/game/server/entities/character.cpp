@@ -1663,7 +1663,24 @@ void CCharacter::PinPosition(vec2 Pos)
 	m_PrevPos = Pos;
 	m_Core.m_Pos = Pos;
 	m_Core.m_Vel = {};
+	m_Core.m_PositionPinned = true;
+	m_Core.m_PinnedPos = Pos;
 	SetVelocity({});
+}
+
+void CCharacter::SetScenarioPositionPinned(bool Pinned, vec2 Pos)
+{
+	if(Pinned)
+	{
+		// Pinning also disables movement input; the pin itself is what keeps
+		// gravity off and the position fixed in HandleIndependentTuning/TickDeferred.
+		PinPosition(Pos);
+		SetScenarioMovementDisabled(true);
+	}
+	else
+	{
+		m_Core.m_PositionPinned = false;
+	}
 }
 
 void CCharacter::SetScenarioRestrictions(bool MovementDisabled, bool IncomingDamageDisabled, bool OutgoingDamageDisabled)
@@ -1683,10 +1700,15 @@ void CCharacter::HandleIndependentTuning()
 	// potions and buffs are different
 	HandleBuff(pTuningParams);
 
-	// freeze moving
-	if(m_Core.m_MovingDisabled)
+	// freeze moving: two different freezes share this block
+	// - soft freeze (m_MovingDisabled, e.g. character_restrictions): no control,
+	//   jump or hook, but gravity stays on so the character falls to the ground;
+	// - hard freeze (m_PositionPinned, mob_attack skill): gravity suspended too,
+	//   the character is held exactly at m_PinnedPos by PinPosition/TickDeferred.
+	if(m_Core.m_MovingDisabled || m_Core.m_PositionPinned)
 	{
-		pTuningParams->m_Gravity = 0.0f;
+		if(m_Core.m_PositionPinned)
+			pTuningParams->m_Gravity = 0.0f;
 		pTuningParams->m_GroundFriction = 0.0f;
 		pTuningParams->m_GroundControlSpeed = 0.0f;
 		pTuningParams->m_GroundControlAccel = 0.0f;

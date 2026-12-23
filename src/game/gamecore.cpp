@@ -121,6 +121,8 @@ void CCharacterCore::Reset()
 	m_Solo = false;
 	m_Jetpack = false;
 	m_MovingDisabled = false;
+	m_PositionPinned = false;
+	m_PinnedPos = {};
 	m_CollisionDisabled = false;
 	m_HookHitDisabled = false;
 	m_EndlessHook = false;
