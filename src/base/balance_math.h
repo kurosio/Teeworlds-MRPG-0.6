@@ -46,11 +46,11 @@ inline T apply_bonus_percent(T Value, float Percent)
 		return 0;
 	if constexpr(std::is_signed_v<T>)
 	{
-		if(Value < 0)
+		if(Value <= 0)
 			return 0;
 	}
-	// The server bonus manager deliberately grants at least one unit when
-	// Percent > 0, even when the starting amount is zero.
+	else if(Value == 0)
+		return 0;
 
 	const T MaxValue = std::numeric_limits<T>::max();
 	if(Value >= MaxValue)
