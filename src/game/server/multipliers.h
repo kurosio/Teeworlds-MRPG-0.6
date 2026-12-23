@@ -2,6 +2,7 @@
 #define GAME_SERVER_MULTIPLIERS_H
 
 #include <algorithm>
+#include <base/balance_math.h>
 #include <cctype>
 #include <cmath>
 #include <limits>
@@ -200,17 +201,15 @@ public:
 		else if (*pValue == 0)
 			return;
 
-		const T MaxValue = std::numeric_limits<T>::max();
-		if (*pValue >= MaxValue)
+		const T Bonus = mrpg::balance::apply_bonus_percent(*pValue, Percent);
+		if(Bonus == 0)
 			return;
-
-		const T MaxBonus = MaxValue - *pValue;
-		const auto RawBonus = (static_cast<long double>(*pValue) * Percent) / 100.0L;
-		const T Calculated = RawBonus >= static_cast<long double>(MaxBonus) ? MaxBonus : static_cast<T>(RawBonus);
-		const T Bonus = std::min(MaxBonus, std::max(static_cast<T>(1), Calculated));
 		*pValue += Bonus;
-		if (pBonusValue)
-			*pBonusValue = std::min(MaxValue, *pBonusValue + Bonus);
+		if(pBonusValue)
+		{
+			const T MaxValue = std::numeric_limits<T>::max();
+			*pBonusValue = *pBonusValue > MaxValue - Bonus ? MaxValue : *pBonusValue + Bonus;
+		}
 	}
 
 	template<typename T> requires std::is_integral_v<T>
