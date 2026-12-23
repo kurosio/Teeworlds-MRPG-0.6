@@ -15,6 +15,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
+#include <optional>
 
 namespace
 {
@@ -106,7 +108,7 @@ class ScenarioMobAttackComponent final : public PlayerAwareComponent
 	std::string m_DirectionMode;
 	vec2 m_Position {};
 	vec2 m_Offset {};
-	ScenarioNumberField m_Radius {100}, m_Width {0}, m_Height {0}, m_Length {0};
+	ScenarioNumberField m_Radius {100}, m_Width {0}, m_Height {0}, m_Length {0}, m_TargetRange {0};
 	ScenarioNumberField m_Angle {0}, m_Spread {90}, m_Prepare {2}, m_Damage {10};
 	ScenarioNumberField m_Strikes {1}, m_Interval {0};
 	int m_Count {1};
@@ -152,6 +154,7 @@ public:
 		m_Width = ParseNumberField(j, "width", 0);
 		m_Height = ParseNumberField(j, "height", 0);
 		m_Length = ParseNumberField(j, "length", 0);
+		m_TargetRange = ParseNumberField(j, "target_range", 0);
 		m_Angle = ParseNumberField(j, "angle", 0);
 		m_Spread = ParseNumberField(j, "spread", 90);
 		m_Prepare = ParseNumberField(j, "prepare", 2);
@@ -351,6 +354,25 @@ private:
 		return m_vStrikeCenters;
 	}
 
+	template<typename TVisit>
+	std::optional<vec2> FindNearestPosition(vec2 Origin, float MaxRange, TVisit&& Visit) const
+	{
+		std::optional<vec2> Best;
+		float BestDistanceSquared = MaxRange > 0.f
+			? MaxRange * MaxRange
+			: std::numeric_limits<float>::max();
+		Visit([&](vec2 Candidate)
+		{
+			const float CandidateDistance = distance_squared(Origin, Candidate);
+			if(CandidateDistance <= BestDistanceSquared)
+			{
+				Best = Candidate;
+				BestDistanceSquared = CandidateDistance;
+			}
+		});
+		return Best;
+	}
+
 	void BeginRound()
 	{
 		ClearMarkers();
@@ -366,6 +388,7 @@ private:
 		// chase a participant after it has appeared on the map.
 		m_vStrikeCenters = Centers();
 		const float FixedAngle = float(EvalNumberField(m_Angle));
+		const float TargetRange = std::max(0.f, float(EvalNumberField(m_TargetRange)));
 		for(auto& Center : m_vStrikeCenters)
 		{
 			Center.AngleDeg = FixedAngle;
@@ -373,56 +396,36 @@ private:
 				continue;
 
 			Center.TargetResolved = false;
+			std::optional<vec2> Target;
 			if(m_Anchor == "player")
 			{
-				// The area is centered on the participant, so face back toward the mob.
-				vec2 SourcePos {};
-				float BestDistance = 0.0f;
-				bool FoundSource = false;
-				Scenario()->ForEachTagged(m_Tag, [&](CPlayerBot& Bot)
+				// A player-anchored area points back toward the nearest attacking mob.
+				Target = FindNearestPosition(Center.Pos, TargetRange, [&](const auto& Consider)
 				{
-					auto* pChr = Bot.GetCharacter();
-					if(!pChr || !pChr->IsAlive())
-						return;
-					const vec2 Candidate = pChr->GetPos();
-					const float CandidateDistance = distance_squared(Center.Pos, Candidate);
-					if(!FoundSource || CandidateDistance < BestDistance)
+					Scenario()->ForEachTagged(m_Tag, [&](CPlayerBot& Bot)
 					{
-						SourcePos = Candidate;
-						BestDistance = CandidateDistance;
-						FoundSource = true;
-					}
+						auto* pChr = Bot.GetCharacter();
+						if(pChr && pChr->IsAlive())
+							Consider(pChr->GetPos());
+					});
 				});
-				if(FoundSource)
-				{
-					Center.AngleDeg = AngleFromTo(Center.Pos, SourcePos, FixedAngle);
-					Center.TargetResolved = true;
-				}
 			}
 			else
 			{
-				vec2 TargetPos {};
-				float BestDistance = 0.0f;
-				bool FoundTarget = false;
-				ForEachScenarioPlayer([&](CPlayer* pPlayer)
+				Target = FindNearestPosition(Center.Pos, TargetRange, [&](const auto& Consider)
 				{
-					auto* pChr = pPlayer->GetCharacter();
-					if(!pChr || !pChr->IsAlive())
-						return;
-					const vec2 Candidate = pChr->GetPos();
-					const float CandidateDistance = distance_squared(Center.Pos, Candidate);
-					if(!FoundTarget || CandidateDistance < BestDistance)
+					ForEachScenarioPlayer([&](CPlayer* pPlayer)
 					{
-						TargetPos = Candidate;
-						BestDistance = CandidateDistance;
-						FoundTarget = true;
-					}
+						auto* pChr = pPlayer->GetCharacter();
+						if(pChr && pChr->IsAlive())
+							Consider(pChr->GetPos());
+					});
 				});
-				if(FoundTarget)
-				{
-					Center.AngleDeg = AngleFromTo(Center.Pos, TargetPos, FixedAngle);
-					Center.TargetResolved = true;
-				}
+			}
+			if(Target)
+			{
+				Center.AngleDeg = AngleFromTo(Center.Pos, *Target, FixedAngle);
+				Center.TargetResolved = true;
 			}
 		}
 		m_vStrikeCenters.erase(
