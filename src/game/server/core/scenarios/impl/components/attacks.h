@@ -462,8 +462,9 @@ private:
 				{
 					if(Frozen.CID == CID)
 					{
-						pChr->SetVelocity({});
+								pChr->SetVelocity({});
 						pChr->SetPos(Frozen.Pos);
+						pChr->Core()->m_Vel = {};
 						return;
 					}
 				}
@@ -473,7 +474,7 @@ private:
 
 	void OnStartImpl() override
 	{
-		m_IntervalTick = Server() ? std::max(1, round_to_int(std::max(0.f, float(EvalNumberField(m_Interval))) * Server()->TickSpeed())) : 1;
+		m_IntervalTick = Server() ? std::max(1, round_to_int(std::max(0.1f, float(EvalNumberField(m_Interval))) * Server()->TickSpeed())) : 1;
 
 		// the attacking mobs are the only ones this component may pin down
 		if(m_Freeze || !m_Invulnerable.empty())
