@@ -181,7 +181,7 @@ public:
 		m_Angle = ParseNumberField(j, "angle", 0);
 		m_Spread = ParseNumberField(j, "spread", 90);
 		m_Prepare = ParseNumberField(j, "prepare", 2);
-		m_Damage = ParseNumberField(j, "damage", 10);
+		m_Damage = ParseNumberField(j, "damage", 10, true);
 		m_Strikes = ParseNumberField(j, "strikes", 1);
 		m_Interval = ParseNumberField(j, "interval", 1);
 		m_Count = j.value("count", 1);
