@@ -1661,3 +1661,47 @@ g++ -std=c++20 -Isrc -I<build>/src src/test/scenario_actors.cpp -lgtest -lgtest_
 `GetCompletionLogic`, `ComponentRegistry::GetRegisteredCount`,
 `ScenarioParticipants::None`, `GroupScenarioBase::OnPlayerJoin/OnPlayerLeave`.
 Поведение не меняется: вызывающих не было.
+
+## 20. Полный аудит согласованности компонентов, редактора и AI-библиотеки
+
+### 20.1. Сервер: найденные и исправленные ошибки
+
+- `rank_ending`: при несортированных рангах побеждал последний подошедший порог, а не
+  максимальный `min_score` (ранги `[{100,gold},{0,basic}]` при счёте 150 вели в `basic`).
+  Теперь выбирается высший порог, при равенстве — первый по блюпринту.
+- Шаги `any_of`: `IsConditionMet`/`GetBranchTarget` учитывали все компоненты, включая
+  незапущенный «хвост» — на повторном визите шага он хранил `finished`/цель прошлого визита
+  и мог завершить шаг или увести сценарий без запуска. Теперь учитываются только запущенные.
+- Строгие enum: неизвестные значения `message.mode` (кроме `""`), `quest_action.action`,
+  `door_control.action`, `group_set_lives.action`, `defeat_mobs.mode`,
+  `dynamic_condition.condition_type/compare/item_scope` раньше молча трактовались как
+  значение по умолчанию (опечатка `accept` превращалась в `reset`). Теперь блюпринт
+  отклоняется при создании компонента — как и у остальных компонентов с enum.
+- `character_restrictions` применялся в первый же тик и пропускал участников без персонажа
+  (ещё спавнятся). Теперь ждёт персонажа у всех участников, как `teleport`.
+
+### 20.2. Веб-редактор
+
+- `actor_action`: для роли `behavior: follow` не было полей `target/distance/catch_up/run` —
+  следование настраивалось только через `actor_create`. Поля добавлены (общий `target`).
+- Роль `behavior: "fight"` (стоящий боец) сервер принимает, редактор не предлагал —
+  добавлена опция и видимость `fight_tag/radius/power`.
+- `actor_remove`: сервер читает `follow_camera` (камера остаётся на месте исчезновения),
+  в редакторе поля не было — добавлены.
+- Подпись пустого режима `message` «No message (server default)» → «Silent (send nothing)».
+
+### 20.3. AI-библиотека (ai-schema.php)
+
+- В манифесте ИИ получал только имена типов компонентов. Добавлена таблица
+  `scenario_schema.component_fields` (поля, enum, обязательные, defaults по серверам),
+  `step_fields` и описание `group_policy`; в cookbook — раздел `scenarios` (структура,
+  тики vs секунды, правила ветвления all_of, переменные, цикл validate → analyze).
+- Обучающий пример сценария учил битой форме `message {chat, delay}` — сервер читает
+  `mode`+`text`. Пример исправлен, добавлен групповой пример с `group_policy`,
+  `defeat_mobs` и `mob_attack` (ring/blast).
+- Валидатор PHP теперь проверяет `call_step_id` (тип и существование цели), как остальные ссылки.
+
+Поля компонентов в реестре редактора сверены с конструкторами сервера автоматически —
+расхождений, кроме общих полей и наследованных, не найдено. Тесты: `mmoteeworlds_srv`
++ `run_scenario_variables.py` зелёные (добавлены проверки строгих enum и выбора ранга);
+веб: compat/descriptions/logic/links/events/core/AI — всё зелёное.

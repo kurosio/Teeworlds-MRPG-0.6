@@ -110,6 +110,8 @@ public:
 	{
 		InitCommonFields(j);
 		const auto Mode = j.value("mode", "");
+		if(Mode != "" && Mode != "chat" && Mode != "broadcast" && Mode != "full")
+			throw std::invalid_argument("mode must be chat, broadcast or full");
 		if(Mode == "broadcast" || Mode == "full")
 			m_Broadcast = j.value("text", "");
 		if(Mode == "chat" || Mode == "full")
@@ -287,7 +289,12 @@ public:
 private:
 	void OnActiveImpl() override
 	{
-		ForEachScenarioPlayer([this](CPlayer* pPlayer)
+		// like teleport: a participant that is still spawning must not be left behind
+		const auto Participants = GetParticipants();
+		if(Participants.Any([](CPlayer* pPlayer) { return pPlayer->GetCharacter() == nullptr; }))
+			return;
+
+		Participants.ForEach([this](CPlayer* pPlayer)
 		{
 			if(auto* pChr = pPlayer->GetCharacter(); pChr)
 				pChr->SetScenarioRestrictions(m_MovementDisabled, m_IncomingDamageDisabled, m_OutgoingDamageDisabled);
@@ -362,7 +369,10 @@ public:
 	{
 		InitCommonFields(j);
 		m_QuestID = j.value("quest_id", -1);
-		m_Action = j.value("action", "reset") == "accept" ? EAction::Accept : EAction::Reset;
+		const auto Action = j.value("action", "reset");
+		if(Action != "reset" && Action != "accept")
+			throw std::invalid_argument("quest action must be reset or accept");
+		m_Action = Action == "accept" ? EAction::Accept : EAction::Reset;
 	}
 
 	//! JSON `type` of this component in a scenario blueprint.
@@ -436,7 +446,10 @@ public:
 		InitCommonFields(j);
 		m_Key = j.value("key", "");
 		m_Position = j.value("position", vec2 {});
-		m_Action = j.value("action", "create") == "remove" ? EAction::Remove : EAction::Create;
+		const auto Action = j.value("action", "create");
+		if(Action != "create" && Action != "remove")
+			throw std::invalid_argument("door action must be create or remove");
+		m_Action = Action == "remove" ? EAction::Remove : EAction::Create;
 	}
 
 	//! JSON `type` of this component in a scenario blueprint.
@@ -527,6 +540,8 @@ public:
 			m_Action = EAction::Add;
 		else if(Action == "sub" || Action == "subtract")
 			m_Action = EAction::Subtract;
+		else if(Action != "set")
+			throw std::invalid_argument("group lives action must be set, add or sub");
 	}
 
 	//! JSON `type` of this component in a scenario blueprint.

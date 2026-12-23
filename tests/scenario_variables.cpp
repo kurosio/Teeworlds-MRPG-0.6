@@ -681,6 +681,41 @@ int main(int argc, const char** argv)
 		assert(!Created("mob_attack", {{"type", "mob_attack"}, {"tag", "wolves"}, {"effect", "fireball"}}));
 		assert(!Created("mob_attack", {{"type", "mob_attack"}, {"shape", "circle"}}));
 
+		// strict enums: an unknown value refuses the blueprint instead of silently
+		// changing meaning (a typo must not turn accept into reset, wave into annihilation)
+		assert(!Created("message", {{"type", "message"}, {"mode", "pigeon"}}));
+		assert(!Created("quest_action", {{"type", "quest_action"}, {"quest_id", 1}, {"action", "dance"}}));
+		assert(!Created("door_control", {{"type", "door_control"}, {"key", "d"}, {"action", "explode"}}));
+		assert(!Created("group_set_lives", {{"type", "group_set_lives"}, {"action", "multiply"}}));
+		assert(!Created("defeat_mobs", {{"type", "defeat_mobs"}, {"mode", "dance"}}));
+		assert(!Created("dynamic_condition", {{"type", "dynamic_condition"}, {"condition_type", "dance"}}));
+		assert(!Created("dynamic_condition", {{"type", "dynamic_condition"}, {"compare", "~="}}));
+
+		// rank_ending picks the highest met threshold, not the last matching entry
+		const auto RankBlueprint = [](int ScoreValue) {
+			auto Blueprint = nlohmann::json::parse(R"({"steps":[
+				{"id":"prep","components":[{"type":"set_variable","variable":"score","value":0}]},
+				{"id":"pick","components":[{"type":"rank_ending","score_variable":"score","result_variable":"rank",
+					"ranks":[{"min_score":100,"step_id":"gold"},{"min_score":0,"step_id":"basic"}]}]},
+				{"id":"gold"},{"id":"basic"}]})");
+			Blueprint["steps"][0]["components"][0]["value"] = ScoreValue;
+			return Blueprint;
+		};
+		Run.SetBlueprint(RankBlueprint(150));
+		Run.Start();
+		Run.Tick();
+		Run.Tick();
+		assert(Run.GetCurrentStep() && Run.GetCurrentStep()->GetID() == "gold");
+		assert(Run.GetVariable("rank") == 0);
+		Run.Stop();
+		Run.SetBlueprint(RankBlueprint(50));
+		Run.Start();
+		Run.Tick();
+		Run.Tick();
+		assert(Run.GetCurrentStep() && Run.GetCurrentStep()->GetID() == "basic");
+		assert(Run.GetVariable("rank") == 1);
+		Run.Stop();
+
 		for(const char* pLogic : {"all_of", "any_of", "sequential"})
 		{
 			for(int Choice = 0; Choice < 3; ++Choice)
