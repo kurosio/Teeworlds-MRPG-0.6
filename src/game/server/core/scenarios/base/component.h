@@ -14,7 +14,7 @@
 
 using ScenarioNumberField = std::variant<int, CScenarioExpr>;
 
-ScenarioNumberField ParseScenarioNumberField(const nlohmann::json& j, const char* pKey, int Default, bool AllowEventValue = false);
+ScenarioNumberField ParseScenarioNumberField(const nlohmann::json& j, const char* pKey, int Default, bool AllowEventValue = false, bool AllowMobAttackDamage = false);
 int EvalScenarioNumberField(const ScenarioNumberField& Field, IScenarioExprContext& Context);
 
 class ScenarioBase;
@@ -178,7 +178,7 @@ protected:
 	// Out of line: this header only forward declares ScenarioBase (component.cpp defines them).
 	static std::string VariableName(const nlohmann::json& j, const char* pField, bool Required = false);
 	static int VariableValue(const nlohmann::json& j, const char* pField);
-	static ScenarioNumberField ParseNumberField(const nlohmann::json& j, const char* pKey, int Default);
+	static ScenarioNumberField ParseNumberField(const nlohmann::json& j, const char* pKey, int Default, bool AllowMobAttackDamage = false);
 	int EvalNumberField(const ScenarioNumberField& Field) const;
 	ScenarioBase* Scenario() const;
 	CGS* GS() const;
