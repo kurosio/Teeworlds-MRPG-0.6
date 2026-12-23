@@ -78,6 +78,8 @@ private:
 	StepId m_StartStepId {};
 	StepId m_CurrentStepId {};
 	bool m_Running {};
+	//! Invalid component/step data aborts setup instead of silently running an incomplete script.
+	bool m_InvalidBlueprint {};
 	//! Successors of the steps that called a phase subroutine, in call order: a subroutine
 	//! body pops its caller's successor when it completes (see AdvanceStep).
 	std::vector<StepId> m_vPhaseReturnStack {};
@@ -337,3 +339,5 @@ public:
 };
 
 #endif
+
+[executed on device: Home-PC (bda2fd5e-9e7c-4e47-9334-86719a030fec)]
