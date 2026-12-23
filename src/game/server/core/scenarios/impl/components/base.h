@@ -170,7 +170,7 @@ protected:
 	template<typename TVisit>
 	std::optional<vec2> FindNearestPosition(vec2 Origin, float MaxRange, TVisit&& Visit) const
 	{
-		if(!(MaxRange >= 0.f) || !std::isfinite(MaxRange))
+		if(!(MaxRange >= 0.f) || MaxRange > 99999.f || !std::isfinite(MaxRange))
 			return std::nullopt;
 		std::optional<vec2> Best;
 		float BestDistanceSquared = MaxRange > 0.f
