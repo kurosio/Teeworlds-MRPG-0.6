@@ -1,4 +1,4 @@
-#include <teeother/stdafx_shared.h>
+#include <teeother/tools/nlohmann_json.h>
 
 #include <game/server/core/balance/balance_math.h>
 #include <game/server/multipliers.h>
