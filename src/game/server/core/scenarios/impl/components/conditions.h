@@ -931,5 +931,3 @@ private:
 };
 
 #endif
-
-[executed on device: Home-PC (bda2fd5e-9e7c-4e47-9334-86719a030fec)]

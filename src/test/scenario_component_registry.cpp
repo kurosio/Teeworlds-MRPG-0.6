@@ -46,5 +46,3 @@ TEST(ScenarioComponentRegistry, RejectsInvalidFieldsAndUnknownTypes)
 	EXPECT_EQ(Unknown.m_Status, ComponentCreateStatus::InvalidBlueprint);
 	EXPECT_EQ(Unknown.m_Component, nullptr);
 }
-
-[executed on device: Home-PC (bda2fd5e-9e7c-4e47-9334-86719a030fec)]
