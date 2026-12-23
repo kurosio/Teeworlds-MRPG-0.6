@@ -6,6 +6,7 @@
 #include <game/server/gamecontext.h>
 #include <game/server/player.h>
 
+#include <cmath>
 #include <limits>
 #include <optional>
 #include <string>
@@ -165,10 +166,12 @@ protected:
 		GetParticipants().ForEach(std::forward<F>(Func));
 	}
 
-	//! Nearest point supplied by Visit; MaxRange <= 0 disables the distance cap.
+	//! Nearest point supplied by Visit; zero disables the cap, negative/non-finite ranges reject every target.
 	template<typename TVisit>
 	std::optional<vec2> FindNearestPosition(vec2 Origin, float MaxRange, TVisit&& Visit) const
 	{
+		if(!(MaxRange >= 0.f) || !std::isfinite(MaxRange))
+			return std::nullopt;
 		std::optional<vec2> Best;
 		float BestDistanceSquared = MaxRange > 0.f
 			? MaxRange * MaxRange
