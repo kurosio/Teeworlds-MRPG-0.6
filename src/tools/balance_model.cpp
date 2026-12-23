@@ -208,9 +208,9 @@ namespace
 			? "no raw player stat budgets supplied; base power used without player scaling"
 			: "raw player stat budgets supplied per participant";
 		Result["rewards_per_spawn_wave_per_participant"] = {
-			{"experience", Result["rewards"]["experience"]["after_bonus"].get<int>() * SpawnCount},
-			{"gold", Result["rewards"]["gold"]["after_bonus"].get<int>() * SpawnCount},
-			{"material", Result["rewards"]["material"]["after_bonus"].get<int>() * SpawnCount}
+			{"experience", static_cast<int64_t>(Result["rewards"]["experience"]["after_bonus"].get<int>()) * SpawnCount},
+			{"gold", static_cast<int64_t>(Result["rewards"]["gold"]["after_bonus"].get<int>()) * SpawnCount},
+			{"material", static_cast<int64_t>(Result["rewards"]["material"]["after_bonus"].get<int>()) * SpawnCount}
 		};
 		for(auto& Drop : Result["rewards"]["drops"])
 		{
