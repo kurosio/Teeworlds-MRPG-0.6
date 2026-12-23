@@ -19,6 +19,7 @@ class TestScenario final : public ScenarioBase
 	int m_Kind;
 	int m_Participants = 0;
 	int m_Completions = 0;
+	std::array<bool, MAX_PLAYERS> m_aActiveParticipants {};
 
 public:
 	explicit TestScenario(int Kind) : m_Kind(Kind) { }
@@ -30,6 +31,8 @@ public:
 	int Completions() const { return m_Completions; }
 	void SetParticipants(int Count) { m_Participants = Count; }
 	bool IsParticipant(int ClientID) const override { return ClientID >= 0 && ClientID < m_Participants; }
+	bool IsParticipantActive(int ClientID) const override { return IsParticipant(ClientID) && m_aActiveParticipants[ClientID]; }
+	void SetParticipantActive(int ClientID, bool Active) { m_aActiveParticipants[ClientID] = Active; }
 	void ForEachClientID(const std::function<void(int)>& Func) const override
 	{
 		for(int ClientID = 0; ClientID < m_Participants; ++ClientID)
@@ -523,6 +526,50 @@ int main(int argc, const char** argv)
 			assert(Manager.IsActive(0, ID) == (ID > Count));
 		Manager.UpdateClientScenarios(0);
 		assert(!Manager.HasActiveScenarios(0));
+	}
+
+
+	// Group policy is scenario-scoped, strict before the deadline and quorum-based afterwards.
+	{
+		TestArena PolicyArena;
+		TestScenario PolicyRun(SCENEKIND_DUNGEON);
+		PolicyRun.Bind(&PolicyArena.m_Game, 90);
+		PolicyRun.SetParticipants(4);
+		for(int CID = 0; CID < 4; ++CID)
+			PolicyRun.SetParticipantActive(CID, true);
+		PolicyRun.SetBlueprint(nlohmann::json::parse(R"({
+			"group_policy":{"resolve_after":2,"min_participants":2,"min_ratio":0.5},
+			"steps":[{"id":"gate","components":[{"type":"wait","duration":100}]}]
+		})"));
+		PolicyRun.Start();
+		assert(PolicyRun.IsRunning());
+		assert(!PolicyRun.IsGroupQuorumActive());
+		assert(!PolicyRun.IsEntireGroupSatisfied(4, 3));
+		PolicyArena.m_pServer->Advance(2);
+		assert(PolicyRun.IsGroupQuorumActive());
+		assert(PolicyRun.IsEntireGroupSatisfied(4, 2));
+		assert(!PolicyRun.IsEntireGroupSatisfied(4, 1));
+		assert(!PolicyRun.IsEntireGroupSatisfied(1, 1));
+		assert(!PolicyRun.IsEntireGroupSatisfied(0, 0));
+		PolicyRun.Stop();
+
+		TestScenario SingleRun(SCENEKIND_UNIVERSAL);
+		SingleRun.Bind(&PolicyArena.m_Game, 91);
+		SingleRun.SetBlueprint(nlohmann::json::parse(R"({
+			"group_policy":{"resolve_after":2,"min_participants":1,"min_ratio":0},
+			"steps":[{"id":"gate"}]
+		})"));
+		SingleRun.Start();
+		assert(!SingleRun.IsRunning());
+
+		TestScenario InvalidRun(SCENEKIND_DUNGEON);
+		InvalidRun.Bind(&PolicyArena.m_Game, 92);
+		InvalidRun.SetBlueprint(nlohmann::json::parse(R"({
+			"group_policy":{"resolve_after":0,"min_participants":1,"min_ratio":0},
+			"steps":[{"id":"gate"}]
+		})"));
+		InvalidRun.Start();
+		assert(!InvalidRun.IsRunning());
 	}
 
 	for(int Kind : {SCENEKIND_UNIVERSAL, SCENEKIND_WORLD, SCENEKIND_DUNGEON})
