@@ -967,41 +967,44 @@ class ScenarioMobDistanceCondition final : public ConditionBranchComponent
 	{
 		float BestDistanceSquared = std::numeric_limits<float>::max();
 		bool FoundPair = false;
-		const auto ConsiderPair = [&BestDistanceSquared, &FoundPair](vec2 Source, vec2 Target)
-		{
-			const float Candidate = distance_squared(Source, Target);
-			if(!FoundPair || Candidate < BestDistanceSquared)
-			{
-				BestDistanceSquared = Candidate;
-				FoundPair = true;
-			}
-		};
-
 		Scenario()->ForEachTagged(m_Tag, [&](CPlayerBot& SourceBot)
 		{
 			auto* pSource = SourceBot.GetCharacter();
 			if(!pSource || !pSource->IsAlive())
 				return;
 
-			if(m_TargetMode == "participants")
+			const vec2 SourcePos = pSource->GetPos();
+			const auto Target = FindNearestPosition(SourcePos, 0.f, [&](const auto& Consider)
 			{
-				ForEachScenarioPlayer([&](CPlayer* pPlayer)
+				if(m_TargetMode == "participants")
 				{
-					auto* pTarget = pPlayer->GetCharacter();
-					if(pTarget && pTarget->IsAlive() && pPlayer->GetCID() != SourceBot.GetCID())
-						ConsiderPair(pSource->GetPos(), pTarget->GetPos());
-				});
-				return;
-			}
-
-			Scenario()->ForEachTagged(m_TargetTag, [&](CPlayerBot& TargetBot)
-			{
-				if(TargetBot.GetCID() == SourceBot.GetCID())
+					ForEachScenarioPlayer([&](CPlayer* pPlayer)
+					{
+						auto* pTarget = pPlayer->GetCharacter();
+						if(pTarget && pTarget->IsAlive() && pPlayer->GetCID() != SourceBot.GetCID())
+							Consider(pTarget->GetPos());
+					});
 					return;
-				auto* pTarget = TargetBot.GetCharacter();
-				if(pTarget && pTarget->IsAlive())
-					ConsiderPair(pSource->GetPos(), pTarget->GetPos());
+				}
+
+				Scenario()->ForEachTagged(m_TargetTag, [&](CPlayerBot& TargetBot)
+				{
+					if(TargetBot.GetCID() == SourceBot.GetCID())
+						return;
+					auto* pTarget = TargetBot.GetCharacter();
+					if(pTarget && pTarget->IsAlive())
+						Consider(pTarget->GetPos());
+				});
 			});
+			if(!Target)
+				return;
+
+			const float CandidateDistanceSquared = distance_squared(SourcePos, *Target);
+			if(!FoundPair || CandidateDistanceSquared < BestDistanceSquared)
+			{
+				BestDistanceSquared = CandidateDistanceSquared;
+				FoundPair = true;
+			}
 		});
 
 		if(!FoundPair)
