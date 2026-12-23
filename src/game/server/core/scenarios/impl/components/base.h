@@ -6,6 +6,9 @@
 #include <game/server/gamecontext.h>
 #include <game/server/player.h>
 
+#include <cmath>
+#include <limits>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -161,6 +164,28 @@ protected:
 	void ForEachScenarioPlayer(F&& Func) const
 	{
 		GetParticipants().ForEach(std::forward<F>(Func));
+	}
+
+	//! Nearest point supplied by Visit; zero disables the cap, negative/non-finite ranges reject every target.
+	template<typename TVisit>
+	std::optional<vec2> FindNearestPosition(vec2 Origin, float MaxRange, TVisit&& Visit) const
+	{
+		if(!(MaxRange >= 0.f) || MaxRange > 99999.f || !std::isfinite(MaxRange))
+			return std::nullopt;
+		std::optional<vec2> Best;
+		float BestDistanceSquared = MaxRange > 0.f
+			? MaxRange * MaxRange
+			: std::numeric_limits<float>::max();
+		Visit([&](vec2 Candidate)
+		{
+			const float CandidateDistance = distance_squared(Origin, Candidate);
+			if(CandidateDistance <= BestDistanceSquared)
+			{
+				Best = Candidate;
+				BestDistanceSquared = CandidateDistance;
+			}
+		});
+		return Best;
 	}
 
 	/**
@@ -365,22 +390,32 @@ protected:
 	virtual bool EvaluateCondition(const ScenarioParticipants& Participants) const = 0;
 
 	//! Evaluates the condition and the timeout for one tick. Returns true when the gate ended.
-	bool TickBranch(const ScenarioParticipants& Participants)
+	//! Resolves a condition gate to an explicit route, or applies the shared fail/timeout rules.
+	bool TickBranchTo(const StepId& Target)
 	{
-		if(EvaluateCondition(Participants))
+		if(!Target.empty())
 		{
-			OnPassed(Participants);
-			FinishPassed();
+			FinishBranch(Target);
 			return true;
 		}
-
 		if(ShouldFail())
 		{
 			FinishTimedOut();
 			return true;
 		}
-
 		return false;
+	}
+
+	bool TickBranch(const ScenarioParticipants& Participants)
+	{
+		if(EvaluateCondition(Participants))
+		{
+			OnPassed(Participants);
+			// A matched legacy gate with no explicit pass link proceeds in normal step order.
+			FinishPassed();
+			return true;
+		}
+		return TickBranchTo({});
 	}
 
 private:

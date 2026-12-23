@@ -12,8 +12,10 @@
 
 #include "base.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <optional>
 
 namespace
 {
@@ -68,9 +70,10 @@ namespace
  * stops), `interval` seconds between rounds, and `simultaneous` decides whether all areas in a
  * round strike together or one after another.
  *
- * During the attack the tagged mobs can be held in place (`freeze`: movement, gravity and
- * incoming damage are blocked, including in the air) and shielded (`invulnerable`); both are
- * restored when the component ends or the scenario stops, so nothing leaks into the next step.
+ * Directional shapes (rectangle, line and cone) automatically pin the tagged mobs in place
+ * for the component lifetime; other shapes can opt into `freeze`. This disables movement/gravity
+ * only — incoming damage remains enabled. `invulnerable` is an independent optional shield
+ * override and its original value is restored when the component ends.
  */
 class ScenarioMobAttackComponent final : public PlayerAwareComponent
 {
@@ -79,6 +82,7 @@ class ScenarioMobAttackComponent final : public PlayerAwareComponent
 		vec2 Pos {};
 		int FromCID {-1};
 		float AngleDeg {};
+		bool TargetResolved {true};
 	};
 
 	// a mob the component froze or re-shielded: remembered to put it back on end
@@ -87,12 +91,14 @@ class ScenarioMobAttackComponent final : public PlayerAwareComponent
 		int CID {};
 		vec2 Pos {};
 		bool OriginalInvulnerable {};
+		bool OriginalMovementDisabled {};
 	};
 
 	enum Phase
 	{
 		PhaseWarning,
-		PhaseStriking
+		PhaseStriking,
+		PhaseCooldown
 	};
 
 	std::string m_Tag;
@@ -101,7 +107,7 @@ class ScenarioMobAttackComponent final : public PlayerAwareComponent
 	std::string m_DirectionMode;
 	vec2 m_Position {};
 	vec2 m_Offset {};
-	ScenarioNumberField m_Radius {100}, m_Width {0}, m_Height {0}, m_Length {0};
+	ScenarioNumberField m_Radius {100}, m_Width {0}, m_Height {0}, m_Length {0}, m_TargetRange {0};
 	ScenarioNumberField m_Angle {0}, m_Spread {90}, m_Prepare {2}, m_Damage {10};
 	ScenarioNumberField m_Strikes {1}, m_Interval {0};
 	int m_Count {1};
@@ -138,24 +144,25 @@ public:
 			throw std::invalid_argument("tag is required");
 		m_Shape = j.value("shape", std::string("circle"));
 		m_Anchor = j.value("anchor", std::string("mob"));
-		m_DirectionMode = j.value("direction", std::string("angle"));
-		if(m_DirectionMode != "target")
-			m_DirectionMode = "angle";
+		m_DirectionMode = j.value("direction", std::string("target"));
+		if(m_DirectionMode != "target" && m_DirectionMode != "angle")
+			m_DirectionMode = "target";
 		m_Position = j.value("position", vec2 {});
 		m_Offset = j.value("offset", vec2 {});
 		m_Radius = ParseNumberField(j, "radius", 100);
 		m_Width = ParseNumberField(j, "width", 0);
 		m_Height = ParseNumberField(j, "height", 0);
 		m_Length = ParseNumberField(j, "length", 0);
+		m_TargetRange = ParseNumberField(j, "target_range", 0);
 		m_Angle = ParseNumberField(j, "angle", 0);
 		m_Spread = ParseNumberField(j, "spread", 90);
 		m_Prepare = ParseNumberField(j, "prepare", 2);
 		m_Damage = ParseNumberField(j, "damage", 10);
 		m_Strikes = ParseNumberField(j, "strikes", 1);
-		m_Interval = ParseNumberField(j, "interval", 0);
+		m_Interval = ParseNumberField(j, "interval", 1);
 		m_Count = j.value("count", 1);
 		m_Simultaneous = j.value("simultaneous", true);
-		m_Freeze = j.value("freeze", false);
+		m_Freeze = IsDirectionalShape() || j.value("freeze", false);
 		m_Invulnerable = j.value("invulnerable", std::string(""));
 		m_Effect = j.value("effect", std::string("explosion"));
 	}
@@ -361,57 +368,50 @@ private:
 		// chase a participant after it has appeared on the map.
 		m_vStrikeCenters = Centers();
 		const float FixedAngle = float(EvalNumberField(m_Angle));
+		const float TargetRange = float(EvalNumberField(m_TargetRange));
 		for(auto& Center : m_vStrikeCenters)
 		{
 			Center.AngleDeg = FixedAngle;
 			if(m_DirectionMode != "target" || !IsDirectionalShape())
 				continue;
 
+			Center.TargetResolved = false;
+			std::optional<vec2> Target;
 			if(m_Anchor == "player")
 			{
-				vec2 SourcePos {};
-				float BestDistance = 0.0f;
-				bool FoundSource = false;
-				Scenario()->ForEachTagged(m_Tag, [&](CPlayerBot& Bot)
+				// A player-anchored area points back toward the nearest attacking mob.
+				Target = FindNearestPosition(Center.Pos, TargetRange, [&](const auto& Consider)
 				{
-					auto* pChr = Bot.GetCharacter();
-					if(!pChr || !pChr->IsAlive())
-						return;
-					const vec2 Candidate = pChr->GetPos();
-					const float CandidateDistance = distance_squared(Center.Pos, Candidate);
-					if(!FoundSource || CandidateDistance < BestDistance)
+					Scenario()->ForEachTagged(m_Tag, [&](CPlayerBot& Bot)
 					{
-						SourcePos = Candidate;
-						BestDistance = CandidateDistance;
-						FoundSource = true;
-					}
+						auto* pChr = Bot.GetCharacter();
+						if(pChr && pChr->IsAlive())
+							Consider(pChr->GetPos());
+					});
 				});
-				if(FoundSource)
-					Center.AngleDeg = AngleFromTo(SourcePos, Center.Pos, FixedAngle);
 			}
 			else
 			{
-				vec2 TargetPos {};
-				float BestDistance = 0.0f;
-				bool FoundTarget = false;
-				ForEachScenarioPlayer([&](CPlayer* pPlayer)
+				Target = FindNearestPosition(Center.Pos, TargetRange, [&](const auto& Consider)
 				{
-					auto* pChr = pPlayer->GetCharacter();
-					if(!pChr || !pChr->IsAlive())
-						return;
-					const vec2 Candidate = pChr->GetPos();
-					const float CandidateDistance = distance_squared(Center.Pos, Candidate);
-					if(!FoundTarget || CandidateDistance < BestDistance)
+					ForEachScenarioPlayer([&](CPlayer* pPlayer)
 					{
-						TargetPos = Candidate;
-						BestDistance = CandidateDistance;
-						FoundTarget = true;
-					}
+						auto* pChr = pPlayer->GetCharacter();
+						if(pChr && pChr->IsAlive())
+							Consider(pChr->GetPos());
+					});
 				});
-				if(FoundTarget)
-					Center.AngleDeg = AngleFromTo(Center.Pos, TargetPos, FixedAngle);
+			}
+			if(Target)
+			{
+				Center.AngleDeg = AngleFromTo(Center.Pos, *Target, FixedAngle);
+				Center.TargetResolved = true;
 			}
 		}
+		m_vStrikeCenters.erase(
+			std::remove_if(m_vStrikeCenters.begin(), m_vStrikeCenters.end(),
+				[](const Center& Area) { return !Area.TargetResolved; }),
+			m_vStrikeCenters.end());
 		const int PrepareTicks = std::max(1, round_to_int(std::max(0.f, float(EvalNumberField(m_Prepare))) * Server()->TickSpeed()));
 		m_DeadlineTick = int64_t(Server()->Tick()) + PrepareTicks;
 
@@ -443,7 +443,13 @@ private:
 		++m_Round;
 		const int Strikes = EvalNumberField(m_Strikes);
 		if(Strikes <= 0 || m_Round < Strikes)
-			BeginRound();
+		{
+			// Separate repeated rounds. Without a cooldown, strikes: 0 and prepare: 0
+			// can redraw and hit every server tick.
+			ClearMarkers();
+			m_Phase = PhaseCooldown;
+			m_DeadlineTick = int64_t(Server()->Tick()) + m_IntervalTick;
+		}
 		else
 			Finish();
 	}
@@ -466,7 +472,7 @@ private:
 
 				pChr->SetPos(Frozen.Pos);
 				pChr->SetVelocity({});
-				pChr->Core()->m_Vel = {};
+				pChr->m_Core.m_Vel = {};
 				return;
 			}
 		});
@@ -474,7 +480,7 @@ private:
 
 	void OnStartImpl() override
 	{
-		m_IntervalTick = Server() ? std::max(1, round_to_int(std::max(0.1f, float(EvalNumberField(m_Interval))) * Server()->TickSpeed())) : 1;
+		m_IntervalTick = Server() ? std::max(1, round_to_int(std::max(0.5f, float(EvalNumberField(m_Interval))) * Server()->TickSpeed())) : 1;
 
 		// the attacking mobs are the only ones this component may pin down
 		if(m_Freeze || !m_Invulnerable.empty())
@@ -485,13 +491,14 @@ private:
 				if(!pChr)
 					return;
 				const bool OriginalInvulnerable = Bot.GetMobInfo().m_Invulnerable;
-				// Save the original shield only for an explicitly requested temporary change.
+				const bool OriginalMovementDisabled = pChr->m_Core.m_MovingDisabled;
+				// Movement-only freeze: incoming damage and the mob shield remain untouched.
 				if(m_Freeze)
-					pChr->SetScenarioRestrictions(true, true, false);
+					pChr->SetScenarioMovementDisabled(true);
 				if(!m_Invulnerable.empty())
 					Bot.GetMobInfo().m_Invulnerable = (m_Invulnerable == "true");
 				if(m_Freeze || !m_Invulnerable.empty())
-					m_vFrozen.push_back({Bot.GetCID(), pChr->GetPos(), OriginalInvulnerable});
+					m_vFrozen.push_back({Bot.GetCID(), pChr->GetPos(), OriginalInvulnerable, OriginalMovementDisabled});
 			});
 		}
 
@@ -514,6 +521,13 @@ private:
 		RefreshMarkerMask();
 
 		const int Tick = Server()->Tick();
+
+		if(m_Phase == PhaseCooldown)
+		{
+			if(Tick >= m_DeadlineTick)
+				BeginRound();
+			return;
+		}
 
 		// The turquoise outline is the safe-to-read telegraph; turn it red for the final
 		// 750 ms so the impact is visually imminent without flashing the entire preparation.
@@ -623,7 +637,7 @@ private:
 				if(auto* pChr = Bot.GetCharacter())
 				{
 					if(m_Freeze)
-						pChr->SetScenarioRestrictions(false, false, false);
+						pChr->SetScenarioMovementDisabled(Frozen.OriginalMovementDisabled);
 				}
 				if(!m_Invulnerable.empty())
 					Bot.GetMobInfo().m_Invulnerable = Frozen.OriginalInvulnerable;

@@ -1635,7 +1635,7 @@ void CCharacter::HandleTuning()
 	HandleIndependentTuning();
 }
 
-void CCharacter::SetScenarioRestrictions(bool MovementDisabled, bool IncomingDamageDisabled, bool OutgoingDamageDisabled)
+void CCharacter::SetScenarioMovementDisabled(bool MovementDisabled)
 {
 	if(MovementDisabled)
 	{
@@ -1655,6 +1655,11 @@ void CCharacter::SetScenarioRestrictions(bool MovementDisabled, bool IncomingDam
 		m_ReckoningTick = 0;
 	}
 	m_Core.m_MovingDisabled = MovementDisabled;
+}
+
+void CCharacter::SetScenarioRestrictions(bool MovementDisabled, bool IncomingDamageDisabled, bool OutgoingDamageDisabled)
+{
+	SetScenarioMovementDisabled(MovementDisabled);
 	m_ScenarioIncomingDamageDisabled = IncomingDamageDisabled;
 	m_ScenarioOutgoingDamageDisabled = OutgoingDamageDisabled;
 }

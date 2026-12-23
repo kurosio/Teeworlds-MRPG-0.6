@@ -30,6 +30,7 @@ template struct ComponentRegistrar<ScenarioCheckComponent>;
 template struct ComponentRegistrar<ScenarioSpawnMobs>;
 template struct ComponentRegistrar<ScenarioMobControl>;
 template struct ComponentRegistrar<ScenarioMobCondition>;
+template struct ComponentRegistrar<ScenarioMobDistanceCondition>;
 template struct ComponentRegistrar<ScenarioDynamicConditionComponent>;
 template struct ComponentRegistrar<ScenarioMovementConditionComponent>;
 template struct ComponentRegistrar<ScenarioBranchRandomComponent>;
