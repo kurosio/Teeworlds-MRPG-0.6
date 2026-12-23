@@ -1,4 +1,5 @@
 #include "balance.h"
+#include <base/balance_math.h>
 
 #include <engine/server.h>
 #include <game/server/gamecontext.h>
@@ -192,26 +193,10 @@ int Balance::CalculateScenarioMobPower(
 	// 3. Scale the base power by a bonus percentage that
 	//    accounts for solo vs group context.
 	// -------------------------------------------------------
-	const float AvgBudget = TotalBudget / static_cast<float>(ValidCount);
-	const float BlendedBudget = AvgBudget * 0.7f + MaxBudget * 0.3f;
-	const float Effective = DiminishingReturns(BlendedBudget, Cfg.DiminishingKnee);
-
-	const float Weight = IsGroupScenario
-		? Cfg.GroupStatBaseWeight
-		: Cfg.SoloStatBaseWeight;
-
-	const float GroupMultiplier = IsGroupScenario
-		? std::sqrt(static_cast<float>(ValidCount))
-		: 1.0f;
-
-	// BonusPercent represents how much stronger the mob becomes
-	const float BonusPercent = (Effective / Cfg.DiminishingKnee) * Weight * GroupMultiplier;
-	const float ClampedBonusPercent = std::clamp(BonusPercent, 0.0f, 3.0f);
-
-	const int FinalPower = static_cast<int>(
-		std::round(static_cast<float>(ClampedBase) * (1.0f + ClampedBonusPercent)));
-
-	return std::clamp(FinalPower, ClampedBase, Cfg.MaxPower);
+	return mrpg::balance::calculate_scenario_mob_power_from_budgets(
+		BasePower, ValidCount, TotalBudget, MaxBudget, IsGroupScenario,
+		Cfg.MinPower, Cfg.MaxPower, Cfg.SoloStatBaseWeight,
+		Cfg.GroupStatBaseWeight, Cfg.DiminishingKnee);
 }
 
 // -------------------------------------------------------
