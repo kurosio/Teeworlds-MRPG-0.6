@@ -5,8 +5,8 @@
 
 #include <generated/server_data.h>
 
-#include <game/server/gamecontext.h>
 #include <game/server/entity.h>
+#include <game/server/gamecontext.h>
 #include <game/server/player.h>
 #include <game/server/playerbot.h>
 
@@ -329,8 +329,11 @@ private:
 		const int PrepareTicks = std::max(1, round_to_int(std::max(0.f, float(EvalNumberField(m_Prepare))) * Server()->TickSpeed()));
 		m_DeadlineTick = int64_t(Server()->Tick()) + PrepareTicks;
 		m_NextWarningTick = Server()->Tick() + std::max(1, Server()->TickSpeed() / 2);
+		const int SequentialTailTicks = m_Simultaneous ? 0 :
+			std::max(0, int(m_vStrikeCenters.size()) - 1) * m_IntervalTick;
+		const int64_t MarkerExpireTick = m_DeadlineTick + SequentialTailTicks + 1;
 		for(const auto& Center : m_vStrikeCenters)
-			DrawArea(Center, m_DeadlineTick);
+			DrawArea(Center, MarkerExpireTick);
 	}
 
 	void AdvanceOrFinish()
@@ -420,7 +423,7 @@ private:
 			{
 				for(const auto& Center : m_vStrikeCenters)
 					GS()->CreateExplosion(Center.Pos, -1, WEAPON_WORLD, 0);
-				m_NextWarningTick = Tick + Server()->TickSpeed();
+				m_NextWarningTick = Tick + std::max(1, Server()->TickSpeed() / 2);
 			}
 			if(Tick >= m_DeadlineTick)
 			{
