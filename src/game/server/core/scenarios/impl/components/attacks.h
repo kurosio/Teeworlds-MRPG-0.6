@@ -5,6 +5,7 @@
 
 #include <generated/server_data.h>
 
+#include <game/server/core/entities/group/entitiy_group.h>
 #include <game/server/gamecontext.h>
 #include <game/server/player.h>
 #include <game/server/playerbot.h>
@@ -49,15 +50,16 @@ namespace
 	}
 }
 
+
 /**
  * @class ScenarioMobAttackComponent
  * @brief A tagged mob group warns a danger area, then strikes the participants inside it.
  *
  * One component is a whole attack pattern. The group warns every strike area for `prepare`
- * seconds (a pulsing explosion at each strike center — the existing area visual, drawn at the
- * exact centers that will be struck, so the warning and the strike always match), then strikes:
- * the participants whose character is inside the shape take `damage`. The shape is a circle, a
- * rotated rectangle, a line (a thin rectangle) or a cone.
+ * seconds. A typed Laser Snap outline shows the exact collision shape (circle, rectangle, line
+ * or cone sector) during the wind-up. The outline is visible only to scenario participants,
+ * changes to the urgent laser color shortly before impact, and remains fixed for the full round.
+ * Moving away from the marked shape is a valid dodge.
  *
  * Strike centers are positioned relative to the tagged mobs (`mob` — one area per living mob),
  * the participants (`player`), a fixed map point (`position`) or random points around a point
@@ -111,9 +113,18 @@ class ScenarioMobAttackComponent final : public PlayerAwareComponent
 	int m_AreaIndex {};
 	int64_t m_DeadlineTick {};
 	int64_t m_AreaDeadlineTick {};
-	int64_t m_NextWarningTick {};
 	int m_IntervalTick {};
 	std::vector<FrozenMob> m_vFrozen;
+	std::vector<Center> m_vStrikeCenters;
+	std::shared_ptr<CEntityGroup> m_pMarkerGroup;
+	int64_t m_MarkerMask {};
+	bool m_MarkerUrgent {};
+	float m_ResolvedRadius {100.f};
+	float m_ResolvedWidth {};
+	float m_ResolvedHeight {};
+	float m_ResolvedLength {};
+	float m_ResolvedAngle {};
+	float m_ResolvedSpread {90.f};
 
 public:
 	static constexpr std::string_view Name = "mob_attack";
@@ -148,59 +159,215 @@ public:
 private:
 	bool Hits(vec2 Pos, vec2 Center) const
 	{
-		const float Radius = float(EvalNumberField(m_Radius));
-		const float Width = float(EvalNumberField(m_Width));
-		const float Height = float(EvalNumberField(m_Height));
-		const float Length = float(EvalNumberField(m_Length));
-		const float Angle = float(EvalNumberField(m_Angle));
-		const float Spread = float(EvalNumberField(m_Spread));
 		if(m_Shape == "rect")
-			return IsInRotatedRect(Pos, Center, Width, Height, Angle);
+			return m_ResolvedWidth > 0.f && m_ResolvedHeight > 0.f &&
+				IsInRotatedRect(Pos, Center, m_ResolvedWidth, m_ResolvedHeight, m_ResolvedAngle);
 		if(m_Shape == "line")
-			return IsInRotatedRect(Pos, Center, Length, Width, Angle);
+			return m_ResolvedLength > 0.f && m_ResolvedWidth > 0.f &&
+				IsInRotatedRect(Pos, Center, m_ResolvedLength, m_ResolvedWidth, m_ResolvedAngle);
 		if(m_Shape == "cone")
-			return IsInCone(Pos, Center, Radius, Angle, Spread);
-		return IsInCircle(Pos, Center, Radius);
+			return m_ResolvedRadius > 0.f && IsInCone(Pos, Center, m_ResolvedRadius, m_ResolvedAngle, m_ResolvedSpread);
+		return IsInCircle(Pos, Center, m_ResolvedRadius);
+	}
+
+	vec2 RotateOffset(vec2 Offset) const
+	{
+		const float Angle = m_ResolvedAngle * pi / 180.f;
+		const float CosAngle = std::cos(Angle);
+		const float SinAngle = std::sin(Angle);
+		return vec2(
+			Offset.x * CosAngle - Offset.y * SinAngle,
+			Offset.x * SinAngle + Offset.y * CosAngle);
+	}
+
+	void ClearMarkers()
+	{
+		if(!m_pMarkerGroup)
+			return;
+
+		m_pMarkerGroup->ForEachEntity([](CBaseEntity* pEntity)
+		{
+			pEntity->MarkForDestroy();
+		});
+		m_pMarkerGroup.reset();
+		m_MarkerMask = 0;
+		m_MarkerUrgent = false;
+	}
+
+	void SetMarkerLaserType(int LaserType)
+	{
+		if(!m_pMarkerGroup)
+			return;
+
+		m_pMarkerGroup->ForEachEntity([LaserType](CBaseEntity* pEntity)
+		{
+			// This marker group contains only CLaserEntity instances.
+			static_cast<CLaserEntity*>(pEntity)->GetOptions().LaserType = LaserType;
+		});
+	}
+
+	void RefreshMarkerMask()
+	{
+		if(!m_pMarkerGroup)
+			return;
+
+		int64_t CurrentMask = 0;
+		ForEachScenarioPlayer([&CurrentMask](CPlayer* pPlayer)
+		{
+			CurrentMask |= CmaskOne(pPlayer->GetCID());
+		});
+		if(CurrentMask == m_MarkerMask)
+			return;
+
+		m_MarkerMask = CurrentMask;
+		m_pMarkerGroup->ForEachEntity([CurrentMask](CBaseEntity* pEntity)
+		{
+			pEntity->SetMask(CurrentMask);
+		});
+	}
+
+	void AddMarker(vec2 From, vec2 To) const
+	{
+		if(!m_pMarkerGroup || distance(From, To) < 1.f)
+			return;
+
+		if(auto* pLaser = m_pMarkerGroup->CreateLaser(From, To, LASERTYPE_DOOR))
+			pLaser->SetMask(m_MarkerMask);
+	}
+
+	void DrawClosedOutline(const std::vector<vec2>& vPoints) const
+	{
+		if(vPoints.size() < 2)
+			return;
+		for(size_t i = 0; i < vPoints.size(); ++i)
+			AddMarker(vPoints[i], vPoints[(i + 1) % vPoints.size()]);
+	}
+
+	void DrawArea(const Center& Center) const
+	{
+		constexpr int CircleSegments = 24;
+		if(m_Shape == "circle")
+		{
+			std::vector<vec2> vPoints;
+			vPoints.reserve(CircleSegments);
+			for(int i = 0; i < CircleSegments; ++i)
+			{
+				const float Angle = 2.f * pi * i / CircleSegments;
+				vPoints.push_back(Center.Pos + vec2(cos(Angle), sin(Angle)) * m_ResolvedRadius);
+			}
+			DrawClosedOutline(vPoints);
+
+			// Four short inward ticks make the radius readable without crossing the target area.
+			for(int i = 0; i < 4; ++i)
+			{
+				const float Angle = i * pi * 0.5f;
+				const vec2 Direction = vec2(cos(Angle), sin(Angle));
+				AddMarker(Center.Pos + Direction * (m_ResolvedRadius * 0.82f),
+					Center.Pos + Direction * (m_ResolvedRadius * 0.98f));
+			}
+			return;
+		}
+
+		if(m_Shape == "rect" || m_Shape == "line")
+		{
+			const float HalfWidth = (m_Shape == "line" ? m_ResolvedLength : m_ResolvedWidth) * 0.5f;
+			const float HalfHeight = (m_Shape == "line" ? m_ResolvedWidth : m_ResolvedHeight) * 0.5f;
+			DrawClosedOutline({
+				Center.Pos + RotateOffset(vec2(-HalfWidth, -HalfHeight)),
+				Center.Pos + RotateOffset(vec2(HalfWidth, -HalfHeight)),
+				Center.Pos + RotateOffset(vec2(HalfWidth, HalfHeight)),
+				Center.Pos + RotateOffset(vec2(-HalfWidth, HalfHeight))
+			});
+			return;
+		}
+
+		// A cone is drawn as two straight sides and a segmented arc.
+		const float StartAngle = (m_ResolvedAngle - m_ResolvedSpread * 0.5f) * pi / 180.f;
+		const float EndAngle = (m_ResolvedAngle + m_ResolvedSpread * 0.5f) * pi / 180.f;
+		const int Segments = std::max(6, round_to_int(CircleSegments * m_ResolvedSpread / 360.f));
+		vec2 Previous = Center.Pos + vec2(cos(StartAngle), sin(StartAngle)) * m_ResolvedRadius;
+		AddMarker(Center.Pos, Previous);
+		for(int i = 1; i <= Segments; ++i)
+		{
+			const float Angle = StartAngle + (EndAngle - StartAngle) * i / Segments;
+			const vec2 Next = Center.Pos + vec2(cos(Angle), sin(Angle)) * m_ResolvedRadius;
+			AddMarker(Previous, Next);
+			Previous = Next;
+		}
+		AddMarker(Previous, Center.Pos);
 	}
 
 	std::vector<Center> Centers() const
 	{
-		std::vector<Center> vCenters;
+		std::vector<Center> m_vStrikeCenters;
 		if(m_Anchor == "position")
 		{
-			vCenters.push_back({m_Position + m_Offset, -1});
-			return vCenters;
+			m_vStrikeCenters.push_back({m_Position + m_Offset, -1});
+			return m_vStrikeCenters;
 		}
 		if(m_Anchor == "player")
 		{
 			ForEachScenarioPlayer([&](CPlayer* pPlayer)
 			{
 				if(auto* pChr = pPlayer->GetCharacter())
-					vCenters.push_back({pChr->GetPos() + m_Offset, -1});
+					m_vStrikeCenters.push_back({pChr->GetPos() + m_Offset, -1});
 			});
-			return vCenters;
+			return m_vStrikeCenters;
 		}
 		if(m_Anchor == "random")
 		{
 			const float Radius = float(EvalNumberField(m_Radius));
 			for(int i = 0; i < std::max(1, m_Count); ++i)
-				vCenters.push_back({RandomPointInCircle(m_Position + m_Offset, Radius), -1});
-			return vCenters;
+				m_vStrikeCenters.push_back({RandomPointInCircle(m_Position + m_Offset, Radius), -1});
+			return m_vStrikeCenters;
 		}
 		Scenario()->ForEachTagged(m_Tag, [&](CPlayerBot& Bot)
 		{
 			if(auto* pChr = Bot.GetCharacter())
-				vCenters.push_back({pChr->GetPos() + m_Offset, Bot.GetCID()});
+				m_vStrikeCenters.push_back({pChr->GetPos() + m_Offset, Bot.GetCID()});
 		});
-		return vCenters;
+		return m_vStrikeCenters;
 	}
 
 	void BeginRound()
 	{
+		ClearMarkers();
 		m_Phase = PhaseWarning;
 		m_AreaIndex = 0;
-		m_DeadlineTick = Deadline(Server()->Tick(), Server()->TickSpeed(), EvalNumberField(m_Prepare));
-		m_NextWarningTick = Server()->Tick() + Server()->TickSpeed();
+		m_ResolvedRadius = std::max(0.f, float(EvalNumberField(m_Radius)));
+		m_ResolvedWidth = std::max(0.f, float(EvalNumberField(m_Width)));
+		m_ResolvedHeight = std::max(0.f, float(EvalNumberField(m_Height)));
+		m_ResolvedLength = std::max(0.f, float(EvalNumberField(m_Length)));
+		m_ResolvedAngle = float(EvalNumberField(m_Angle));
+		m_ResolvedSpread = clamp(float(EvalNumberField(m_Spread)), 1.f, 360.f);
+
+		// Lock both the centers and dimensions for this entire wind-up. A telegraph must never
+		// chase a participant after it has appeared on the map.
+		m_vStrikeCenters = Centers();
+		const int PrepareTicks = std::max(1, round_to_int(std::max(0.f, float(EvalNumberField(m_Prepare))) * Server()->TickSpeed()));
+		m_DeadlineTick = int64_t(Server()->Tick()) + PrepareTicks;
+
+		// Keep the laser outline private to the participants of this scenario.
+		m_MarkerMask = 0;
+		ForEachScenarioPlayer([this](CPlayer* pPlayer)
+		{
+			m_MarkerMask |= CmaskOne(pPlayer->GetCID());
+		});
+		if(m_MarkerMask && !m_vStrikeCenters.empty())
+		{
+			m_pMarkerGroup = CEntityGroup::NewGroup(&GS()->m_World, CGameWorld::ENTTYPE_VISUAL);
+			for(const auto& Center : m_vStrikeCenters)
+				DrawArea(Center);
+
+			// Degenerate shapes can produce no drawable edges. Do not retain an empty
+			// world-owned group until the next round.
+			if(!m_pMarkerGroup->IsActive())
+			{
+				m_pMarkerGroup->Clear();
+				m_pMarkerGroup.reset();
+				m_MarkerMask = 0;
+			}
+		}
 	}
 
 	void AdvanceOrFinish()
@@ -274,11 +441,20 @@ private:
 		}
 
 		EnforceFreeze();
+		RefreshMarkerMask();
 
-		const auto vCenters = Centers();
 		const int Tick = Server()->Tick();
 
-		if(vCenters.empty())
+		// The turquoise outline is the safe-to-read telegraph; turn it red for the final
+		// 750 ms so the impact is visually imminent without flashing the entire preparation.
+		const int UrgentTicks = std::max(1, Server()->TickSpeed() * 3 / 4);
+		if(m_pMarkerGroup && !m_MarkerUrgent && m_DeadlineTick - Tick <= UrgentTicks)
+		{
+			SetMarkerLaserType(LASERTYPE_FREEZE);
+			m_MarkerUrgent = true;
+		}
+
+		if(m_vStrikeCenters.empty())
 		{
 			Finish();
 			return;
@@ -286,18 +462,13 @@ private:
 
 		if(m_Phase == PhaseWarning)
 		{
-			// the warning: one pulse of the area visual per second, at the exact strike centers
-			if(Tick >= m_NextWarningTick)
-			{
-				for(const auto& Center : vCenters)
-					GS()->CreateExplosion(Center.Pos, -1, WEAPON_WORLD, 0);
-				m_NextWarningTick = Tick + Server()->TickSpeed();
-			}
+			// The fixed danger outline and its urgent color change are the warning. Replaying
+			// an explosion before damage is resolved makes a warning look like a confirmed hit.
 			if(Tick >= m_DeadlineTick)
 			{
 				if(m_Simultaneous)
 				{
-					for(const auto& Center : vCenters)
+					for(const auto& Center : m_vStrikeCenters)
 						Strike(Center);
 					AdvanceOrFinish();
 				}
@@ -305,8 +476,8 @@ private:
 				{
 					m_Phase = PhaseStriking;
 					m_AreaIndex = 0;
-					Strike(vCenters[0]);
-					if(vCenters.size() > 1)
+					Strike(m_vStrikeCenters[0]);
+					if(m_vStrikeCenters.size() > 1)
 						m_AreaDeadlineTick = Tick + m_IntervalTick;
 					else
 						AdvanceOrFinish();
@@ -318,9 +489,9 @@ private:
 		// sequential strike: one area every `interval`
 		if(Tick >= m_AreaDeadlineTick)
 		{
-			Strike(vCenters[m_AreaIndex]);
+			Strike(m_vStrikeCenters[m_AreaIndex]);
 			++m_AreaIndex;
-			if(m_AreaIndex >= int(vCenters.size()))
+			if(m_AreaIndex >= int(m_vStrikeCenters.size()))
 				AdvanceOrFinish();
 			else
 				m_AreaDeadlineTick = Tick + m_IntervalTick;
@@ -329,21 +500,46 @@ private:
 
 	void Strike(const Center& Center)
 	{
-		const int Damage = EvalNumberField(m_Damage);
+		const int Damage = std::max(0, EvalNumberField(m_Damage));
 		if(m_Effect == "hammer")
 			GS()->CreateHammerHit(Center.Pos);
 		else
 			GS()->CreateExplosion(Center.Pos, -1, WEAPON_WORLD, 0);
+
 		ForEachScenarioPlayer([&](CPlayer* pPlayer)
 		{
 			auto* pChr = pPlayer->GetCharacter();
-			if(pChr && Hits(pChr->GetPos(), Center.Pos))
-				pChr->TakeDamage(vec2(0, 0), Damage, Center.FromCID, WEAPON_WORLD);
+			if(!pChr || !Hits(pChr->GetPos(), Center.Pos))
+				return;
+
+			// TakeDamage can return false for lethal hits, while auto-healing may restore HP
+			// before this check. Combine its result with health and alive-state changes.
+			const vec2 HitPos = pChr->GetPos();
+			const int HealthBefore = pChr->Health();
+			const bool DamageApplied = pChr->TakeDamage({}, Damage, Center.FromCID, WEAPON_WORLD);
+			if(!DamageApplied && pChr->IsAlive() && pChr->Health() >= HealthBefore)
+				return;
+
+			// The per-target spark is only shown after health decreases. The area impact alone
+			// therefore represents the strike, while this additional event confirms a real hit.
+			GS()->CreateHammerHit(HitPos);
+
+			// Apply the shockwave only after confirmed damage, so blocked hits cannot push players.
+			vec2 Knockback = HitPos - Center.Pos;
+			if(length(Knockback) < 0.01f)
+				Knockback = vec2(0.f, -1.f);
+			Knockback = normalize(Knockback) * (m_Effect == "hammer" ? 11.f : 7.f);
+			Knockback.y -= 2.f;
+			if(pChr->IsAlive())
+				pChr->AddVelocity(Knockback);
 		});
 	}
 
 	void OnEndImpl() override
 	{
+		ClearMarkers();
+		m_vStrikeCenters.clear();
+
 		// put every pinned mob back: movement, damage and its original shield
 		if(m_vFrozen.empty() || !Server())
 			return;
