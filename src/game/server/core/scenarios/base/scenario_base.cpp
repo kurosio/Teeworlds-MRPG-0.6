@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <limits>
 #include <optional>
 #include <random>
@@ -252,6 +253,54 @@ ScenarioStep& ScenarioBase::AddStep(StepId ID, std::string Message, int DelayTic
 
 void ScenarioBase::SetupFromBlueprint(const nlohmann::json& Blueprint)
 {
+	m_GroupPolicy.reset();
+	if(Blueprint.is_object() && Blueprint.contains("group_policy"))
+	{
+		const auto& Policy = Blueprint["group_policy"];
+		const auto Invalid = [this](const char* pReason)
+		{
+			m_InvalidBlueprint = true;
+			dbg_msg("scenario", "scenario %d has invalid group_policy: %s", m_ScenarioID, pReason);
+		};
+		if(!IsGroupScenario())
+			Invalid("only group scenarios (dungeon/world) may use it");
+		else if(!Policy.is_object() || Policy.size() != 3 ||
+			!Policy.contains("resolve_after") || !Policy.contains("min_participants") || !Policy.contains("min_ratio"))
+			Invalid("expected exactly resolve_after, min_participants and min_ratio");
+		else
+		{
+			const auto ReadBoundedInteger = [](const nlohmann::json& Value, int Min, int Max, int& Out)
+			{
+				if(!Value.is_number_integer())
+					return false;
+				if(Value.is_number_unsigned())
+				{
+					const uint64_t Number = Value.get<uint64_t>();
+					if(Number < static_cast<uint64_t>(Min) || Number > static_cast<uint64_t>(Max))
+						return false;
+					Out = static_cast<int>(Number);
+					return true;
+				}
+				const int64_t Number = Value.get<int64_t>();
+				if(Number < Min || Number > Max)
+					return false;
+				Out = static_cast<int>(Number);
+				return true;
+			};
+
+			int ResolveAfter = 0;
+			int MinParticipants = 0;
+			const auto& RatioValue = Policy["min_ratio"];
+			if(!ReadBoundedInteger(Policy["resolve_after"], 1, 86400, ResolveAfter) ||
+				!ReadBoundedInteger(Policy["min_participants"], 1, MAX_PLAYERS, MinParticipants) ||
+				!RatioValue.is_number() || !std::isfinite(RatioValue.get<double>()) ||
+				RatioValue.get<double>() < 0.0 || RatioValue.get<double>() > 1.0)
+				Invalid("resolve_after must be 1..86400, min_participants 1..MAX_PLAYERS and min_ratio 0..1");
+			else
+				m_GroupPolicy = GroupPolicy{ResolveAfter, MinParticipants, RatioValue.get<double>()};
+		}
+	}
+
 	// parsing replaces the steps: a blueprint is read from scratch, never merged into
 	// a previous run of the same object
 	m_mSteps.clear();
@@ -318,6 +367,48 @@ void ScenarioBase::SetupFromBlueprint(const nlohmann::json& Blueprint)
 		m_pEvents = std::make_unique<ScenarioEvents>(*this, *Triggers);
 }
 
+bool ScenarioBase::IsParticipantActive(int ClientID) const
+{
+	if(!IsParticipant(ClientID) || !GS())
+		return false;
+	const auto* pPlayer = GS()->GetPlayer(ClientID);
+	const auto* pCharacter = pPlayer ? pPlayer->GetCharacter() : nullptr;
+	return pCharacter && pCharacter->IsAlive();
+}
+
+bool ScenarioBase::IsGroupQuorumActive() const
+{
+	const IServer* pServer = Server();
+	if(!m_GroupPolicy || !IsGroupScenario() || !m_Running || !pServer)
+		return false;
+
+	const int64_t ResolveAfterTicks = int64_t(m_GroupPolicy->m_ResolveAfterSeconds) *
+		std::max(1, pServer->TickSpeed());
+	return int64_t(pServer->Tick()) - m_ScenarioStartTick >= ResolveAfterTicks;
+}
+
+int ScenarioBase::GetParticipantCount() const
+{
+	int Count = 0;
+	ForEachClientID([&Count](int) { ++Count; });
+	return Count;
+}
+
+bool ScenarioBase::IsEntireGroupSatisfied(int TotalParticipants, int ActiveParticipants, int SatisfiedParticipants) const
+{
+	if(TotalParticipants <= 0 || ActiveParticipants < 0 || ActiveParticipants > TotalParticipants ||
+		SatisfiedParticipants < 0 || SatisfiedParticipants > ActiveParticipants)
+		return false;
+	if(!IsGroupQuorumActive())
+		return SatisfiedParticipants == TotalParticipants;
+
+	// The denominator is the current scenario roster, not just survivors. This prevents
+	// a large group from collapsing to a one-player quorum when most members are dead.
+	const int RequiredByRatio = static_cast<int>(std::ceil(TotalParticipants * m_GroupPolicy->m_MinRatio));
+	const int Required = std::max(m_GroupPolicy->m_MinParticipants, RequiredByRatio);
+	return ActiveParticipants >= Required && SatisfiedParticipants >= Required;
+}
+
 bool ScenarioBase::IsTickOf(int Rate) const
 {
 	const IServer* pServer = Server();
@@ -360,6 +451,7 @@ void ScenarioBase::Start()
 		return;
 
 	m_CompleteRequested = false;
+	m_ScenarioStartTick = Server() ? int64_t(Server()->Tick()) : 0;
 	m_Running = true;
 	m_CurrentStepId = m_StartStepId;
 	if(m_pEvents)
@@ -681,6 +773,8 @@ void ScenarioBase::Stop()
 
 	m_Running = false;
 	m_CurrentStepId = END_SCENARIO_STEP_ID;
+	m_GroupPolicy.reset();
+	m_ScenarioStartTick = 0;
 	OnScenarioEnd();
 }
 

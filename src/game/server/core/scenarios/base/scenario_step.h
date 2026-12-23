@@ -3,6 +3,8 @@
 
 #include "component.h"
 
+#include <algorithm>
+
 #include <memory>
 #include <optional>
 #include <string>
@@ -92,8 +94,11 @@ private:
 	{
 		if(m_CompletionLogic != StepCompletionLogic::SEQUENTIAL)
 		{
-			for(const auto& pComponent : m_vComponents)
-				Func(pComponent);
+			const size_t Count = m_CompletionLogic == StepCompletionLogic::ANY_OF
+				? std::min(m_StartedComponentCount, m_vComponents.size())
+				: m_vComponents.size();
+			for(size_t Index = 0; Index < Count; ++Index)
+				Func(m_vComponents[Index]);
 
 			return;
 		}
@@ -123,6 +128,8 @@ private:
 	bool m_ChainImmediate {};
 	std::optional<StepId> m_ImmediateTarget;
 	size_t m_ActiveComponentIndex { 0 };
+	//! Number of components whose OnStart hook ran in any_of mode.
+	size_t m_StartedComponentCount {};
 	//! `call_step_id` of the blueprint: when the step completes, the scenario jumps into this
 	//! step as a subroutine and returns to the step's own successor once it finishes.
 	StepId m_CallStepId {};

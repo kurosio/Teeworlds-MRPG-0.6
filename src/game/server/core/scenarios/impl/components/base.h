@@ -198,7 +198,24 @@ protected:
 	template<typename P>
 	bool MatchesParticipants(const ScenarioParticipants& Participants, P Pred) const
 	{
-		return m_EntireGroup ? Participants.All(Pred) : Participants.Any(Pred);
+		if(!m_EntireGroup)
+			return Participants.Any(Pred);
+
+		if(!Scenario()->IsGroupQuorumActive())
+			return Participants.All(Pred);
+
+		const int Total = Scenario()->GetParticipantCount();
+		int Active = 0;
+		int Satisfied = 0;
+		Participants.ForEach([this, &Active, &Satisfied, &Pred](CPlayer* pPlayer)
+		{
+			if(!Scenario()->IsParticipantActive(pPlayer->GetCID()))
+				return;
+			++Active;
+			if(Pred(pPlayer))
+				++Satisfied;
+		});
+		return Scenario()->IsEntireGroupSatisfied(Total, Active, Satisfied);
 	}
 
 	//! MatchesParticipants() for a component that needs the participants once.

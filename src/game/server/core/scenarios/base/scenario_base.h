@@ -111,6 +111,15 @@ private:
 	//! Set by CompleteScenario(), consumed by Tick(): the scenario ends as completed.
 	bool m_CompleteRequested {};
 
+	struct GroupPolicy
+	{
+		int m_ResolveAfterSeconds {};
+		int m_MinParticipants {1};
+		double m_MinRatio {};
+	};
+	std::optional<GroupPolicy> m_GroupPolicy;
+	int64_t m_ScenarioStartTick {};
+
 protected:
 	// --- hooks for the scenario kinds --------------------------------------------------
 
@@ -295,6 +304,13 @@ public:
 	virtual void ForEachClientID(const std::function<void(int)>& /*Func*/) const { }
 	//! Whether the client takes part in the scenario right now.
 	virtual bool IsParticipant(int ClientID) const { return false; }
+	//! A live participant in this scenario's active world; dead/respawning players are not active.
+	virtual bool IsParticipantActive(int ClientID) const;
+	//! True only after the configured group-policy deadline (never for single-player runs).
+	bool IsGroupQuorumActive() const;
+	//! Checks the active-participant quorum; caller passes live participants and those who passed.
+	int GetParticipantCount() const;
+	bool IsEntireGroupSatisfied(int TotalParticipants, int ActiveParticipants, int SatisfiedParticipants) const;
 	/**
 	 * @brief Players this scenario currently drives.
 	 *
