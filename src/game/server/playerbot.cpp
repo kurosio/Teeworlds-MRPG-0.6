@@ -235,14 +235,6 @@ int CPlayerBot::CalculateAttribute(AttributeIdentifier ID, int PowerLevel, bool 
 	// default
 	float Percent = Balance::Get().GetBotGroupPercent(pAttribute->GetGroup());
 
-	// downcast for unhardness boss
-	if(Boss && ID != AttributeIdentifier::HP)
-	{
-		const float Divider = Balance::Get().GetBotBossDownscaleDivider();
-		if(Divider > 0.0f)
-			Percent /= Divider;
-	}
-
 	return mrpg::balance::calculate_bot_attribute(AttributeValue, PowerLevel, Percent, Boss, ID == AttributeIdentifier::HP, Balance::Get().GetBotBossDownscaleDivider());
 }
 
