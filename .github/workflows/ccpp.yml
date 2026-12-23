@@ -57,6 +57,12 @@ jobs:
       if: contains(matrix.os, 'ubuntu')
       working-directory: release
       run: python3 ../tests/balance_simulator_smoke.py ./mrpg_balance_simulator
+    - name: Build and verify balance math unit tests (Linux)
+      if: contains(matrix.os, 'ubuntu')
+      working-directory: release
+      run: |
+        cmake --build . --config Release --target testrunner --parallel
+        ./testrunner --gtest_filter=BalanceMath.*
     - name: Package(Linux)
       if: contains(matrix.os, 'ubuntu')
       run: |
