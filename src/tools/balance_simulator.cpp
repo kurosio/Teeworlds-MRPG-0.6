@@ -227,6 +227,14 @@ json BuildSources(const json& Snapshot)
 	for(const auto& Shop : Array(Snapshot, "shops"))
 	{
 		const std::string Label = "shop:" + std::to_string(Int(Shop, "id"));
+		const bool SellsToPlayer = Bool(Shop, "sells_to_player");
+		for(const auto& Entry : Array(Shop, "trades"))
+		{
+			const int ItemID = Int(Entry, "item_id");
+			if(SellsToPlayer && ItemID > 0 && Int(Entry, "amount", 1) > 0)
+				Sources[ItemID].push_back(Label);
+		}
+		// Backward-compatible normalized source records.
 		for(const auto& Entry : Array(Shop, "outputs"))
 		{
 			const int ItemID = Int(Entry, "item_id");
@@ -315,6 +323,97 @@ json AnalyzeRecipeGraph(const json& Snapshot, const std::map<int, std::vector<st
 	return Issues;
 }
 
+json AnalyzeTradeEconomy(const json& Snapshot)
+{
+	json Report = {
+		{"offers", json::array()},
+		{"same_currency_spreads", json::array()},
+		{"status", "same_currency_offer_spread_only"},
+		{"limitations", json::array({
+			"Only explicit normalized warehouse trade rows are analyzed; item acquisition prices are not converted across currencies.",
+			"World access, travel time, stock depletion, demand, player inventory constraints and storage/product gates can affect real profitability."
+		})}
+	};
+	std::map<std::pair<int, int>, std::vector<json>> Comparable;
+	for(const auto& Shop : Array(Snapshot, "shops"))
+	{
+		const int ShopID = Int(Shop, "id");
+		const int CurrencyID = Int(Shop, "currency_item_id");
+		const bool SellsToPlayer = Bool(Shop, "sells_to_player");
+		const bool BuysFromPlayer = Bool(Shop, "buys_from_player");
+		const bool StorageEnabled = Bool(Shop, "storage_enabled");
+		for(const auto& Trade : Array(Shop, "trades"))
+		{
+			const int ItemID = Int(Trade, "item_id");
+			const int Amount = Int(Trade, "amount");
+			const int Price = Int(Trade, "price");
+			if(ItemID <= 0 || CurrencyID <= 0 || Amount <= 0 || Price <= 0)
+				continue;
+			const double UnitPrice = static_cast<double>(Price) / Amount;
+			const bool ProductsKnown = Trade.contains("products_cost") && Trade["products_cost"].is_number() && Int(Trade, "products_cost") >= 0;
+			const bool HasStorageGate = StorageEnabled;
+			json Offer = {
+				{"warehouse_id", ShopID},
+				{"warehouse_name", String(Shop, "name")},
+				{"item_id", ItemID},
+				{"amount_per_trade", Amount},
+				{"price_per_trade", Price},
+				{"currency_item_id", CurrencyID},
+				{"unit_price", UnitPrice},
+				{"sells_to_player", SellsToPlayer},
+				{"buys_from_player", BuysFromPlayer},
+				{"storage_gate", HasStorageGate},
+				{"products_cost", ProductsKnown ? json(Int(Trade, "products_cost")) : json(nullptr)},
+				{"products_gate_fully_modeled", !HasStorageGate || ProductsKnown}
+			};
+			Report["offers"].push_back(Offer);
+			Comparable[{ItemID, CurrencyID}].push_back(std::move(Offer));
+		}
+	}
+
+	for(const auto& [Key, Offers] : Comparable)
+	{
+		const int ItemID = Key.first;
+		const int CurrencyID = Key.second;
+		std::vector<json> PlayerBuys;
+		std::vector<json> PlayerSells;
+		for(const auto& Offer : Offers)
+		{
+			if(!Bool(Offer, "products_gate_fully_modeled"))
+				continue;
+			if(Bool(Offer, "sells_to_player"))
+				PlayerBuys.push_back(Offer);
+			if(Bool(Offer, "buys_from_player"))
+				PlayerSells.push_back(Offer);
+		}
+		if(PlayerBuys.empty() || PlayerSells.empty())
+			continue;
+
+		const auto CheapestBuy = std::min_element(PlayerBuys.begin(), PlayerBuys.end(), [](const json& A, const json& B)
+		{
+			return Number(A, "unit_price") < Number(B, "unit_price");
+		});
+		const auto BestSell = std::max_element(PlayerSells.begin(), PlayerSells.end(), [](const json& A, const json& B)
+		{
+			return Number(A, "unit_price") < Number(B, "unit_price");
+		});
+		const double BuyUnitPrice = Number(*CheapestBuy, "unit_price");
+		const double SellUnitPrice = Number(*BestSell, "unit_price");
+		const double Spread = SellUnitPrice - BuyUnitPrice;
+		Report["same_currency_spreads"].push_back({
+			{"item_id", ItemID},
+			{"currency_item_id", CurrencyID},
+			{"cheapest_player_buy_offer", *CheapestBuy},
+			{"best_player_sell_offer", *BestSell},
+			{"gross_spread_per_item", Spread},
+			{"positive_spread", Spread > 0.0},
+			{"arbitrage_candidate", Spread > 0.0},
+			{"status", Spread > 0.0 ? "candidate_requires_runtime_review" : "no_positive_spread"}
+		});
+	}
+	return Report;
+}
+
 json Simulate(const json& Snapshot)
 {
 	json Report = {
@@ -340,6 +439,7 @@ json Simulate(const json& Snapshot)
 		{"cohorts", json::array()},
 		{"mobs", json::array()},
 		{"boxes", json::array()},
+		{"trade_analysis", json::object()},
 		{"nodes", json::array()},
 		{"quests", json::array()},
 		{"recipe_issues", json::array()},
@@ -782,8 +882,21 @@ json Simulate(const json& Snapshot)
 	};
 
 	Report["recipe_issues"] = AnalyzeRecipeGraph(Snapshot, Sources);
-	if(!Array(Snapshot, "shops").empty())
-		Warnings.push_back(Error("shop_model_partial", "Shop records were supplied, but the standalone engine only counts normalized shops[].outputs as acquisition sources; trade price flows and arbitrage are not simulated yet.", "shops"));
+	Report["trade_analysis"] = AnalyzeTradeEconomy(Snapshot);
+	for(const auto& Shop : Array(Snapshot, "shops"))
+	{
+		if(Bool(Shop, "storage_enabled"))
+		{
+			for(const auto& Trade : Array(Shop, "trades"))
+			{
+				if(!Trade.contains("products_cost") || !Trade["products_cost"].is_number())
+				{
+					Warnings.push_back(Error("storage_products_gate_unknown", "Warehouse trade uses a storage/product gate whose effective Products cost is not available in the snapshot; this offer is excluded from arbitrage ranking.", "shops/" + std::to_string(Int(Shop, "id"))));
+					break;
+				}
+			}
+		}
+	}
 	if(Array(Snapshot, "quests").size() > 0)
 	{
 		std::map<int, int> Next;
@@ -828,6 +941,7 @@ json Simulate(const json& Snapshot)
 		{"deterministic", true},
 		{"full_combat_simulation", false},
 		{"full_trade_arbitrage_simulation", false},
+		{"trade_analysis_scope", "same_currency_normalized_warehouse_offer_spreads"},
 		{"player_telemetry_available", Bool(Snapshot.value("meta", json::object()), "player_telemetry_available", false)}
 	};
 	Report["verdict"] = Errors.empty() ? (Warnings.empty() ? "ok" : "warn") : "error";
