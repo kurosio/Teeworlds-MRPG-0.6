@@ -7,6 +7,8 @@
 #include <base/system.h>
 #include <base/format.h>
 
+#include <game/server/broadcast_format.h>
+
 TEST(FormatTest, FmtDigit)
 {
 	EXPECT_EQ(fmt_digit<int>(123456), "123.456");
@@ -61,4 +63,43 @@ TEST(FormatTest, FmtHandleArgs)
 TEST(FormatTest, FmtMissedArgs)
 {
 	EXPECT_EQ(fmt_default("Hello, {0}!"), "Hello, {0}!");
+}
+
+TEST(FormatTest, BroadcastWrapPreservesUtf8AndKeepsLinesWithinLimit)
+{
+	EXPECT_EQ(BroadcastText::WrapAppend("АБВГ", 2), "АБ\nВГ");
+
+	const std::string Objective = "Stay close to the cart: it rolls only while you are near! ESCORT: stay inside the moving cargo ring and follow the dotted route";
+	const std::string Wrapped = BroadcastText::WrapAppend(Objective, 72);
+	EXPECT_GT(BroadcastText::CountLineBreaks(Wrapped), 0u);
+
+	size_t Start = 0;
+	while(Start < Wrapped.size())
+	{
+		const size_t End = Wrapped.find('\n', Start);
+		const size_t LineEnd = End == std::string::npos ? Wrapped.size() : End;
+		const std::string_view Line(Wrapped.data() + Start, LineEnd - Start);
+		EXPECT_EQ(BroadcastText::ByteOffsetForCharacters(Line, 72), Line.size());
+		if(End == std::string::npos)
+			break;
+		Start = End + 1;
+	}
+}
+
+TEST(FormatTest, BroadcastPaddingIncludesMultilineAppend)
+{
+	std::string Base = "stats\nhp\nmp";
+	const std::string Append = "objective line\nsecond objective line";
+	BroadcastText::PadBeforeAppend(Base, Append, 20);
+
+	EXPECT_EQ(BroadcastText::CountLineBreaks(Base), 19u);
+	EXPECT_EQ(BroadcastText::CountLineBreaks(Base) + BroadcastText::CountLineBreaks(Append), 20u);
+
+	std::string SingleLineBase = "stats";
+	BroadcastText::PadBeforeAppend(SingleLineBase, "single line", 20);
+	EXPECT_EQ(BroadcastText::CountLineBreaks(SingleLineBase), 20u);
+
+	std::string FullBase = "stats";
+	BroadcastText::PadBeforeAppend(FullBase, "one\ntwo\nthree", 2);
+	EXPECT_EQ(BroadcastText::CountLineBreaks(FullBase), 0u);
 }
