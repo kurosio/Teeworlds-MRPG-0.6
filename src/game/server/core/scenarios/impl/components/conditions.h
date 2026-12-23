@@ -8,6 +8,7 @@
 #include <game/server/gamecontext.h>
 #include <game/server/player.h>
 
+#include <limits>
 #include <optional>
 #include <set>
 #include <string>
@@ -928,6 +929,155 @@ private:
 		return false;
 	}
 	void OnActiveImpl() override { TickBranch({}); }
+};
+
+/**
+ * @brief Routes a tagged mob group by its closest live target distance.
+ *
+ * The ordered `ranges` array contains inclusive maximum radii. The first matching
+ * radius wins; each entry jumps directly to its own step. The measured distance is
+ * the closest live source-mob/target pair, so one nearby mob is enough to select a
+ * close-range attack phase.
+ *
+ * `target_mode` is either `participants` (the default) or `mob_tag`. In mob-tag
+ * mode, `target_tag` must identify a different tagged group.
+ *
+ * If no target exists, `no_target_step_id` is used. If a target exists but is beyond
+ * every configured radius, `out_of_range_step_id` is used. When either route is
+ * empty, the shared timeout/fail behavior applies; with no timeout or fail route the
+ * gate keeps watching the live distance.
+ */
+class ScenarioMobDistanceCondition final : public ConditionBranchComponent
+{
+	struct DistanceRange
+	{
+		int m_Radius {};
+		StepId m_StepId {};
+	};
+
+	std::string m_Tag;
+	std::string m_TargetTag;
+	std::string m_TargetMode;
+	std::vector<DistanceRange> m_vRanges;
+	StepId m_NoTargetStepId {};
+	StepId m_OutOfRangeStepId {};
+
+	std::optional<float> ClosestTargetDistance()
+	{
+		float BestDistanceSquared = std::numeric_limits<float>::max();
+		bool FoundPair = false;
+		const auto ConsiderPair = [&BestDistanceSquared, &FoundPair](vec2 Source, vec2 Target)
+		{
+			const float Candidate = distance_squared(Source, Target);
+			if(!FoundPair || Candidate < BestDistanceSquared)
+			{
+				BestDistanceSquared = Candidate;
+				FoundPair = true;
+			}
+		};
+
+		Scenario()->ForEachTagged(m_Tag, [&](CPlayerBot& SourceBot)
+		{
+			auto* pSource = SourceBot.GetCharacter();
+			if(!pSource || !pSource->IsAlive())
+				return;
+
+			if(m_TargetMode == "participants")
+			{
+				ForEachScenarioPlayer([&](CPlayer* pPlayer)
+				{
+					auto* pTarget = pPlayer->GetCharacter();
+					if(pTarget && pTarget->IsAlive() && pPlayer->GetCID() != SourceBot.GetCID())
+						ConsiderPair(pSource->GetPos(), pTarget->GetPos());
+				});
+				return;
+			}
+
+			Scenario()->ForEachTagged(m_TargetTag, [&](CPlayerBot& TargetBot)
+			{
+				if(TargetBot.GetCID() == SourceBot.GetCID())
+					return;
+				auto* pTarget = TargetBot.GetCharacter();
+				if(pTarget && pTarget->IsAlive())
+					ConsiderPair(pSource->GetPos(), pTarget->GetPos());
+			});
+		});
+
+		if(!FoundPair)
+			return std::nullopt;
+		return std::sqrt(BestDistanceSquared);
+	}
+
+public:
+	static constexpr std::string_view Name = "mob_distance";
+
+	explicit ScenarioMobDistanceCondition(const nlohmann::json& j)
+		: m_Tag(j.value("tag", std::string{})),
+		  m_TargetTag(j.value("target_tag", std::string{})),
+		  m_TargetMode(j.value("target_mode", std::string("participants"))),
+		  m_NoTargetStepId(j.value("no_target_step_id", StepId{})),
+		  m_OutOfRangeStepId(j.value("out_of_range_step_id", StepId{}))
+	{
+		InitCommonFields(j);
+		InitBranchFields(j);
+
+		if(m_Tag.empty())
+			throw std::invalid_argument("tag is required");
+		if(m_TargetMode != "participants" && m_TargetMode != "mob_tag")
+			throw std::invalid_argument("target_mode must be participants or mob_tag");
+		if(m_TargetMode == "mob_tag")
+		{
+			if(m_TargetTag.empty())
+				throw std::invalid_argument("target_tag is required for mob_tag target mode");
+			if(m_TargetTag == m_Tag)
+				throw std::invalid_argument("source tag and target tag must differ");
+		}
+		else if(!m_TargetTag.empty())
+			throw std::invalid_argument("target_tag is only valid for mob_tag target mode");
+
+		const auto It = j.find("ranges");
+		if(It == j.end() || !It->is_array() || It->empty() || It->size() > 8)
+			throw std::invalid_argument("ranges must contain between 1 and 8 distance branches");
+
+		int PreviousRadius = 0;
+		for(const auto& Entry : *It)
+		{
+			if(!Entry.is_object() || !Entry.contains("radius") || !Entry["radius"].is_number_integer())
+				throw std::invalid_argument("each distance branch needs an integer radius");
+			const int Radius = Entry["radius"].get<int>();
+			if(Radius < 1 || Radius > 99999 || Radius <= PreviousRadius)
+				throw std::invalid_argument("distance radii must be strictly increasing from 1 to 99999");
+			const StepId Target = Entry.value("step_id", StepId{});
+			if(Target.empty())
+				throw std::invalid_argument("each distance branch needs a step_id");
+			m_vRanges.push_back({Radius, Target});
+			PreviousRadius = Radius;
+		}
+	}
+
+private:
+	bool ChainImmediateBranch() const override { return true; }
+	bool EvaluateCondition(const ScenarioParticipants&) const override { return false; }
+
+	void OnActiveImpl() override
+	{
+		const auto Distance = ClosestTargetDistance();
+		if(!Distance)
+		{
+			TickBranchTo(m_NoTargetStepId);
+			return;
+		}
+
+		for(const auto& Range : m_vRanges)
+		{
+			if(*Distance <= float(Range.m_Radius))
+			{
+				TickBranchTo(Range.m_StepId);
+				return;
+			}
+		}
+		TickBranchTo(m_OutOfRangeStepId);
+	}
 };
 
 #endif
