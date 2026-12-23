@@ -26,13 +26,17 @@ class CWorldObjective
 	CBaseEntity* m_pObjective {};
 	int64_t m_Mask {};
 
+	void SetupInternal(CGS* pGS, int Owner, int64_t Mask, vec2 Position, const vec2* pDestination,
+		float Radius, bool ShowProgress, bool ShowCenter);
+
 public:
 	CWorldObjective() = default;
 	CWorldObjective(const CWorldObjective&) = delete;
 	CWorldObjective& operator=(const CWorldObjective&) = delete;
 	~CWorldObjective() { Reset(); }
 
-	void Setup(CGS* pGS, int Owner, int64_t Mask, vec2 Position, const vec2* pDestination, float Radius = 0.f, bool ShowProgress = true, bool ShowCenter = true);
+	void Setup(CGS* pGS, int Owner, int64_t Mask, vec2 Position, const vec2* pDestination, float Radius = 0.f);
+	void SetupArea(CGS* pGS, int Owner, int64_t Mask, vec2 Position, float Radius);
 	void Update(int64_t Mask, vec2 Position, float Progress);
 	void Reset();
 };

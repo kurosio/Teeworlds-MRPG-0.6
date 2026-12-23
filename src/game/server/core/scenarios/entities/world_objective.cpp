@@ -42,7 +42,18 @@ namespace
 	}
 }
 
-void CWorldObjective::Setup(CGS* pGS, int Owner, int64_t Mask, vec2 Position, const vec2* pDestination, float Radius, bool ShowProgress, bool ShowCenter)
+void CWorldObjective::Setup(CGS* pGS, int Owner, int64_t Mask, vec2 Position, const vec2* pDestination, float Radius)
+{
+	SetupInternal(pGS, Owner, Mask, Position, pDestination, Radius, true, true);
+}
+
+void CWorldObjective::SetupArea(CGS* pGS, int Owner, int64_t Mask, vec2 Position, float Radius)
+{
+	SetupInternal(pGS, Owner, Mask, Position, nullptr, Radius, false, false);
+}
+
+void CWorldObjective::SetupInternal(CGS* pGS, int Owner, int64_t Mask, vec2 Position, const vec2* pDestination,
+	float Radius, bool ShowProgress, bool ShowCenter)
 {
 	Reset();
 	if(!pGS)

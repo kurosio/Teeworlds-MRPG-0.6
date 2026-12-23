@@ -391,8 +391,8 @@ public:
 protected:
 	void OnBranchStarted() override
 	{
-		m_Marker.Setup(GS(), Scenario()->GetObjectiveOwnerID(), Scenario()->GetClientsMask(),
-			m_Position, nullptr, GetZoneRadius(), false, false);
+		m_Marker.SetupArea(GS(), Scenario()->GetObjectiveOwnerID(), Scenario()->GetClientsMask(),
+			m_Position, GetZoneRadius());
 	}
 
 	bool EvaluateCondition(const ScenarioParticipants& Participants) const override
