@@ -16,6 +16,7 @@
 #include <string>
 
 #include "base.h"
+#include <game/server/core/scenarios/entities/world_objective.h>
 
 /**
  * @file conditions.h
@@ -352,6 +353,7 @@ class ScenarioMovementConditionComponent final : public ConditionBranchComponent
 	static constexpr float ENTIRE_GROUP_RADIUS = 256.f;
 
 	vec2 m_Position {};
+	CWorldObjective m_Marker;
 
 	float GetZoneRadius() const
 	{
@@ -387,6 +389,12 @@ public:
 	static constexpr std::string_view Name = "condition_movement";
 
 protected:
+	void OnBranchStarted() override
+	{
+		m_Marker.SetupArea(GS(), Scenario()->GetObjectiveOwnerID(), Scenario()->GetClientsMask(),
+			m_Position, GetZoneRadius());
+	}
+
 	bool EvaluateCondition(const ScenarioParticipants& Participants) const override
 	{
 		const float Radius = GetZoneRadius();
@@ -399,6 +407,10 @@ protected:
 private:
 	void OnActiveImpl() override
 	{
+		// Refresh the audience even when the last participant leaves. Keeping an old mask can
+		// expose this scenario's marker to a later player that reuses the same client slot.
+		m_Marker.Update(Scenario()->GetClientsMask(), m_Position, 0.f);
+
 		const auto Participants = GetParticipants();
 		if(Participants.Empty())
 			return;
@@ -406,13 +418,11 @@ private:
 		if(TickBranch(Participants))
 			return;
 
-		// the marker and the progress text are cosmetic, one update per half second is enough
-		if(Scenario()->IsHalfSecondBoundary())
-			GS()->CreateHammerHit(m_Position, Scenario()->GetClientsMask());
-
 		if(Scenario()->IsSecondBoundary())
 			AnnounceProgress(Participants);
 	}
+
+	void OnEndImpl() override { m_Marker.Reset(); }
 };
 
 // -------------------------------------------------------

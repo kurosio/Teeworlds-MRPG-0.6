@@ -6,6 +6,7 @@
 #include <generated/server_data.h>
 
 #include <game/server/core/entities/group/entitiy_group.h>
+#include <game/server/core/scenarios/entities/scenario_visuals.h>
 #include <game/server/gamecontext.h>
 #include <game/server/player.h>
 #include <game/server/playerbot.h>
@@ -331,19 +332,12 @@ private:
 
 	void DrawArea(const Center& Center) const
 	{
-		constexpr int CircleSegments = 24;
 		if(m_Shape == "circle")
 		{
-			std::vector<vec2> vPoints;
-			vPoints.reserve(CircleSegments);
-			for(int i = 0; i < CircleSegments; ++i)
-			{
-				const float Angle = 2.f * pi * i / CircleSegments;
-				vPoints.push_back(Center.Pos + vec2(cos(Angle), sin(Angle)) * m_ResolvedRadius);
-			}
-			DrawClosedOutline(vPoints);
+			ScenarioVisuals::DrawCircleOutline(Center.Pos, m_ResolvedRadius,
+				[this](vec2 From, vec2 To) { AddMarker(From, To); });
 
-			// Four short inward ticks make the radius readable without crossing the target area.
+			// Four short inward ticks distinguish the warning radius from ordinary map geometry.
 			for(int i = 0; i < 4; ++i)
 			{
 				const float Angle = i * pi * 0.5f;
@@ -370,7 +364,8 @@ private:
 		// A cone is drawn as two straight sides and a segmented arc.
 		const float StartAngle = (Center.AngleDeg - m_ResolvedSpread * 0.5f) * pi / 180.f;
 		const float EndAngle = (Center.AngleDeg + m_ResolvedSpread * 0.5f) * pi / 180.f;
-		const int Segments = std::max(6, round_to_int(CircleSegments * m_ResolvedSpread / 360.f));
+		const int FullCircleSegments = ScenarioVisuals::CircleSegmentCount(m_ResolvedRadius);
+		const int Segments = std::max(4, round_to_int(FullCircleSegments * m_ResolvedSpread / 360.f));
 		vec2 Previous = Center.Pos + vec2(cos(StartAngle), sin(StartAngle)) * m_ResolvedRadius;
 		AddMarker(Center.Pos, Previous);
 		for(int i = 1; i <= Segments; ++i)
