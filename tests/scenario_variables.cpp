@@ -571,8 +571,6 @@ int main(int argc, const char** argv)
 			]
 		})"));
 		Recursive.Start();
-		assert(Recursive.IsRunning());
-		Recursive.Tick();
 		assert(!Recursive.IsRunning());
 	}
 	{
@@ -588,8 +586,6 @@ int main(int argc, const char** argv)
 			]
 		})"));
 		Indirect.Start();
-		assert(Indirect.IsRunning());
-		Indirect.Tick();
 		assert(!Indirect.IsRunning());
 	}
 	{
