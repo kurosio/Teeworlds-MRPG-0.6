@@ -1,6 +1,7 @@
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
+#include <array>
 #include <cassert>
 #include <fstream>
 #include <base/logger.h>
@@ -597,6 +598,8 @@ int main(int argc, const char** argv)
 		InvalidRun.Start();
 		assert(!InvalidRun.IsRunning());
 	}
+	// The temporary arena is gone; do not leave the global server pointer dangling.
+	Instance::Data::g_pServer = nullptr;
 
 	for(int Kind : {SCENEKIND_UNIVERSAL, SCENEKIND_WORLD, SCENEKIND_DUNGEON})
 	{
