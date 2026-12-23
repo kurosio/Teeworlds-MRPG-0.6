@@ -90,7 +90,7 @@ inline std::string WrapAppend(std::string_view Text, size_t MaxCharactersPerLine
 
 inline size_t CountLineBreaks(std::string_view Text)
 {
-	return static_cast<size_t>(std::ranges::count(Text, '\n'));
+	return static_cast<size_t>(std::count(Text.begin(), Text.end(), '\n'));
 }
 
 // Reserve the vertical line budget for the complete broadcast, including lines
