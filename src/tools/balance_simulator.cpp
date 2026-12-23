@@ -115,7 +115,7 @@ json MakeCohort(const json& Source)
 	json C = Source.is_object() ? Source : json::object();
 	C["id"] = String(C, "id", "cohort");
 	C["level"] = std::max(1, Int(C, "level", 1));
-	C["assumed"] = Bool(C, "assumed", false);
+	C["assumed"] = Bool(C, "assumed", true);
 	if(!C.contains("bonuses") || !C["bonuses"].is_object())
 		C["bonuses"] = json::object();
 	if(!C.contains("profession_levels") || !C["profession_levels"].is_object())
@@ -429,6 +429,17 @@ json Simulate(const json& Snapshot)
 			const uint64_t MaterialBase = mrpg::balance::calculate_loot_gain(MobLevel, 10);
 			const uint64_t MaterialAfterBonus = ApplyBonus(MaterialBase, CohortBonus(C, "mob_drop_pct"));
 			const double KillSeconds = Number(Mob, "kill_seconds", -1.0);
+			const double RespawnSeconds = Number(Mob, "respawn_seconds", -1.0);
+			const int SpawnCount = std::max(1, Int(Mob, "spawn_count", 1));
+			double KillsPerHour = -1.0;
+			if(KillSeconds > 0.0)
+			{
+				double KillsPerSecond = 1.0 / KillSeconds;
+				if(RespawnSeconds >= 0.0)
+					KillsPerSecond = std::min(KillsPerSecond, static_cast<double>(SpawnCount) / (KillSeconds + RespawnSeconds));
+				KillsPerHour = KillsPerSecond * 3600.0;
+			}
+			const double RequiredXP = static_cast<double>(mrpg::balance::experience_to_next_level(PlayerLevel));
 			json CohortReport = {
 				{"cohort_id", String(C, "id")},
 				{"xp_base_per_kill", ExpBase},
@@ -437,14 +448,21 @@ json Simulate(const json& Snapshot)
 				{"gold_after_bonus_per_kill", GoldAfterBonus},
 				{"material_base_per_kill", MaterialBase},
 				{"material_after_bonus_per_kill", MaterialAfterBonus},
-				{"kills_to_next_level", ExpAfterBonus > 0 ? static_cast<int>(std::ceil(static_cast<double>(mrpg::balance::experience_to_next_level(PlayerLevel)) / ExpAfterBonus)) : 0},
-				{"kill_seconds", KillSeconds >= 0.0 ? json(KillSeconds) : json(nullptr)},
-				{"xp_per_hour", KillSeconds > 0.0 ? json(ExpAfterBonus * 3600.0 / KillSeconds) : json(nullptr)},
-				{"time_to_next_level_seconds", KillSeconds > 0.0 && ExpAfterBonus > 0 ? json(std::ceil(static_cast<double>(mrpg::balance::experience_to_next_level(PlayerLevel)) / ExpAfterBonus) * KillSeconds) : json(nullptr)},
+				{"kills_to_next_level", ExpAfterBonus > 0 ? json(std::ceil(RequiredXP / static_cast<double>(ExpAfterBonus))) : json(nullptr)},
+				{"kill_seconds", KillSeconds > 0.0 ? json(KillSeconds) : json(nullptr)},
+				{"kill_seconds_evidence", String(Mob, "kill_seconds_evidence", "unknown")},
+				{"spawn_count", SpawnCount},
+				{"respawn_seconds", RespawnSeconds >= 0.0 ? json(RespawnSeconds) : json(nullptr)},
+				{"effective_kills_per_hour", KillsPerHour >= 0.0 ? json(KillsPerHour) : json(nullptr)},
+				{"xp_per_hour", KillsPerHour >= 0.0 ? json(ExpAfterBonus * KillsPerHour) : json(nullptr)},
+				{"gold_per_hour", KillsPerHour >= 0.0 ? json(GoldAfterBonus * KillsPerHour) : json(nullptr)},
+				{"time_to_next_level_seconds", KillsPerHour > 0.0 && ExpAfterBonus > 0 ? json(RequiredXP / (static_cast<double>(ExpAfterBonus) * KillsPerHour / 3600.0)) : json(nullptr)},
 				{"status", KillSeconds > 0.0 && !Bool(C, "assumed") ? "modeled" : "partial"}
 			};
 			if(KillSeconds <= 0.0)
-				CohortReport["limitations"] = json::array({"No measured/configured kill_seconds; XP/hour and time-to-level are intentionally unavailable."});
+				CohortReport["limitations"] = json::array({"No measured/configured kill_seconds; throughput, XP/hour, gold/hour and time-to-level are intentionally unavailable."});
+			else
+				CohortReport["limitations"] = json::array({"Kill rate omits travel, search time, competition, downtime, player deaths and spawn contention; spawn_count/respawn capacity is a simplified modeled cap."});
 
 			const float LuckyChance = CohortBonus(C, "lucky_drop_item_chance_pct");
 			const float GuildDropChanceBonus = static_cast<float>(CohortBonus(C, "guild_mob_drop_chance_level")) * static_cast<float>(Int(Snapshot.value("config", json::object()), "guild_progression_percent_per_level", 5));
@@ -510,7 +528,8 @@ json Simulate(const json& Snapshot)
 					{"expected_amount_per_open", Amount * Weight / TotalWeight}
 				});
 			}
-			BoxReport["rolls_per_item_use"] = Int(Item, "open_count", 1);
+			BoxReport["rolls_per_item_use"] = std::max(1, Int(Snapshot.value("config", json::object()), "random_box_rolls_per_use", 1));
+			BoxReport["rolls_per_item_use_source"] = "assumed_single_use_unless_config_overrides; runtime passes CPlayerItem::Use(Value)";
 			BoxReport["status"] = "modeled_weighted_independent_rolls";
 		}
 		else
@@ -611,19 +630,45 @@ json Simulate(const json& Snapshot)
 				{"selection_probability", Weight / TotalWeight},
 				{"base_amount", HasAmount ? json(Amount) : json{{"min", 1}, {"max", 2}, {"mean", 1.5}}},
 				{"cohorts", json::array()},
-				{"amount_evidence", HasAmount ? "live_record" : "modeled_random_1_to_2"}
+				{"amount_evidence", HasAmount ? "live_record" : "verified_runtime_random_1_to_2"}
 			};
 			for(const auto& C : Cohorts)
 			{
 				const std::string BonusKey = Type == "ore" ? "mining_drop_pct" : (Type == "plant" ? "farming_drop_pct" : "fishing_drop_pct");
 				const float Percent = CohortBonus(C, BonusKey.c_str());
-				const double ExpectedAmount = HasAmount
-					? ExpectedBonusAdjustedAmount(Amount, Percent)
-					: (ExpectedBonusAdjustedAmount(1, Percent) + ExpectedBonusAdjustedAmount(2, Percent)) / 2.0;
+				std::vector<int> BaseRolls;
+				if(HasAmount)
+					BaseRolls.push_back(Amount);
+				else
+					BaseRolls = {1, 2};
+
+				if(Type == "fish")
+				{
+					std::vector<int> FishingRolls;
+					for(const int BaseRoll : BaseRolls)
+					{
+						FishingRolls.push_back(BaseRoll);
+						FishingRolls.push_back(BaseRoll + 1);
+					}
+					BaseRolls = std::move(FishingRolls);
+				}
+
+				double ExpectedAmount = 0.0;
+				for(const int BaseRoll : BaseRolls)
+					ExpectedAmount += ExpectedBonusAdjustedAmount(BaseRoll, Percent);
+				ExpectedAmount /= static_cast<double>(BaseRolls.size());
+
+				if(Type == "ore")
+					ExpectedAmount += std::max(0.0, Number(C.value("bonuses", json::object()), "miner_potion_extra_expected", 0.0));
+				if(Type == "fish" && Bool(C, "double_line_equipped"))
+					ExpectedAmount *= 1.10;
+
 				ItemReport["cohorts"].push_back({
 					{"cohort_id", String(C, "id")},
 					{"expected_amount_per_harvest", ExpectedAmount},
-					{"expected_amount_per_node_selection", ExpectedAmount * Weight / TotalWeight}
+					{"expected_amount_per_node_selection", ExpectedAmount * Weight / TotalWeight},
+					{"double_line_applied", Type == "fish" && Bool(C, "double_line_equipped")},
+					{"miner_potion_expected_extra", Type == "ore" ? std::max(0.0, Number(C.value("bonuses", json::object()), "miner_potion_extra_expected", 0.0)) : 0.0}
 				});
 			}
 			NodeReport["items"].push_back(std::move(ItemReport));
@@ -827,6 +872,8 @@ json ApplyVariant(const json& Snapshot, const json& Variant, json& Errors)
 
 json ScoreObjective(const json& CandidateReport, const json& Objective)
 {
+	if(!Bool(Objective, "owner_approved"))
+		return {{"available", false}, {"reason", "Objective targets/tolerances are not marked owner_approved; variants may be compared but none can be ranked as optimal."}};
 	const auto& Metrics = Array(Objective, "metrics");
 	if(Metrics.empty())
 		return {{"available", false}, {"reason", "No explicit objective metrics were provided; the simulator cannot claim an optimal balance point."}};
@@ -890,6 +937,13 @@ json Run(const json& Snapshot)
 	{
 		json VariantErrors = json::array();
 		json Candidate = ApplyVariant(Snapshot, Variant, VariantErrors);
+		if(Candidate.contains("meta") && Candidate["meta"].is_object())
+		{
+			Candidate["meta"]["variant_name"] = String(Variant, "name", "unnamed");
+			Candidate["meta"]["variant_of_snapshot"] = String(Snapshot.value("meta", json::object()), "snapshot_id");
+			Candidate["meta"].erase("content_hash");
+			Candidate["meta"].erase("snapshot_id");
+		}
 		if(!VariantErrors.empty())
 		{
 			Base["variants"].push_back({
