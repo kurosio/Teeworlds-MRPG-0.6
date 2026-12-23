@@ -7,11 +7,11 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <functional>
+#include <map>
 #include <optional>
 #include <random>
 #include <utility>
-#include <functional>
-#include <map>
 
 namespace
 {
