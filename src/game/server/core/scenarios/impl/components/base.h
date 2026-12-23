@@ -227,40 +227,74 @@ protected:
 // Condition with branches
 // -------------------------------------------------------
 
-class TimedObjectiveComponent : public PlayerAwareComponent
+/**
+ * @class ScenarioBranchComponent
+ * @brief Shared routing and timeout state for objectives and conditional gates.
+ *
+ * Both families use the same pass/fail links and timeout expression. The base owns that
+ * state once; each family keeps its own completion semantics and lifecycle.
+ */
+class ScenarioBranchComponent : public PlayerAwareComponent
 {
-	StepId m_Success, m_Expired;
+protected:
+	StepId m_PassStepId, m_FailStepId;
 	ScenarioNumberField m_Timeout {};
-	int64_t m_Deadline {};
+	int m_TimeoutSeconds {};
+	int64_t m_TimeoutTick {};
 
+	void InitBranchRoutingFields(const nlohmann::json& j)
+	{
+		m_PassStepId = j.value("pass_step_id", StepId {});
+		m_FailStepId = j.value("fail_step_id", StepId {});
+		m_Timeout = ParseNumberField(j, "timeout", 0);
+	}
+
+	//! Evaluate the configured timeout once per component visit and arm its deadline.
+	void StartBranchTimer(bool RequireFailureTarget = false)
+	{
+		const IServer* pServer = Server();
+		m_TimeoutSeconds = std::max(0, EvalNumberField(m_Timeout));
+		const bool HasFailureTarget = !m_FailStepId.empty();
+		const bool Enabled = m_TimeoutSeconds > 0 && pServer && (!RequireFailureTarget || HasFailureTarget);
+		m_TimeoutTick = Enabled ? Deadline(pServer->Tick(), pServer->TickSpeed(), m_TimeoutSeconds) : 0;
+	}
+
+	int BranchTimeoutSeconds() const { return m_TimeoutSeconds; }
+	int BranchSecondsLeft() const { return m_TimeoutTick ? SecondsUntil(m_TimeoutTick) : -1; }
+	bool BranchTimeoutElapsed() const
+	{
+		const IServer* pServer = Server();
+		return m_TimeoutTick && pServer && pServer->Tick() >= m_TimeoutTick;
+	}
+	void FinishBranchPassed() { FinishBranch(m_PassStepId); }
+	void FinishBranchFailed() { FinishBranch(m_FailStepId); }
+};
+
+class TimedObjectiveComponent : public ScenarioBranchComponent
+{
 protected:
 	void InitObjectiveFields(const nlohmann::json& j)
 	{
 		InitCommonFields(j);
-		m_Success = j.value("pass_step_id", "");
-		m_Expired = j.value("fail_step_id", "");
-		m_Timeout = ParseNumberField(j, "timeout", 0);
+		InitBranchRoutingFields(j);
 	}
-
-	void FinishObjective() { FinishBranch(m_Success); }
-	int ObjectiveSecondsLeft() const { return m_Deadline ? SecondsUntil(m_Deadline) : -1; }
+	void FinishObjective() { FinishBranchPassed(); }
+	int ObjectiveSecondsLeft() const { return BranchSecondsLeft(); }
 	virtual void StartObjective() = 0;
 	virtual void TickObjective() = 0;
 
 private:
 	void OnStartImpl() final
 	{
-		const int Seconds = EvalNumberField(m_Timeout);
-		m_Deadline = Seconds > 0 && !m_Expired.empty() && Server() ?
-			Deadline(Server()->Tick(), Server()->TickSpeed(), Seconds) : 0;
+		StartBranchTimer(true);
 		StartObjective();
 	}
 
 	void OnActiveImpl() final
 	{
 		TickObjective();
-		if(!m_Finished && m_Deadline && Server()->Tick() >= m_Deadline)
-			FinishBranch(m_Expired);
+		if(!m_Finished && BranchTimeoutElapsed())
+			FinishBranchFailed();
 	}
 };
 
@@ -293,47 +327,14 @@ private:
  * BroadcastObjective() — the same line with the time left appended — complete the interface,
  * so the gates of this file differ only in their condition text.
  */
-class ConditionBranchComponent : public PlayerAwareComponent
+class ConditionBranchComponent : public ScenarioBranchComponent
 {
 protected:
 	bool m_CheckOnce {};
-	StepId m_PassStepId {};
-	StepId m_FailStepId {};
-	ScenarioNumberField m_Timeout {};
-	int m_TimeoutSeconds { 0 };
-	int64_t m_TimeoutTick { 0 };
-
 	void InitBranchFields(const nlohmann::json& j)
 	{
-		m_PassStepId = j.value("pass_step_id", StepId {});
-		m_FailStepId = j.value("fail_step_id", StepId {});
-		m_Timeout = ParseNumberField(j, "timeout", 0);
+		InitBranchRoutingFields(j);
 		m_CheckOnce = j.value("check_once", false);
-	}
-
-	//! Arms the timeout; call it from OnStartImpl().
-	void StartBranchTimer()
-	{
-		const IServer* pServer = Server();
-		m_TimeoutSeconds = std::max(0, EvalNumberField(m_Timeout));
-		m_TimeoutTick = (m_TimeoutSeconds > 0 && pServer)
-			? Deadline(pServer->Tick(), pServer->TickSpeed(), m_TimeoutSeconds)
-			: 0;
-	}
-
-	//! Seconds left before the gate gives up; -1 when no timeout is configured.
-	int GetTimeoutSecondsLeft() const
-	{
-		return m_TimeoutSeconds > 0 && Server() ? SecondsUntil(m_TimeoutTick) : -1;
-	}
-
-	bool IsTimedOut() const
-	{
-		if(m_TimeoutSeconds <= 0)
-			return false;
-
-		const IServer* pServer = Server();
-		return pServer && pServer->Tick() >= m_TimeoutTick;
 	}
 
 	/**
@@ -345,24 +346,16 @@ protected:
 	template<typename... Args>
 	void BroadcastObjective(const char* pFormat, const Args&... args) const
 	{
-		BroadcastObjectiveProgress(GetTimeoutSecondsLeft(), pFormat, args...);
+		BroadcastObjectiveProgress(BranchSecondsLeft(), pFormat, args...);
 	}
 
 	//! Ends the gate as passed, optionally jumping to `pass_step_id`.
-	void FinishPassed()
-	{
-		FinishBranch(m_PassStepId);
-	}
-
-	//! Ends the gate as timed out, optionally jumping to `fail_step_id`.
-	void FinishTimedOut()
-	{
-		FinishBranch(m_FailStepId);
-	}
+	void FinishPassed() { FinishBranchPassed(); }
+	void FinishTimedOut() { FinishBranchFailed(); }
 
 	bool ShouldFail() const
 	{
-		return m_CheckOnce || (!m_FailStepId.empty() && !m_TimeoutSeconds) || IsTimedOut();
+		return m_CheckOnce || (!m_FailStepId.empty() && !BranchTimeoutSeconds()) || BranchTimeoutElapsed();
 	}
 
 	virtual void OnPassed(const ScenarioParticipants&) { }
@@ -400,3 +393,5 @@ private:
 };
 
 #endif
+
+[executed on device: Home-PC (bda2fd5e-9e7c-4e47-9334-86719a030fec)]
