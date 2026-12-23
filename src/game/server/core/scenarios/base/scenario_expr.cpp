@@ -53,13 +53,29 @@ int64_t Mul(int64_t A, int64_t B)
 	return A * B;
 }
 
+int64_t Div(int64_t A, int64_t B)
+{
+	return B == 0 ? 0 : (A == MIN_VALUE && B == -1 ? MAX_VALUE : A / B);
+}
+
+// Calculates percent * base / 100 without multiplying the two full operands.
+int64_t PercentOf(int64_t Percent, int64_t Base)
+{
+	const int64_t BaseQuotient = Base / 100;
+	const int64_t BaseRemainder = Base % 100;
+	const int64_t PercentQuotient = Percent / 100;
+	const int64_t PercentRemainder = Percent % 100;
+	const int64_t Fraction = (PercentRemainder * BaseRemainder) / 100;
+	return Add(Mul(Percent, BaseQuotient), Add(Mul(PercentQuotient, BaseRemainder), Fraction));
+}
+
 bool Digit(char Ch) { return Ch >= '0' && Ch <= '9'; }
 bool Letter(char Ch)
 {
 	return (Ch >= 'a' && Ch <= 'z') || (Ch >= 'A' && Ch <= 'Z') || Ch == '_';
 }
 
-constexpr std::array<std::string_view, 5> NAMES = {"players", "alive", "avg_level", "max_level", "step_time"};
+constexpr std::array<std::string_view, 8> NAMES = {"players", "alive", "avg_level", "max_level", "step_time", "target_hp", "target_max_hp", "target_hp_pct"};
 }
 
 class CScenarioExpr::Parser
@@ -210,6 +226,8 @@ class CScenarioExpr::Parser
 			Function.m_Op = Op::CLAMP;
 		else if(Name == "rand")
 			Function.m_Op = Op::RAND;
+		else if(Name == "pct")
+			Function.m_Op = Op::PCT;
 		else if(Name != "min")
 		{
 			m_Pos = Start;
@@ -226,7 +244,8 @@ class CScenarioExpr::Parser
 		}
 
 		const auto Count = Function.m_Args.size();
-		if(Count < 2 || (Function.m_Op == Op::CLAMP && Count != 3) || (Function.m_Op == Op::RAND && Count != 2))
+		if(Count < 2 || (Function.m_Op == Op::CLAMP && Count != 3) ||
+			((Function.m_Op == Op::RAND || Function.m_Op == Op::PCT) && Count != 2))
 		{
 			m_Pos = Start;
 			Error("Wrong argument count");
@@ -312,8 +331,9 @@ int64_t CScenarioExpr::EvalNode(size_t Index, IScenarioExprContext& Context) con
 	case Op::ADD: return Add(A, B);
 	case Op::SUB: return Sub(A, B);
 	case Op::MUL: return Mul(A, B);
-	case Op::DIV: return B == 0 ? 0 : (A == MIN_VALUE && B == -1 ? MAX_VALUE : A / B);
+	case Op::DIV: return Div(A, B);
 	case Op::MOD: return B == 0 || B == -1 ? 0 : A % B;
+	case Op::PCT: return PercentOf(A, B);
 	case Op::CLAMP:
 	{
 		const auto C = Arg(2);

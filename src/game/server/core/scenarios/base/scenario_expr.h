@@ -24,7 +24,7 @@ class CScenarioExpr
 	enum class Op
 	{
 		NUMBER, NAME, VARIABLE, TAG_ALIVE, TAG_HP, OR, AND, EQ, NE, LT, LE, GT, GE,
-		ADD, SUB, MUL, DIV, MOD, NEG, NOT, MIN, MAX, CLAMP, RAND
+		ADD, SUB, MUL, DIV, MOD, NEG, NOT, MIN, MAX, CLAMP, RAND, PCT
 	};
 
 	struct Node

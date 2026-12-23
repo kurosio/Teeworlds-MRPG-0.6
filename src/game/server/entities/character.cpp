@@ -76,6 +76,7 @@ bool CCharacter::Spawn(CPlayer* pPlayer, vec2 Pos)
 	m_QueuedWeapon = -1;
 	m_ScenarioIncomingDamageDisabled = false;
 	m_ScenarioOutgoingDamageDisabled = false;
+	m_ScenarioFireDisabled = false;
 	m_WaterAir = GetMaxWaterAir();
 
 	m_Pos = Pos;
@@ -243,6 +244,13 @@ void CCharacter::FireWeapon()
 		return;
 
 	DoWeaponSwitch();
+	if(m_ScenarioFireDisabled)
+	{
+		m_Input.m_Fire = 0;
+		m_LatestInput.m_Fire = 0;
+		m_LatestPrevInput.m_Fire = 0;
+		return;
+	}
 
 	// Check if the character has learned the skill for using weapons in full auto mode
 	const bool IsCharBot = m_pPlayer->IsBot();
@@ -1683,11 +1691,18 @@ void CCharacter::SetScenarioPositionPinned(bool Pinned, vec2 Pos)
 	}
 }
 
-void CCharacter::SetScenarioRestrictions(bool MovementDisabled, bool IncomingDamageDisabled, bool OutgoingDamageDisabled)
+void CCharacter::SetScenarioRestrictions(bool MovementDisabled, bool IncomingDamageDisabled, bool OutgoingDamageDisabled, bool FireDisabled)
 {
 	SetScenarioMovementDisabled(MovementDisabled);
 	m_ScenarioIncomingDamageDisabled = IncomingDamageDisabled;
 	m_ScenarioOutgoingDamageDisabled = OutgoingDamageDisabled;
+	if(FireDisabled)
+	{
+		m_Input.m_Fire = 0;
+		m_LatestInput.m_Fire = 0;
+		m_LatestPrevInput.m_Fire = 0;
+	}
+	m_ScenarioFireDisabled = FireDisabled;
 }
 
 void CCharacter::HandleIndependentTuning()

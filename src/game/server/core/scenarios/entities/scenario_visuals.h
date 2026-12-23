@@ -10,14 +10,14 @@
 // every laser segment is a separate snapshot entity and therefore consumes a Snap ID.
 namespace ScenarioVisuals
 {
-	inline int CircleSegmentCount(float Radius, int MinSegments = 10, int MaxSegments = 16)
+	inline int CircleSegmentCount(float Radius, int MinSegments = 8, int MaxSegments = 12)
 	{
 		if(!(Radius > 0.f) || !std::isfinite(Radius))
 			return 0;
 
 		MinSegments = std::max(3, MinSegments);
 		MaxSegments = std::max(MinSegments, MaxSegments);
-		constexpr float TARGET_ARC_LENGTH = 90.f;
+		constexpr float TARGET_ARC_LENGTH = 120.f;
 		const float Desired = std::ceil(2.f * pi * Radius / TARGET_ARC_LENGTH);
 		const int Segments = Desired >= static_cast<float>(MaxSegments)
 			? MaxSegments

@@ -6,6 +6,8 @@
 #include <generated/server_data.h>
 
 #include <game/server/core/entities/group/entitiy_group.h>
+#include <game/server/core/scenarios/entities/attack_area_fill.h>
+#include <game/server/core/scenarios/base/scenario_target_expr.h>
 #include <game/server/core/scenarios/entities/scenario_visuals.h>
 #include <game/server/gamecontext.h>
 #include <game/server/player.h>
@@ -59,10 +61,11 @@ namespace
  * @brief A tagged mob group warns a danger area, then strikes the participants inside it.
  *
  * One component is a whole attack pattern. The group warns every strike area for `prepare`
- * seconds. A typed Laser Snap outline shows the exact collision shape (circle, rectangle, line
- * or cone sector) during the wind-up. The outline is visible only to scenario participants,
- * changes to the urgent laser color shortly before impact, and remains fixed for the full round.
- * Moving away from the marked shape is a valid dodge.
+ * seconds. A typed Laser Snap outline shows the exact collision shape (circle, ring, rectangle,
+ * line or cone sector) during the wind-up, filled with jittering projectiles that mark the area
+ * where damage will land. The markers are visible only to scenario participants, change to the
+ * urgent laser type shortly before impact, and remain fixed for the full round. Moving outside
+ * the marked shape is a valid dodge.
  *
  * Strike centers are positioned relative to the tagged mobs (`mob` — one area per living mob),
  * the participants (`player`), a fixed map point (`position`) or random points around a point
@@ -293,8 +296,8 @@ private:
 
 		m_pMarkerGroup->ForEachEntity([LaserType](CBaseEntity* pEntity)
 		{
-			// This marker group contains only CLaserEntity instances.
-			static_cast<CLaserEntity*>(pEntity)->GetOptions().LaserType = LaserType;
+			if(auto* pLaser = dynamic_cast<CLaserEntity*>(pEntity))
+				pLaser->GetOptions().LaserType = LaserType;
 		});
 	}
 
@@ -313,6 +316,7 @@ private:
 
 		for(const auto& Center : m_vStrikeCenters)
 			DrawArea(Center);
+		CreateAreaFill();
 
 		// A failed warning must cancel the strike rather than hit without a readable warning.
 		if(!m_pMarkerGroup->IsActive())
@@ -364,7 +368,7 @@ private:
 		if(!m_pMarkerGroup || distance(From, To) < 1.f)
 			return;
 
-		if(auto* pLaser = m_pMarkerGroup->CreateLaser(From, To, LASERTYPE_DOOR))
+		if(auto* pLaser = m_pMarkerGroup->CreateLaser(From, To, LASERTYPE_FREEZE))
 			pLaser->SetMask(m_MarkerMask);
 	}
 
@@ -374,6 +378,54 @@ private:
 			return;
 		for(size_t i = 0; i < vPoints.size(); ++i)
 			AddMarker(vPoints[i], vPoints[(i + 1) % vPoints.size()]);
+	}
+
+	static vec2 RandomPointInShape(const Center& Area, std::string_view Shape, float Radius,
+		float InnerRadius, float Width, float Height, float Length, float Spread)
+	{
+		const float U = (float)rand() / (float)RAND_MAX;
+		const float V = (float)rand() / (float)RAND_MAX;
+		if(Shape == "circle")
+			return RandomPointInCircle(Area.Pos, Radius);
+		if(Shape == "ring")
+		{
+			const float RingRadius = sqrtf(InnerRadius * InnerRadius + U * (Radius * Radius - InnerRadius * InnerRadius));
+			const float Angle = V * 2.f * pi;
+			return Area.Pos + vec2(cos(Angle) * RingRadius, sin(Angle) * RingRadius);
+		}
+		if(Shape == "rect" || Shape == "line")
+		{
+			const float HalfWidth = (Shape == "line" ? Length : Width) * 0.5f;
+			const float HalfHeight = (Shape == "line" ? Width : Height) * 0.5f;
+			const float Angle = Area.AngleDeg * pi / 180.f;
+			const vec2 Offset((2.f * U - 1.f) * HalfWidth, (2.f * V - 1.f) * HalfHeight);
+			return Area.Pos + vec2(Offset.x * cos(Angle) - Offset.y * sin(Angle),
+				Offset.x * sin(Angle) + Offset.y * cos(Angle));
+		}
+		const float Angle = (Area.AngleDeg - Spread * 0.5f + U * Spread) * pi / 180.f;
+		return Area.Pos + vec2(cos(Angle), sin(Angle)) * (sqrtf(V) * Radius);
+	}
+
+	void CreateAreaFill() const
+	{
+		if(!m_pMarkerGroup || m_vStrikeCenters.empty())
+			return;
+		const int Count = std::clamp(4 * (int)m_vStrikeCenters.size(), 4, 10);
+		const auto vCenters = m_vStrikeCenters;
+		const std::string Shape = m_Shape;
+		const float Radius = m_ResolvedRadius;
+		const float InnerRadius = m_ResolvedInnerRadius;
+		const float Width = m_ResolvedWidth;
+		const float Height = m_ResolvedHeight;
+		const float Length = m_ResolvedLength;
+		const float Spread = m_ResolvedSpread;
+		auto* pFill = new CAttackAreaFill(&GS()->m_World, m_pMarkerGroup, vCenters[0].Pos, Count,
+			[vCenters, Shape, Radius, InnerRadius, Width, Height, Length, Spread]
+			{
+				const auto& Area = vCenters[static_cast<size_t>(rand()) % vCenters.size()];
+				return RandomPointInShape(Area, Shape, Radius, InnerRadius, Width, Height, Length, Spread);
+			});
+		pFill->SetMask(m_MarkerMask);
 	}
 
 	void DrawArea(const Center& Center) const
@@ -724,12 +776,12 @@ private:
 			return;
 		}
 
-		// The turquoise outline is the safe-to-read telegraph; turn it red for the final
-		// 750 ms so the impact is visually imminent without flashing the entire preparation.
+		// The freeze-type outline and jittering projectile fill show the exact damage area;
+		// switch to the urgent shotgun laser for the final 750 ms before impact.
 		const int UrgentTicks = std::max(1, Server()->TickSpeed() * 3 / 4);
 		if(m_pMarkerGroup && !m_MarkerUrgent && m_DeadlineTick - Tick <= UrgentTicks)
 		{
-			SetMarkerLaserType(LASERTYPE_FREEZE);
+			SetMarkerLaserType(LASERTYPE_SHOTGUN);
 			m_MarkerUrgent = true;
 		}
 
@@ -773,7 +825,7 @@ private:
 
 	void Strike(const Center& Center)
 	{
-		const int Damage = std::max(0, EvalNumberField(m_Damage));
+		const int FixedDamage = std::holds_alternative<int>(m_Damage) ? std::max(0, EvalNumberField(m_Damage)) : 0;
 		if(m_Effect == "hammer")
 			GS()->CreateHammerHit(Center.Pos);
 		else if(m_Effect == "blast")
@@ -791,6 +843,13 @@ private:
 			auto* pChr = pPlayer->GetCharacter();
 			if(!pChr || !Hits(pChr->GetPos(), Center.Pos, Center.AngleDeg))
 				return;
+
+			int Damage = FixedDamage;
+			if(!std::holds_alternative<int>(m_Damage))
+			{
+				CScenarioTargetExprContext Context(*Scenario(), pPlayer);
+				Damage = std::max(0, EvalScenarioNumberField(m_Damage, Context));
+			}
 
 			// TakeDamage can return false for lethal hits, while auto-healing may restore HP
 			// before this check. Combine its result with health and alive-state changes.

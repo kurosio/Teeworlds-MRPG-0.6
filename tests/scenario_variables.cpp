@@ -13,6 +13,8 @@
 #include <game/server/entities/character_bot.h>
 #include <scenarios/base/scenario_base.h>
 #include <scenarios/base/component_registry.h>
+#include <scenarios/base/scenario_expr.h>
+#include <scenarios/base/scenario_target_expr.h>
 #include <scenarios/managers/scenario_player_manager.h>
 
 class TestScenario final : public ScenarioBase
@@ -122,6 +124,9 @@ class TestCharacterHealth : public CCharacter
 {
 public:
 	static void Set(CCharacter& Character, int Health) { Character.*(&TestCharacterHealth::m_Health) = Health; }
+	static int ReloadTimer(const CCharacter& Character) { return Character.*(&TestCharacterHealth::m_ReloadTimer); }
+	static int AttackTick(const CCharacter& Character) { return Character.*(&TestCharacterHealth::m_AttackTick); }
+	static void TickWeapons(CCharacter& Character) { (Character.*(&TestCharacterHealth::HandleWeapons))(); }
 };
 
 class TestPlayerCharacter : public CPlayer
@@ -513,6 +518,30 @@ static void TestDynamics(const char* pBlueprint)
 			Apply(R"({"type":"character_restrictions","movement_disabled":false})");
 			pTarget->TakeDamage({}, 1, 0, WEAPON_GAME);
 			assert(pTarget->Health() == TargetHealth - 1);
+
+			Apply(R"({"type":"character_restrictions","movement_disabled":false,"fire_disabled":true})");
+			pPlayer->m_Input.m_Fire = 1;
+			pPlayer->m_LatestInput.m_Fire = 1;
+			pPlayer->m_LatestPrevInput.m_Fire = 1;
+			TestCharacterHealth::TickWeapons(*pPlayer);
+			assert(pPlayer->m_Input.m_Fire == 0 && pPlayer->m_LatestInput.m_Fire == 0 && pPlayer->m_LatestPrevInput.m_Fire == 0);
+			assert(TestCharacterHealth::AttackTick(*pPlayer) == 0 && TestCharacterHealth::ReloadTimer(*pPlayer) == 0);
+
+			pPlayer->m_LatestInput.m_Fire = 1;
+			TestCharacterHealth::TickWeapons(*pPlayer);
+			assert(TestCharacterHealth::AttackTick(*pPlayer) == 0 && TestCharacterHealth::ReloadTimer(*pPlayer) == 0);
+
+			pPlayer->m_LatestInput.m_Fire = 0;
+			Apply(R"({"type":"character_restrictions","movement_disabled":false})");
+
+			TestCharacterHealth::Set(*pPlayer, 40);
+			CScenarioTargetExprContext TargetContext(Run, pPlayer->GetPlayer());
+			const auto TargetHpExpr = CScenarioExpr::Parse("target_hp == 40");
+			const auto TargetMaxExpr = CScenarioExpr::Parse("pct(50, target_max_hp) > 0");
+			const auto TargetPctExpr = CScenarioExpr::Parse("target_hp_pct > 0 && target_hp_pct <= 100");
+			assert(TargetHpExpr.has_value() && TargetHpExpr->Eval(TargetContext) == 1);
+			assert(TargetMaxExpr.has_value() && TargetMaxExpr->Eval(TargetContext) == 1);
+			assert(TargetPctExpr.has_value() && TargetPctExpr->Eval(TargetContext) == 1);
 		}
 		Arena.KillTag(Run, "boss");
 		for(int i = 0; i < 5 && Run.IsRunning(); ++i)
@@ -533,6 +562,21 @@ int main(int argc, const char** argv)
 {
 	assert(argc == 2);
 	log_set_global_logger_default();
+	{
+		struct TestExprContext final : IScenarioExprContext
+		{
+			int Name(std::string_view) const override { return 0; }
+			int Variable(std::string_view Name) const override { return Name == "power" ? 500 : 0; }
+			int Random(int Min, int Max) override { return Min; }
+		} Expr;
+		const auto Percent = CScenarioExpr::Parse("pct(25, 1000)");
+		const auto VariablePercent = CScenarioExpr::Parse("pct(10, ${power})");
+		const auto Remainder = CScenarioExpr::Parse("1000 % 300");
+		assert(Percent.has_value() && Percent->Eval(Expr) == 250);
+		assert(VariablePercent.has_value() && VariablePercent->Eval(Expr) == 50);
+		assert(Remainder.has_value() && Remainder->Eval(Expr) == 100);
+		assert(!CScenarioExpr::Parse("pct(25)").has_value());
+	}
 	TestDynamics(argv[1]);
 	Instance::Data::g_pServer = nullptr;
 	{
