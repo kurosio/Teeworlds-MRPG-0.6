@@ -456,18 +456,18 @@ private:
 		Scenario()->ForEachTagged(m_Tag, [&](CPlayerBot& Bot)
 		{
 			const int CID = Bot.GetCID();
-			if(auto* pChr = Bot.GetCharacter())
+			auto* pChr = Bot.GetCharacter();
+			if(!pChr)
+				return;
+			for(const auto& Frozen : m_vFrozen)
 			{
-				for(const auto& Frozen : m_vFrozen)
-				{
-					if(Frozen.CID == CID)
-					{
-								pChr->SetVelocity({});
-						pChr->SetPos(Frozen.Pos);
-						pChr->Core()->m_Vel = {};
-						return;
-					}
-				}
+				if(Frozen.CID != CID)
+					continue;
+
+				pChr->SetPos(Frozen.Pos);
+				pChr->SetVelocity({});
+				pChr->Core()->m_Vel = {};
+				return;
 			}
 		});
 	}
