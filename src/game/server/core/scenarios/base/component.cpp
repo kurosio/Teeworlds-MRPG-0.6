@@ -89,7 +89,7 @@ std::optional<StepId> StepComponent::GetNextStepId() const
 	return m_NextStepId;
 }
 
-ScenarioNumberField ParseScenarioNumberField(const nlohmann::json& j, const char* pKey, int Default, bool AllowEventValue)
+ScenarioNumberField ParseScenarioNumberField(const nlohmann::json& j, const char* pKey, int Default, bool AllowEventValue, bool AllowMobAttackDamage)
 {
 	const auto It = j.find(pKey);
 	if(It == j.end())
@@ -102,7 +102,7 @@ ScenarioNumberField ParseScenarioNumberField(const nlohmann::json& j, const char
 	std::string Error = "expected an integer or expression";
 	if(It->is_string())
 	{
-		auto Expression = CScenarioExpr::Parse(It->get_ref<const std::string&>(), &Error, AllowEventValue);
+		auto Expression = CScenarioExpr::Parse(It->get_ref<const std::string&>(), &Error, AllowEventValue, AllowMobAttackDamage);
 		if(Expression)
 			return std::move(*Expression);
 	}
@@ -116,9 +116,9 @@ int EvalScenarioNumberField(const ScenarioNumberField& Field, IScenarioExprConte
 	return std::get<CScenarioExpr>(Field).Eval(Context);
 }
 
-ScenarioNumberField StepComponent::ParseNumberField(const nlohmann::json& j, const char* pKey, int Default)
+ScenarioNumberField StepComponent::ParseNumberField(const nlohmann::json& j, const char* pKey, int Default, bool AllowMobAttackDamage)
 {
-	return ParseScenarioNumberField(j, pKey, Default);
+	return ParseScenarioNumberField(j, pKey, Default, false, AllowMobAttackDamage);
 }
 
 int StepComponent::EvalNumberField(const ScenarioNumberField& Field) const
