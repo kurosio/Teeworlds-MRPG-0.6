@@ -1,24 +1,9 @@
 #include "balance.h"
+#include "balance_math.h"
 
 #include <engine/server.h>
 #include <game/server/gamecontext.h>
 #include <game/server/player.h>
-
-// -------------------------------------------------------
-// Utilities
-// -------------------------------------------------------
-namespace
-{
-	// Soft-caps a raw value using logarithmic diminishing returns.
-	// Values well below `Knee` grow almost linearly;
-	// values far above it are heavily compressed.
-	float DiminishingReturns(float RawValue, float Knee)
-	{
-		if (RawValue <= 0.0f || Knee <= 0.0f)
-			return 0.0f;
-		return Knee * std::log1pf(RawValue / Knee);
-	}
-} // namespace
 
 // -------------------------------------------------------
 // Singleton access
@@ -158,60 +143,29 @@ int Balance::CalculateScenarioMobPower(
 		}
 	}
 
-	// -------------------------------------------------------
-	// Gather per-player stat budgets
-	// -------------------------------------------------------
-	float TotalBudget = 0.0f;
-	float MaxBudget = 0.0f;
-	int   ValidCount = 0;
-
-	for (const auto* pPlayer : vpPlayers)
+	// Gather exactly the same relevant raw-attribute budget per player as
+	// before, then delegate the pure formula to the shared runtime/model code.
+	std::vector<int64_t> PlayerBudgets;
+	PlayerBudgets.reserve(vpPlayers.size());
+	for(const auto* pPlayer : vpPlayers)
 	{
-		if (!pPlayer)
+		if(!pPlayer)
 			continue;
 
 		int64_t Budget = 0;
-		for (const auto AttrID : RelevantAttrs)
+		for(const auto AttrID : RelevantAttrs)
 			Budget += pPlayer->GetTotalRawAttributeValue(AttrID);
-
-		const float fBudget = static_cast<float>(Budget);
-		TotalBudget += fBudget;
-		MaxBudget = std::max(MaxBudget, fBudget);
-		++ValidCount;
+		PlayerBudgets.push_back(Budget);
 	}
 
-	if (ValidCount <= 0)
-		return ClampedBase;
-
-	// -------------------------------------------------------
-	// Anti-carry formula
-	//
-	// 1. Blend average and maximum budgets (70/30) so one
-	//    overpowered player can't trivialize content.
-	// 2. Apply diminishing returns to compress extreme values.
-	// 3. Scale the base power by a bonus percentage that
-	//    accounts for solo vs group context.
-	// -------------------------------------------------------
-	const float AvgBudget = TotalBudget / static_cast<float>(ValidCount);
-	const float BlendedBudget = AvgBudget * 0.7f + MaxBudget * 0.3f;
-	const float Effective = DiminishingReturns(BlendedBudget, Cfg.DiminishingKnee);
-
-	const float Weight = IsGroupScenario
-		? Cfg.GroupStatBaseWeight
-		: Cfg.SoloStatBaseWeight;
-
-	const float GroupMultiplier = IsGroupScenario
-		? std::sqrt(static_cast<float>(ValidCount))
-		: 1.0f;
-
-	// BonusPercent represents how much stronger the mob becomes
-	const float BonusPercent = (Effective / Cfg.DiminishingKnee) * Weight * GroupMultiplier;
-	const float ClampedBonusPercent = std::clamp(BonusPercent, 0.0f, 3.0f);
-
-	const int FinalPower = static_cast<int>(
-		std::round(static_cast<float>(ClampedBase) * (1.0f + ClampedBonusPercent)));
-
-	return std::clamp(FinalPower, ClampedBase, Cfg.MaxPower);
+	const BalanceMath::ScenarioMobPowerConfig RuntimeConfig{
+		Cfg.MinPower,
+		Cfg.MaxPower,
+		Cfg.SoloStatBaseWeight,
+		Cfg.GroupStatBaseWeight,
+		Cfg.DiminishingKnee
+	};
+	return BalanceMath::CalculateScenarioMobPower(PlayerBudgets, BasePower, IsGroupScenario, RuntimeConfig);
 }
 
 // -------------------------------------------------------
