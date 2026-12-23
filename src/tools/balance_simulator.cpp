@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <cstdint>
 #include <iostream>
 #include <limits>
@@ -515,8 +516,9 @@ json Simulate(const json& Snapshot)
 				if(Respawn >= 0.0)
 					CohortReport["expected_cycle_seconds"] = Respawn;
 				CohortReport["limitations"] = json::array({"Mining/farming action cadence is not defined by the content record; cycle time is not inferred."});
-				if(C.Res.contains("assumed") && Bool(C, "assumed"))
+				if(Bool(C, "assumed"))
 					CohortReport["status"] = "assumed";
+				CohortReport["respawn_seconds"] = Respawn >= 0.0 ? json(Respawn) : json(nullptr);
 			}
 			NodeReport["cohorts"].push_back(std::move(CohortReport));
 		}
@@ -730,6 +732,8 @@ json ApplyVariant(const json& Snapshot, const json& Variant, json& Errors)
 			continue;
 		}
 		bool Found = false;
+		if(!Candidate.contains(Key) || !Candidate[Key].is_array())
+			Candidate[Key] = json::array();
 		for(auto& Row : Candidate[Key])
 		{
 			if(Int(Row, "id") != ID)
