@@ -259,36 +259,54 @@ void ScenarioBase::SetupFromBlueprint(const nlohmann::json& Blueprint)
 	m_StartStepId.clear();
 
 	if(!Blueprint.is_object() || !Blueprint.contains("steps") || !Blueprint["steps"].is_array())
+	{
+		m_InvalidBlueprint = true;
+		dbg_msg("scenario", "scenario %d blueprint must contain a steps array", m_ScenarioID);
 		return;
+	}
 
 	const auto& Steps = Blueprint["steps"];
 	if(Steps.empty())
 		return;
 
-	for(const auto& StepJson : Steps)
+	for(size_t Index = 0; Index < Steps.size(); ++Index)
 	{
+		const auto& StepJson = Steps[Index];
 		if(!StepJson.is_object())
+		{
+			m_InvalidBlueprint = true;
+			dbg_msg("scenario", "scenario %d step %zu must be an object", m_ScenarioID, Index);
 			continue;
+		}
 
 		try
 		{
 			const auto ID = StepJson.value("id", "");
 			if(ID.empty() || ID == END_SCENARIO_STEP_ID || m_mSteps.contains(ID))
+			{
+				m_InvalidBlueprint = true;
+				dbg_msg("scenario", "scenario %d step %zu has an empty, reserved or duplicate id '%s'", m_ScenarioID, Index, ID.c_str());
 				continue;
+			}
 
 			const auto Message = StepJson.value("msg_info", "");
 			const auto DelayIt = StepJson.find("delay");
 			if(DelayIt != StepJson.end() && (!DelayIt->is_number_integer() ||
 				(DelayIt->is_number_unsigned() ? DelayIt->get<uint64_t>() > std::numeric_limits<int>::max() :
 					!std::in_range<int>(DelayIt->get<int64_t>()))))
+			{
+				m_InvalidBlueprint = true;
+				dbg_msg("scenario", "scenario %d step '%s' has an invalid delay", m_ScenarioID, ID.c_str());
 				continue;
+			}
 			const int Delay = DelayIt == StepJson.end() ? -1 : DelayIt->get<int>();
 			ScenarioStep& Step = AddStep(ID, Message, Delay);
 			Step.Setup(StepJson);
 		}
-		catch(const nlohmann::json::exception& e)
+		catch(const std::exception& e)
 		{
-			dbg_msg("scenario", "invalid step fields: %s", e.what());
+			m_InvalidBlueprint = true;
+			dbg_msg("scenario", "scenario %d has invalid step fields at index %zu: %s", m_ScenarioID, Index, e.what());
 		}
 	}
 
@@ -318,12 +336,22 @@ void ScenarioBase::Start()
 	if(m_Running)
 		return;
 
+	m_InvalidBlueprint = false;
 	m_Variables.clear();
 	m_SpawnedTags.clear();
 	m_pEvents.reset();
 	m_QueuedStep.reset();
 	m_vPhaseReturnStack.clear();
 	OnSetupScenario();
+	if(m_InvalidBlueprint)
+	{
+		dbg_msg("scenario", "scenario %d was not started because its blueprint contains invalid steps or components", m_ScenarioID);
+		m_pEvents.reset();
+		m_mSteps.clear();
+		m_vStepOrder.clear();
+		m_StartStepId.clear();
+		return;
+	}
 
 	if(m_StartStepId.empty() && !m_vStepOrder.empty())
 		m_StartStepId = m_vStepOrder.front();
@@ -826,3 +854,5 @@ void ScenarioBase::AdvanceStep(std::optional<StepId> Target)
 		pNextStep->Start();
 	}
 }
+
+[executed on device: Home-PC (bda2fd5e-9e7c-4e47-9334-86719a030fec)]

@@ -24,7 +24,12 @@ void ScenarioStep::AddComponent(std::unique_ptr<IStepComponent> pComponent)
 void ScenarioStep::Setup(const nlohmann::json& StepJson)
 {
 	if(!StepJson.is_object())
+	{
+		if(m_pScenario)
+			m_pScenario->m_InvalidBlueprint = true;
+		dbg_msg("scenario", "step '%s' is not an object", m_ID.c_str());
 		return;
+	}
 
 	try
 	{
@@ -33,39 +38,92 @@ void ScenarioStep::Setup(const nlohmann::json& StepJson)
 	}
 	catch(const std::exception& Error)
 	{
-		dbg_msg("scenario", "step '%s' ignores timeout: %s", m_ID.c_str(), Error.what());
-		m_Timeout = 0;
-		m_TimeoutStepId.clear();
+		if(m_pScenario)
+			m_pScenario->m_InvalidBlueprint = true;
+		dbg_msg("scenario", "step '%s' has an invalid timeout: %s", m_ID.c_str(), Error.what());
 	}
 
-	// call_step_id: the step runs as a subroutine call when this step completes
-	m_CallStepId = StepJson.value("call_step_id", StepId {});
-
-	// completion_logic: "all_of" (default), "any_of", "sequential"
-	const auto LogicIt = StepJson.find("completion_logic");
-	const auto Logic = LogicIt != StepJson.end() && LogicIt->is_string() ? LogicIt->get<std::string>() : "all_of";
-	if(Logic == "any_of")
-		m_CompletionLogic = StepCompletionLogic::ANY_OF;
-	else if(Logic == "sequential")
-		m_CompletionLogic = StepCompletionLogic::SEQUENTIAL;
-
-	if(m_pScenario && StepJson.contains("components") && StepJson["components"].is_array())
+	// call_step_id: the step runs as a subroutine call when this step completes.
+	try
 	{
-		m_vComponents.reserve(StepJson["components"].size());
-		for(const auto& ComponentJson : StepJson["components"])
+		m_CallStepId = StepJson.value("call_step_id", StepId {});
+	}
+	catch(const std::exception& Error)
+	{
+		if(m_pScenario)
+			m_pScenario->m_InvalidBlueprint = true;
+		dbg_msg("scenario", "step '%s' has an invalid call_step_id: %s", m_ID.c_str(), Error.what());
+	}
+
+	// completion_logic: "all_of" (default), "any_of", "sequential".
+	const auto LogicIt = StepJson.find("completion_logic");
+	if(LogicIt != StepJson.end())
+	{
+		if(!LogicIt->is_string())
 		{
-			if(!ComponentJson.is_object())
-				continue;
-
-			const auto TypeIt = ComponentJson.find("type");
-			if(TypeIt == ComponentJson.end() || !TypeIt->is_string())
-				continue;
-			const auto& Type = TypeIt->get_ref<const std::string&>();
-			if(Type.empty())
-				continue;
-
-			AddComponent(ComponentRegistry::GetInstance().Create(Type, ComponentJson, m_pScenario));
+			if(m_pScenario)
+				m_pScenario->m_InvalidBlueprint = true;
+			dbg_msg("scenario", "step '%s' completion_logic must be a string", m_ID.c_str());
 		}
+		else
+		{
+			const auto Logic = LogicIt->get<std::string>();
+			if(Logic == "any_of")
+				m_CompletionLogic = StepCompletionLogic::ANY_OF;
+			else if(Logic == "sequential")
+				m_CompletionLogic = StepCompletionLogic::SEQUENTIAL;
+			else if(Logic != "all_of")
+			{
+				if(m_pScenario)
+					m_pScenario->m_InvalidBlueprint = true;
+				dbg_msg("scenario", "step '%s' has unknown completion_logic '%s'", m_ID.c_str(), Logic.c_str());
+			}
+		}
+	}
+
+	const auto ComponentsIt = StepJson.find("components");
+	if(ComponentsIt == StepJson.end())
+		return; // Explicitly component-less steps remain supported (for example, timed pauses).
+	if(!ComponentsIt->is_array())
+	{
+		if(m_pScenario)
+			m_pScenario->m_InvalidBlueprint = true;
+		dbg_msg("scenario", "step '%s' components must be an array", m_ID.c_str());
+		return;
+	}
+
+	m_vComponents.reserve(ComponentsIt->size());
+	for(size_t Index = 0; Index < ComponentsIt->size(); ++Index)
+	{
+		const auto& ComponentJson = (*ComponentsIt)[Index];
+		if(!ComponentJson.is_object())
+		{
+			if(m_pScenario)
+				m_pScenario->m_InvalidBlueprint = true;
+			dbg_msg("scenario", "step '%s' component %zu must be an object", m_ID.c_str(), Index);
+			continue;
+		}
+
+		const auto TypeIt = ComponentJson.find("type");
+		if(TypeIt == ComponentJson.end() || !TypeIt->is_string() || TypeIt->get_ref<const std::string&>().empty())
+		{
+			if(m_pScenario)
+				m_pScenario->m_InvalidBlueprint = true;
+			dbg_msg("scenario", "step '%s' component %zu is missing a valid type", m_ID.c_str(), Index);
+			continue;
+		}
+
+		const auto& Type = TypeIt->get_ref<const std::string&>();
+		auto Result = ComponentRegistry::GetInstance().Create(Type, ComponentJson, m_pScenario);
+		if(Result.m_Status == ComponentCreateStatus::InvalidBlueprint)
+		{
+			if(m_pScenario)
+				m_pScenario->m_InvalidBlueprint = true;
+			dbg_msg("scenario", "step '%s' component '%s' is invalid; refusing to run a partial blueprint", m_ID.c_str(), Type.c_str());
+			continue;
+		}
+		if(Result.m_Component)
+			AddComponent(std::move(Result.m_Component));
 	}
 }
 
@@ -197,3 +255,5 @@ void ScenarioStep::BroadcastMessage() const
 		pGS->Broadcast(ClientID, BroadcastPriority::GameHighlight, TickSpeed, Message.c_str());
 	});
 }
+
+[executed on device: Home-PC (bda2fd5e-9e7c-4e47-9334-86719a030fec)]

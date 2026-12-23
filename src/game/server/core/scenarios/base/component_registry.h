@@ -32,6 +32,19 @@
 template<typename T>
 concept IsComponent = std::is_base_of_v<IStepComponent, T> && std::is_constructible_v<T, const nlohmann::json&>;
 
+enum class ComponentCreateStatus
+{
+	Created,
+	UnavailableForScenario,
+	InvalidBlueprint,
+};
+
+struct ComponentCreateResult
+{
+	std::unique_ptr<IStepComponent> m_Component {};
+	ComponentCreateStatus m_Status { ComponentCreateStatus::InvalidBlueprint };
+};
+
 class ComponentRegistry
 {
 	using FactoryFunc = std::function<std::unique_ptr<IStepComponent>(const nlohmann::json&)>;
@@ -137,11 +150,11 @@ public:
 	 * group one only in a group scenario: the blueprint keeps the entry, the step runs without it
 	 * and the log says why.
 	 *
-	 * @return nullptr for an unknown type or for a type of another kind or form (all logged): the
-	 *         step simply runs without that component. A blueprint must never be able to take the
-	 *         server down.
+	 * @return A structured result: unavailable components are intentionally omitted for this
+	 *         scenario kind/form; malformed or unknown component entries invalidate the blueprint.
+	 *         Constructor exceptions are contained and reported, never allowed to crash the server.
 	 */
-	std::unique_ptr<IStepComponent> Create(std::string_view Name, const nlohmann::json& ComponentJson, ScenarioBase* pScenario) const
+	ComponentCreateResult Create(std::string_view Name, const nlohmann::json& ComponentJson, ScenarioBase* pScenario) const
 	{
 		// an old name says the same as its current one; the preset adds what the old name implied
 		nlohmann::json AliasJson;
@@ -172,8 +185,8 @@ public:
 		const auto It = m_Factories.find(Name);
 		if(It == m_Factories.end())
 		{
-			dbg_msg("scenario", "unknown component type '%s' is ignored", std::string(Name).c_str());
-			return nullptr;
+			dbg_msg("scenario", "unknown component type '%s' invalidates its blueprint", std::string(Name).c_str());
+			return {nullptr, ComponentCreateStatus::InvalidBlueprint};
 		}
 
 		if(pScenario)
@@ -183,7 +196,7 @@ public:
 			{
 				dbg_msg("scenario", "component type '%s' belongs to a %s scenario and is skipped in a %s one",
 					std::string(Name).c_str(), SceneKindName(It->second.m_SceneKinds), SceneKindName(SceneKind));
-				return nullptr;
+				return {nullptr, ComponentCreateStatus::UnavailableForScenario};
 			}
 
 			const int SceneForm = pScenario->IsGroupScenario() ? SCENARIOFORM_GROUP : SCENARIOFORM_SINGLE;
@@ -191,7 +204,7 @@ public:
 			{
 				dbg_msg("scenario", "component type '%s' belongs to a %s scenario and is skipped in a %s one",
 					std::string(Name).c_str(), ScenarioFormName(It->second.m_SceneForms), ScenarioFormName(SceneForm));
-				return nullptr;
+				return {nullptr, ComponentCreateStatus::UnavailableForScenario};
 			}
 		}
 
@@ -206,14 +219,19 @@ public:
 		}
 		catch(const std::exception& e)
 		{
-			dbg_msg("scenario", "component type '%s' has invalid fields and is skipped: %s", std::string(Name).c_str(), e.what());
-			return nullptr;
+			dbg_msg("scenario", "component type '%s' has invalid fields: %s", std::string(Name).c_str(), e.what());
+			return {nullptr, ComponentCreateStatus::InvalidBlueprint};
 		}
 
 		if(pComponent)
 			pComponent->AttachTo(pScenario);
 
-		return pComponent;
+		if(!pComponent)
+		{
+			dbg_msg("scenario", "component type '%s' factory returned an empty component", std::string(Name).c_str());
+			return {nullptr, ComponentCreateStatus::InvalidBlueprint};
+		}
+		return {std::move(pComponent), ComponentCreateStatus::Created};
 	}
 
 	//! Number of registered types, used by the editor checks and by the log at start up.
@@ -238,3 +256,5 @@ struct ComponentRegistrar
 };
 
 #endif
+
+[executed on device: Home-PC (bda2fd5e-9e7c-4e47-9334-86719a030fec)]

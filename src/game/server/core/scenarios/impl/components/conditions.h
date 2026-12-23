@@ -778,7 +778,7 @@ private:
 		if(m_ShowProgress && Scenario()->IsSecondBoundary())
 		{
 			const auto Objective = Scenario()->ExpandCurrentObjective();
-			const int SecondsLeft = GetTimeoutSecondsLeft();
+			const int SecondsLeft = BranchSecondsLeft();
 			ForEachScenarioPlayer([this, &Objective, SecondsLeft](CPlayer* pPlayer)
 			{
 				const auto* pItem = pPlayer->GetItem(m_ItemID);
@@ -931,3 +931,5 @@ private:
 };
 
 #endif
+
+[executed on device: Home-PC (bda2fd5e-9e7c-4e47-9334-86719a030fec)]
