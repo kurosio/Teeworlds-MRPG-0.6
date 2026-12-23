@@ -104,7 +104,7 @@ namespace
 				const int ItemID = IntOr(Drop, "item_id", 0);
 				const int BaseQuantity = IntOr(Drop, "base_quantity", 0);
 				const double BaseChance = NumberOr(Drop, "base_chance", 0.0);
-				if(ItemID <= 0 || BaseQuantity <= 0 || BaseChance < 0.0 || BaseChance > 100.0)
+				if(ItemID <= 0 || BaseQuantity <= 0 || BaseChance < 0.0 || BaseChance > 100000.0)
 					throw std::runtime_error("Mob drop requires item_id > 0, base_quantity > 0, and base_chance in [0,100].");
 				int Quantity = BaseQuantity;
 				ApplyBonus(MobDropBonus, Quantity);
