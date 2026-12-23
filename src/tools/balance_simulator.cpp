@@ -828,9 +828,28 @@ json Simulate(const json& Snapshot)
 				Budget = static_cast<float>(Number(Player, "attribute_budget"));
 			else if(Player.contains("attributes") && Player["attributes"].is_object())
 			{
-				for(const auto& [_, Value] : Player["attributes"].items())
-					if(Value.is_number())
-						Budget += static_cast<float>(Value.get<double>());
+				// Match Balance::CalculateScenarioMobPower: only Tank/Dps/Healer
+				// attributes contribute, and utility attributes are excluded.
+				static const std::set<std::string> Excluded = {
+					"Crit", "Vampirism", "Lucky", "LuckyDropItem",
+					"AttackSPD", "AmmoRegen"
+				};
+				for(const auto& Definition : Array(Snapshot, "attribute_definitions"))
+				{
+					const std::string Name = String(Definition, "name");
+					const std::string Group = String(Definition, "group");
+					if(Name.empty() || Excluded.contains(Name))
+						continue;
+					if(Group != "Tank" && Group != "Dps" && Group != "Healer")
+						continue;
+					const std::string IDKey = std::to_string(Int(Definition, "id", -1));
+					const auto It = Player["attributes"].find(Name);
+					const auto ItID = Player["attributes"].find(IDKey);
+					if(It != Player["attributes"].end() && It->is_number())
+						Budget += static_cast<float>(It->get<double>());
+					else if(ItID != Player["attributes"].end() && ItID->is_number())
+						Budget += static_cast<float>(ItID->get<double>());
+				}
 			}
 			TotalBudget += Budget;
 			MaxBudget = std::max(MaxBudget, Budget);
