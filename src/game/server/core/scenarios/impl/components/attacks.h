@@ -512,12 +512,12 @@ private:
 			if(!pChr || !Hits(pChr->GetPos(), Center.Pos))
 				return;
 
-			// TakeDamage also returns false for lethal hits. Compare health instead so a death
-			// is still recognized as a confirmed hit, while immunity and zero damage are not.
+			// TakeDamage can return false for lethal hits, while auto-healing may restore HP
+			// before this check. Combine its result with health and alive-state changes.
 			const vec2 HitPos = pChr->GetPos();
 			const int HealthBefore = pChr->Health();
-			pChr->TakeDamage({}, Damage, Center.FromCID, WEAPON_WORLD);
-			if(pChr->Health() >= HealthBefore)
+			const bool DamageApplied = pChr->TakeDamage({}, Damage, Center.FromCID, WEAPON_WORLD);
+			if(!DamageApplied && pChr->IsAlive() && pChr->Health() >= HealthBefore)
 				return;
 
 			// The per-target spark is only shown after health decreases. The area impact alone
