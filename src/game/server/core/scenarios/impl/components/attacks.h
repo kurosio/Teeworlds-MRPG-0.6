@@ -370,7 +370,7 @@ private:
 		if(!m_pMarkerGroup || distance(From, To) < 1.f)
 			return;
 
-		if(auto* pLaser = m_pMarkerGroup->CreateLaser(From, To, LASERTYPE_FREEZE))
+		if(auto* pLaser = m_pMarkerGroup->CreateLaser(From, To, LASERTYPE_SHOTGUN))
 			pLaser->SetMask(m_MarkerMask);
 	}
 
@@ -808,7 +808,7 @@ private:
 		const int UrgentTicks = std::max(1, Server()->TickSpeed() * 3 / 4);
 		if(m_pMarkerGroup && !m_MarkerUrgent && m_DeadlineTick - Tick <= UrgentTicks)
 		{
-			SetMarkerLaserType(LASERTYPE_SHOTGUN);
+			SetMarkerLaserType(LASERTYPE_DRAGGER);
 			m_MarkerUrgent = true;
 		}
 

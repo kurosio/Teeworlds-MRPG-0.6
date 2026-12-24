@@ -1833,6 +1833,10 @@ void CCharacter::HandleSafeFlags()
 			m_Core.m_DamageDisabled = true;
 		m_SafeTickFlags = 0;
 	}
+
+	// Apply this after safe-flag resets so it persists every tick.
+	if(m_Core.m_MovingDisabled)
+		m_Core.m_CollisionDisabled = true;
 }
 
 void CCharacter::UpdateEquippedStats(std::optional<int> UpdatedItemID)

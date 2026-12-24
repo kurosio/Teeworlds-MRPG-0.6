@@ -628,6 +628,17 @@ void CCharacterBotAI::UpdateAIState(bool HasTarget, bool LineOfSight, float Dist
 
 void CCharacterBotAI::Move()
 {
+	// Hard-pinned bots (including special-tile fire actions) until the pin is released.
+	if(m_Core.m_PositionPinned)
+	{
+		m_Input.m_Direction = 0;
+		m_Input.m_Jump = 0;
+		m_Input.m_Hook = 0;
+		m_Input.m_Fire = 0;
+		m_LatestInput.m_Fire = 0;
+		return;
+	}
+
 	m_pBotPlayer->m_PathHandle.TryGetPath();
 	const auto& Path = m_pBotPlayer->m_PathHandle.vPath;
 	if (Path.empty()) return;
@@ -983,6 +994,14 @@ void CCharacterBotAI::SetAim(vec2 Dir, bool Instant)
 
 void CCharacterBotAI::Fire()
 {
+	// A pinned bot is preparing a scenario attack and must not fire during its telegraph.
+	if(m_Core.m_PositionPinned)
+	{
+		m_Input.m_Fire = 0;
+		m_LatestInput.m_Fire = 0;
+		return;
+	}
+
 	// don't fire if the bot is hesitating, has no target, or the target is invalid
 	if (--m_HesitationTicks > 0)
 		return;
