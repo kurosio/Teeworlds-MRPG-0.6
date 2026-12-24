@@ -12,7 +12,6 @@ class CScenarioWorldManager
 	struct PendingScenarioStart
 	{
 		bool m_Active = false;
-		bool m_Single = false;
 		time_t m_StartAt {};
 		std::set<int> m_JoinedPlayers {};
 		std::set<int> m_DeclinedPlayers {};
@@ -21,6 +20,8 @@ class CScenarioWorldManager
 	CGS* m_pGS {};
 	std::shared_ptr<WorldScenarioBase> m_pScenario {};
 	PendingScenarioStart m_PendingStart {};
+	//! The limit counts from the start of the run, not from the join vote before it.
+	int m_DurationSeconds {};
 	int64_t m_ScenarioDeadlineTick { 0 };
 
 	bool IsClientInScenarioWorld(int ClientID) const;
@@ -43,16 +44,15 @@ public:
 		m_pScenario = std::make_shared<T>(std::forward<Args>(args)...);
 		m_pScenario->BindToWorld(m_pGS, WorldID);
 		m_PendingStart = {};
-		if(DurationSeconds > 0)
-			m_ScenarioDeadlineTick = time_get() + time_freq() * DurationSeconds;
-		else
-			m_ScenarioDeadlineTick = 0;
+		m_ScenarioDeadlineTick = 0;
+		m_DurationSeconds = DurationSeconds;
 
 		// singe world event
 		if(Single)
 		{
 			if(m_pScenario->AddParticipant(StarterCID))
 			{
+				StartDeadline();
 				m_pScenario->Start();
 				if(m_pScenario->IsRunning())
 					return 1;
@@ -81,6 +81,7 @@ public:
 	std::shared_ptr<WorldScenarioBase> GetActiveScenarioByPlayer(int ClientID) const;
 
 private:
+	void StartDeadline();
 	void TryFinalizePendingStart();
 	void AttachVoteForPlayer(int ClientID);
 };

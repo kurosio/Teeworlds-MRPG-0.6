@@ -5,6 +5,7 @@
 #include <scenarios/base/scenario_base_group.h>
 
 #include <unordered_map>
+#include <vector>
 
 class CGS;
 
@@ -22,18 +23,19 @@ public:
 	~CScenarioGroupManager() = default;
 
 	/**
-	 * @brief Creates and starts a group scenario; ClientID may be -1 for a group that joins later.
-	 * @return The new scenario id, or -1 when the blueprint is empty.
+	 * @brief Creates and starts a group scenario. The group joins before the start, so formulas of
+	 * the first step already see its size and levels.
+	 * @return The new scenario id, or -1 when the blueprint is empty or invalid.
 	 */
 	template<typename T, typename... Args>
-	int RegisterScenario(int ClientID, Args&&... args) requires std::derived_from<T, GroupScenarioBase>
+	int RegisterScenario(const std::vector<int>& vClientIDs, Args&&... args) requires std::derived_from<T, GroupScenarioBase>
 	{
 		const int ScenarioID = m_NextScenarioID;
 		auto pScenario = std::make_shared<T>(std::forward<Args>(args)...);
 		pScenario->Bind(m_pGS, ScenarioID);
 
-		if(ClientID > -1 && ClientID < MAX_PLAYERS && !pScenario->AddParticipant(ClientID))
-			return -1;
+		for(const int ClientID : vClientIDs)
+			pScenario->AddParticipant(ClientID);
 
 		pScenario->Start();
 		if(!pScenario->IsRunning())

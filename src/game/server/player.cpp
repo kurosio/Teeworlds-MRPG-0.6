@@ -824,7 +824,7 @@ void CPlayer::FormatBroadcastBasicStats(char* pBuffer, int Size, const char* pAp
 	// active scenario lives info (dungeon/world)
 	if(auto pScenario = GS()->ScenarioGroupManager()->GetActiveScenarioByPlayer(m_ClientID); pScenario && pScenario->GetLives() > 0)
 		Result += "\n" + fmt_localize(m_ClientID, "Group lives: {}", pScenario->GetLives());
-	else if(auto pScenario = GS()->ScenarioWorldManager()->GetActiveScenario(); pScenario && pScenario->GetLives() > 0)
+	else if(auto pScenario = GS()->ScenarioWorldManager()->GetActiveScenarioByPlayer(m_ClientID); pScenario && pScenario->GetLives() > 0)
 		Result += "\n" + fmt_localize(m_ClientID, "Group lives: {}", pScenario->GetLives());
 
 	// active mini-event info

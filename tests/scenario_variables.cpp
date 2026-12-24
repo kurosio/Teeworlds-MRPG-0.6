@@ -15,6 +15,7 @@
 #include <scenarios/base/component_registry.h>
 #include <scenarios/base/scenario_expr.h>
 #include <scenarios/base/scenario_target_expr.h>
+#include <scenarios/managers/scenario_group_manager.h>
 #include <scenarios/managers/scenario_player_manager.h>
 
 class TestScenario final : public ScenarioBase
@@ -71,6 +72,16 @@ public:
 	}
 };
 
+class TestGroupScenario final : public GroupScenarioBase
+{
+public:
+	int m_StartedWith {};
+
+	explicit TestGroupScenario(const nlohmann::json& Blueprint) { SetBlueprint(Blueprint); }
+	int GetSceneKind() const override { return SCENEKIND_DUNGEON; }
+	void OnScenarioStart() override { ForEachClientID([this](int) { ++m_StartedWith; }); }
+};
+
 class TestClockServer final : public CServer
 {
 	CWorldDetail m_World {"dungeon", DBSet("no_prepare_map"), 0, 0, 0};
@@ -81,6 +92,8 @@ public:
 	bool ClientIngame(int ClientID) const override { return m_MapClients && (ClientID == 0 || ClientID >= MAX_PLAYERS); }
 	void Advance(int Seconds) { m_CurrentGameTick += Seconds * TickSpeed(); }
 	int GetClientWorldID(int ClientID) const override { return ClientID == 9 ? 1 : 0; }
+	IGameServer* m_pGameServer {};
+	IGameServer* GameServerPlayer(int) const override { return m_pGameServer; }
 	int SendMsg(CMsgPacker*, int, int, int64_t, int) override { return 0; }
 	void InitClientBot(int) override { }
 };
@@ -171,6 +184,7 @@ struct TestArena
 		assert(m_pKernel->RegisterInterface<IMap>(&m_Map, false));
 		assert(m_pKernel->RegisterInterface<IGameServer>(&m_Game, false));
 		Instance::Data::g_pServer = m_pServer.get();
+		m_pServer->m_pGameServer = &m_Game;
 		m_Game.OnConsoleInit();
 		m_Game.m_World.SetGameServer(&m_Game);
 		m_Game.m_Events.SetGameServer(&m_Game);
@@ -524,7 +538,8 @@ static void TestDynamics(const char* pBlueprint)
 			pPlayer->m_LatestInput.m_Fire = 1;
 			pPlayer->m_LatestPrevInput.m_Fire = 1;
 			TestCharacterHealth::TickWeapons(*pPlayer);
-			assert(pPlayer->m_Input.m_Fire == 0 && pPlayer->m_LatestInput.m_Fire == 0 && pPlayer->m_LatestPrevInput.m_Fire == 0);
+			// the press history must survive the lock: a cleared one is counted as new presses on unlock
+			assert(pPlayer->m_LatestInput.m_Fire == 1 && pPlayer->m_LatestPrevInput.m_Fire == 1);
 			assert(TestCharacterHealth::AttackTick(*pPlayer) == 0 && TestCharacterHealth::ReloadTimer(*pPlayer) == 0);
 
 			pPlayer->m_LatestInput.m_Fire = 1;
@@ -533,9 +548,9 @@ static void TestDynamics(const char* pBlueprint)
 
 			TestCharacterHealth::Set(*pPlayer, 40);
 			CScenarioTargetExprContext TargetContext(Run, pPlayer->GetPlayer());
-			assert(CScenarioExpr::Parse("target_hp == 40")->Eval(TargetContext) == 1);
-			assert(CScenarioExpr::Parse("pct(50, target_max_hp)")->Eval(TargetContext) > 0);
-			assert(CScenarioExpr::Parse("target_hp_pct > 0 && target_hp_pct <= 100")->Eval(TargetContext) == 1);
+			assert(CScenarioExpr::Parse("target_hp == 40", nullptr, false, true)->Eval(TargetContext) == 1);
+			assert(CScenarioExpr::Parse("pct(50, target_max_hp)", nullptr, false, true)->Eval(TargetContext) > 0);
+			assert(CScenarioExpr::Parse("target_hp_pct > 0 && target_hp_pct <= 100", nullptr, false, true)->Eval(TargetContext) == 1);
 		}
 		Arena.KillTag(Run, "boss");
 		for(int i = 0; i < 5 && Run.IsRunning(); ++i)
@@ -590,10 +605,7 @@ int main(int argc, const char** argv)
 		assert(!Manager.HasActiveScenarios(0));
 	}
 
-
-
-	// Phase subroutine calls must reject direct and indirect recursion, while allowing
-	// finite nested calls into distinct steps.
+	// Phase calls must reject direct and indirect recursion.
 	{
 		TestArena PhaseArena;
 		TestScenario Recursive(SCENEKIND_DUNGEON);
@@ -624,23 +636,96 @@ int main(int argc, const char** argv)
 		assert(!Indirect.IsRunning());
 	}
 	{
+		TestArena GroupArena;
+		CScenarioGroupManager Manager(&GroupArena.m_Game);
+		const auto Valid = nlohmann::json::parse(R"({"steps":[{"id":"only","components":[{"type":"wait","duration":100}]}]})");
+		const auto Invalid = nlohmann::json::parse(R"({"steps":[{"id":"only","components":[{"type":"no_such_component"}]}]})");
+
+		// the group is known to the first step, a broken blueprint only refuses the run
+		const int ID = Manager.RegisterScenario<TestGroupScenario>({0, 1, 2, 3}, Valid);
+		const auto pRun = Manager.GetScenario<TestGroupScenario>(ID);
+		assert(pRun && pRun->m_StartedWith == 4);
+		assert(Manager.RegisterScenario<TestGroupScenario>({0}, Invalid) == -1);
+
+		// a callback may remove the visited participant (last life spent) or one still ahead
+		std::vector<int> vVisited;
+		pRun->ForEachClientID([&](int ClientID)
+		{
+			vVisited.push_back(ClientID);
+			assert(pRun->GetLives() > 0 || !pRun->SpendParticipantLife(ClientID));
+			if(ClientID == 1)
+				pRun->RemoveParticipant(2);
+		});
+		assert((vVisited == std::vector<int> {0, 1, 3}));
+	}
+	// The route of a run, one entry per visited step. A phase returns to its caller's
+	// successor; an explicit link, step timeout or goto wins and leaves the phase.
+	{
 		TestArena PhaseArena;
-		TestScenario Nested(SCENEKIND_DUNGEON);
-		Nested.Bind(&PhaseArena.m_Game, 96);
-		Nested.SetBlueprint(nlohmann::json::parse(R"({
-			"steps":[
-				{"id":"call_a","call_step_id":"body_a","components":[{"type":"wait","duration":0}]},
-				{"id":"body_a","call_step_id":"body_b","components":[{"type":"wait","duration":0}]},
-				{"id":"body_b","components":[{"type":"wait","duration":0}]},
-				{"id":"after","components":[{"type":"wait","duration":100}]}
-			]
-		})"));
-		Nested.Start();
-		assert(Nested.IsRunning());
-		Nested.Tick();
-		assert(Nested.IsRunning());
-		assert(Nested.GetCurrentStep()->GetID() == "after");
-		Nested.Stop();
+		const auto Route = [&PhaseArena](const char* pSteps)
+		{
+			TestScenario Run(SCENEKIND_DUNGEON);
+			Run.Bind(&PhaseArena.m_Game, 96);
+			Run.SetBlueprint(nlohmann::json::parse(pSteps));
+			Run.Start();
+			assert(Run.IsRunning());
+			std::string Result = Run.GetCurrentStep()->GetID();
+			for(int i = 0; i < 20 && Run.IsRunning(); ++i)
+			{
+				PhaseArena.m_pServer->Advance(1);
+				Run.Tick();
+				Result += " " + (Run.IsRunning() ? Run.GetCurrentStep()->GetID() : "end");
+			}
+			return Result;
+		};
+		const auto Expect = [&Route](const char* pSteps, std::string_view Expected)
+		{
+			const std::string Result = Route(pSteps);
+			if(Result != Expected)
+				dbg_msg("test", "phase route '%s', expected '%s'", Result.c_str(), std::string(Expected).c_str());
+			assert(Result == Expected);
+		};
+
+		Expect(R"({"steps":[
+			{"id":"call","call_step_id":"phase","components":[{"type":"wait","duration":0}]},
+			{"id":"after","components":[{"type":"wait","duration":0,"next_step_id":"::end"}]},
+			{"id":"phase","components":[{"type":"wait","duration":0}]}
+		]})", "call phase after end");
+		// the caller's own link is the return address, a second call reuses the phase
+		Expect(R"({"steps":[
+			{"id":"call","call_step_id":"phase","components":[{"type":"wait","duration":0,"next_step_id":"again"}]},
+			{"id":"phase","components":[{"type":"wait","duration":0}]},
+			{"id":"again","call_step_id":"phase","components":[{"type":"wait","duration":0,"next_step_id":"::end"}]}
+		]})", "call phase again phase end");
+		// nested phases return to the outer caller
+		Expect(R"({"steps":[
+			{"id":"call","call_step_id":"a","components":[{"type":"wait","duration":0}]},
+			{"id":"after","components":[{"type":"wait","duration":0,"next_step_id":"::end"}]},
+			{"id":"a","call_step_id":"b","components":[{"type":"wait","duration":0}]},
+			{"id":"b","components":[{"type":"wait","duration":0}]}
+		]})", "call a b after end");
+		// a link of the phase wins over the return, and the run goes on in order from there
+		Expect(R"({"steps":[
+			{"id":"call","call_step_id":"phase","components":[{"type":"wait","duration":0}]},
+			{"id":"after","components":[{"type":"wait","duration":0,"next_step_id":"::end"}]},
+			{"id":"phase","components":[{"type":"wait","duration":0,"next_step_id":"win"}]},
+			{"id":"win","components":[{"type":"wait","duration":0}]},
+			{"id":"tail","components":[{"type":"wait","duration":0}]}
+		]})", "call phase win tail end");
+		// so does its timeout
+		Expect(R"({"steps":[
+			{"id":"call","call_step_id":"phase","components":[{"type":"wait","duration":0}]},
+			{"id":"after","components":[{"type":"wait","duration":0,"next_step_id":"::end"}]},
+			{"id":"phase","timeout":1,"timeout_step_id":"late","components":[{"type":"wait","duration":100}]},
+			{"id":"late","components":[{"type":"wait","duration":0}]}
+		]})", "call phase late end");
+		// a caller that timed out to another step did not complete: no call
+		Expect(R"({"steps":[
+			{"id":"call","call_step_id":"phase","timeout":1,"timeout_step_id":"late","components":[{"type":"wait","duration":100}]},
+			{"id":"phase","components":[{"type":"wait","duration":0}]},
+			{"id":"late","components":[{"type":"wait","duration":0}]}
+		]})", "call late end");
+		Instance::Data::g_pServer = nullptr;
 	}
 
 	// Group policy is scenario-scoped, strict before the deadline and quorum-based afterwards.

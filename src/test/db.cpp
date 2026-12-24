@@ -352,15 +352,15 @@ TEST_F(CDbAsyncTest, ParameterisedStatementsKeepValuesOutOfSql)
 		GTEST_SKIP() << m_Unavailable;
 
 	const char* pInjected = "x' OR '1'='1";
-	// The fake echoes the prepared statement, so the test can check that the
-	// value never appears in SQL text sent to MariaDB.
+	// The connector binds on the client side (useServerPrepStmts=false), so the fake
+	// echoes the final statement: the value must arrive as one escaped literal.
 	auto Result = RunSql("SELECT * FROM tw_accounts WHERE Username = ?", Db::Bind(pInjected));
 	ASSERT_TRUE(Result.Ok()) << Result.Error().ToString();
 	ASSERT_TRUE(Result.HasRows());
 
 	const std::string Received = Result.GetString("query");
 	EXPECT_EQ(Received.find(pInjected), std::string::npos) << "the value was spliced into the statement: " << Received;
-	EXPECT_NE(Received.find("Username = ?"), std::string::npos) << "the placeholder was not preserved: " << Received;
+	EXPECT_NE(Received.find(R"(Username = 'x\' OR \'1\'=\'1')"), std::string::npos) << "the value was not escaped: " << Received;
 }
 
 TEST_F(CDbAsyncTest, BindingCountMismatchIsRejected)

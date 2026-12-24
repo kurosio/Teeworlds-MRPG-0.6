@@ -711,7 +711,7 @@ private:
 			Options.append(") ");
 			Options.append(m_vOptions[i].m_Label);
 		}
-		BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "Choose: %s", Options.c_str());
+		BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "Choose: {}", Options);
 	}
 
 	void HandleReply(int ClientId, std::string_view Message) override

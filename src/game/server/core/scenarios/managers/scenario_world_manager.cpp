@@ -40,11 +40,11 @@ void CScenarioWorldManager::UpdateScenarios()
 		// time limit
 		if(m_ScenarioDeadlineTick > 0 && time_get() >= m_ScenarioDeadlineTick)
 		{
-			for(const int CID : m_pScenario->GetParticipants())
+			m_pScenario->ForEachClientID([this](int ClientID)
 			{
-				if(auto* pPlayer = m_pGS->GetPlayer(CID, true))
+				if(auto* pPlayer = m_pGS->GetPlayer(ClientID, true))
 					pPlayer->KillCharacter();
-			}
+			});
 
 			m_pGS->ChatWorld(m_pScenario->GetWorldID(), "World scenario", "Finished: time is over.");
 			m_pScenario->Stop();
@@ -79,6 +79,11 @@ std::shared_ptr<WorldScenarioBase> CScenarioWorldManager::GetActiveScenarioByPla
 	return m_pScenario && m_pScenario->IsRunning() && m_pScenario->GetParticipants().contains(ClientID) && IsClientInScenarioWorld(ClientID) ? m_pScenario : nullptr;
 }
 
+void CScenarioWorldManager::StartDeadline()
+{
+	m_ScenarioDeadlineTick = m_DurationSeconds > 0 ? time_get() + time_freq() * m_DurationSeconds : 0;
+}
+
 void CScenarioWorldManager::TryFinalizePendingStart()
 {
 	// is already ending
@@ -111,6 +116,7 @@ void CScenarioWorldManager::TryFinalizePendingStart()
 	}
 
 	// start world scenario
+	StartDeadline();
 	m_pScenario->Start();
 	if(!m_pScenario->IsRunning())
 	{

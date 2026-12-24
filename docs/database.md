@@ -72,8 +72,9 @@ That is the whole common surface: `Db::Query`, `Db::Transaction`,
 
 ### SQL safety rules
 
-- Statements with bindings use server-side prepared statements. Bound values
-  are owned by the request and are never concatenated into SQL. The MariaDB
+- Statements with bindings use `PreparedStatement` with the connector's client-side
+  binding (`useServerPrepStmts=false`). Bound values are owned by the request; the
+  connector escapes them, our code never concatenates them into SQL. The MariaDB
   driver checks the SQL placeholder count against the binding count before
   execution and returns an error on a mismatch.
 - SQL structure must remain static. Table or column identifiers cannot be
@@ -139,7 +140,7 @@ Properties that the API guarantees, and that the tests check:
   client never transparently reconnects: only the pool may create a replacement
   session, so a reconnect cannot silently discard transaction state.
 * **Parameters are bound, never spliced.** `Db::Bind(...)` owns its strings and
-  the MariaDB connection uses server-side prepared statements. `Db::MaskQuery(...)`
+  the connector encodes them on the client side (`useServerPrepStmts=false`). `Db::MaskQuery(...)`
   is the log form (literals become `?`), so credentials, nicknames and IPs never
   reach the console.
 * **Both endpoints behave the same way.** `EKind::Remote` and `EKind::Local` are

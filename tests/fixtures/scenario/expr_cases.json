@@ -273,5 +273,84 @@
   {
     "expr": "1 & 2",
     "error": true
+  },
+  {
+    "expr": "@wave + @boss * 10",
+    "result": 13,
+    "tags": {
+      "wave": 3,
+      "boss": 1
+    }
+  },
+  {
+    "expr": "@ghost == 0",
+    "result": 1
+  },
+  {
+    "expr": "hp( @boss ) < 50 && ${phase} == 2",
+    "result": 1,
+    "tags": {
+      "boss": 1
+    },
+    "hp": {
+      "boss": 40
+    },
+    "vars": {
+      "phase": 2
+    }
+  },
+  {
+    "expr": "hp(@ghost)",
+    "result": 100
+  },
+  {
+    "expr": "max(hp(@boss), 60)",
+    "result": 60,
+    "hp": {
+      "boss": 40
+    }
+  },
+  {
+    "expr": "@",
+    "error": true
+  },
+  {
+    "expr": "hp(boss)",
+    "error": true
+  },
+  {
+    "expr": "hp(@boss, 1)",
+    "error": true
+  },
+  {
+    "expr": "@wave@boss",
+    "error": true
+  },
+  {
+    "expr": "pct(25, 1000)",
+    "result": 250
+  },
+  {
+    "expr": "pct(10, ${power})",
+    "result": 50,
+    "vars": {
+      "power": 500
+    }
+  },
+  {
+    "expr": "pct(50, 7)",
+    "result": 3
+  },
+  {
+    "expr": "pct(-50, 100)",
+    "result": -50
+  },
+  {
+    "expr": "pct(100, 2147483647)",
+    "result": 2147483647
+  },
+  {
+    "expr": "pct(25)",
+    "error": true
   }
 ]

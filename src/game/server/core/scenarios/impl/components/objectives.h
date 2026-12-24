@@ -210,7 +210,7 @@ private:
 		if(m_EntireGroup)
 			BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "{} ({}/{}).", Text, m_InitialDrops - m_Objective.GetRemaining(), m_InitialDrops);
 		else
-			BroadcastObjectiveProgress(ObjectiveSecondsLeft(), Text.c_str());
+			BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "{}", Text);
 	}
 
 	void StartObjective() override

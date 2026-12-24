@@ -80,9 +80,9 @@ private:
 	bool m_Running {};
 	//! Invalid component/step data aborts setup instead of silently running an incomplete script.
 	bool m_InvalidBlueprint {};
-	//! Successors of the steps that called a phase subroutine, in call order: a subroutine
-	//! body pops its caller's successor when it completes (see AdvanceStep).
-	std::vector<StepId> m_vPhaseReturnStack {};
+	//! While a step called through `call_step_id` runs: where the scenario continues when it
+	//! completes without a link of its own (see AdvanceStep).
+	std::optional<StepId> m_PhaseReturnStepId {};
 	//! Blueprint the scenario is built from; the default OnSetupScenario() parses it.
 	nlohmann::json m_Blueprint {};
 	//! Doors of the scenario, keyed by the blueprint key; they outlive the step that created them.

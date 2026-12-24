@@ -12,11 +12,11 @@ bool WorldScenarioBase::IsInScenarioWorld(int ClientID) const
 
 void WorldScenarioBase::ForEachClientID(const std::function<void(int)>& Func) const
 {
-	for(const int ClientID : m_vParticipantIDs)
+	GroupScenarioBase::ForEachClientID([&](int ClientID)
 	{
 		if(IsInScenarioWorld(ClientID))
 			Func(ClientID);
-	}
+	});
 }
 
 bool WorldScenarioBase::IsParticipant(int ClientID) const

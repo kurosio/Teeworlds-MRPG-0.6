@@ -13,8 +13,14 @@ bool GroupScenarioBase::HasPlayer(CPlayer* pPlayer) const
 
 void GroupScenarioBase::ForEachClientID(const std::function<void(int)>& Func) const
 {
-	for(const int ClientID : m_vParticipantIDs)
+	// Func may remove participants (a lethal hit spends the last group life), so the next one is
+	// looked up again instead of advancing an iterator that could point to an erased node.
+	for(auto It = m_vParticipantIDs.begin(); It != m_vParticipantIDs.end();)
+	{
+		const int ClientID = *It;
 		Func(ClientID);
+		It = m_vParticipantIDs.upper_bound(ClientID);
+	}
 }
 
 bool GroupScenarioBase::OnPauseConditions()

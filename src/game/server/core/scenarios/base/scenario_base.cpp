@@ -15,9 +15,6 @@
 
 namespace
 {
-	//! Maximum nested phase-subroutine calls; protects the server from runaway call stacks.
-	constexpr size_t MAX_PHASE_CALL_DEPTH = 32;
-
 	//! Guard for the timing helpers: a broken tick speed must not turn into a division by zero.
 	int GetSafeInterval(int TickSpeed, int Rate)
 	{
@@ -489,7 +486,7 @@ void ScenarioBase::Start()
 	m_SpawnedTags.clear();
 	m_pEvents.reset();
 	m_QueuedStep.reset();
-	m_vPhaseReturnStack.clear();
+	m_PhaseReturnStepId.reset();
 	OnSetupScenario();
 	if(m_InvalidBlueprint)
 	{
@@ -814,7 +811,7 @@ void ScenarioBase::Stop()
 
 	m_pEvents.reset();
 	m_QueuedStep.reset();
-	m_vPhaseReturnStack.clear();
+	m_PhaseReturnStepId.reset();
 
 	if(!IsFinished())
 	{
@@ -944,61 +941,26 @@ void ScenarioBase::AdvanceStep(std::optional<StepId> Target)
 	pStep->End();
 	ClearTagged(true);
 
-	// a component of the step may redirect the scenario (branch_random, condition gates)
-	std::optional<StepId> NextStepId = Target ? std::move(Target) : pStep->GetBranchTarget();
-
+	// An explicit transition (a component link, the step timeout target, a trigger goto) wins
+	// over the return address of a phase and leaves it.
+	const bool Redirected = Target.has_value();
+	std::optional<StepId> NextStepId = Redirected ? std::move(Target) : pStep->GetBranchTarget();
+	std::optional<StepId> ReturnStepId = std::exchange(m_PhaseReturnStepId, std::nullopt);
 	if(!NextStepId)
 	{
 		const size_t NextIndex = pStep->m_OrderIndex + 1;
-		if(NextIndex < m_vStepOrder.size())
+		if(ReturnStepId)
+			NextStepId = std::move(ReturnStepId);
+		else if(NextIndex < m_vStepOrder.size())
 			NextStepId = m_vStepOrder[NextIndex];
 	}
 
-	// Phase subroutines: a step with `call_step_id` jumps into the called step and remembers
-	// its own successor on the return stack; a subroutine body returns to the caller's
-	// successor instead of continuing in order.
-	if(!pStep->GetCallStepId().empty() && m_mSteps.contains(pStep->GetCallStepId()))
+	// call_step_id: a completed step runs the called step first and continues afterwards. A phase
+	// calling another phase passes its own return address on, so one address is always enough.
+	if(const StepId& CalledStepId = pStep->GetCallStepId(); !Redirected && m_mSteps.contains(CalledStepId))
 	{
-		// Keep nested phase calls bounded as a final runtime safeguard. Recursive
-		// call_step_id cycles are rejected from the explicit call graph during setup.
-		const StepId& CalledStepId = pStep->GetCallStepId();
-		if(m_vPhaseReturnStack.size() >= MAX_PHASE_CALL_DEPTH)
-		{
-			dbg_msg("scenario", "scenario %d rejected excessively deep phase call: '%s' -> '%s' (depth %zu)",
-				m_ScenarioID, pStep->GetID().c_str(), CalledStepId.c_str(), m_vPhaseReturnStack.size());
-			Stop();
-			return;
-		}
-
-		m_vPhaseReturnStack.push_back(NextStepId.value_or(END_SCENARIO_STEP_ID));
-		m_CurrentStepId = CalledStepId;
-		if(ScenarioStep* pNextStep = GetCurrentStep())
-		{
-			pNextStep->SetPhaseBody(true);
-			pNextStep->Start();
-		}
-		return;
-	}
-
-	// A subroutine body returns to the step its caller would have continued with.
-	if(pStep->IsPhaseBody() && !m_vPhaseReturnStack.empty())
-	{
-		const StepId ReturnStep = m_vPhaseReturnStack.back();
-		m_vPhaseReturnStack.pop_back();
-		if(ReturnStep != END_SCENARIO_STEP_ID && m_mSteps.contains(ReturnStep))
-		{
-			m_CurrentStepId = ReturnStep;
-			if(ScenarioStep* pNextStep = GetCurrentStep())
-			{
-				pNextStep->SetPhaseBody(false);
-				pNextStep->Start();
-			}
-			return;
-		}
-		// the caller had no successor: the subroutine ends the scenario
-		m_CurrentStepId = END_SCENARIO_STEP_ID;
-		Stop();
-		return;
+		m_PhaseReturnStepId = NextStepId.value_or(END_SCENARIO_STEP_ID);
+		NextStepId = CalledStepId;
 	}
 
 	if(!NextStepId || *NextStepId == END_SCENARIO_STEP_ID || !m_mSteps.contains(*NextStepId))
@@ -1011,8 +973,5 @@ void ScenarioBase::AdvanceStep(std::optional<StepId> Target)
 
 	m_CurrentStepId = *NextStepId;
 	if(ScenarioStep* pNextStep = GetCurrentStep())
-	{
-		pNextStep->SetPhaseBody(false);
 		pNextStep->Start();
-	}
 }

@@ -66,27 +66,32 @@ void CGameControllerDungeon::ChangeState(int NewState)
 	// started state
 	else if(NewState == CDungeonData::STATE_ACTIVE)
 	{
-		// update & initialize by state start
-		m_ScenarioID = GS()->ScenarioGroupManager()->RegisterScenario<CDungeonScenario>(-1, m_pDungeon->GetScenario());
-		m_StartedPlayersNum = GetPlayersNum();
-		m_EndTick = Server()->TickSpeed() * m_pDungeon->GetTimeLimit();
-		m_SafeSpawnTick = Server()->Tick() + (Server()->TickSpeed() * g_Config.m_SvDungeonSafeTime);
-		m_pEntWaitingDoor->Open();
-
-		// assert
-		dbg_assert(m_ScenarioID != -1, "failed to register dungeon scenario");
-
-		// add players to dungeon scenario
-		auto pScenario = GS()->ScenarioGroupManager()->GetScenario(m_ScenarioID);
+		std::vector<int> vClientIDs;
 		for(int i = 0; i < MAX_PLAYERS; i++)
 		{
 			auto* pPlayer = GS()->GetPlayer(i);
 			if(!pPlayer || pPlayer->GetTeam() == TEAM_SPECTATORS || !GS()->IsPlayerInWorld(i, m_pDungeon->GetWorldID()))
 				continue;
 
-			pScenario->AddParticipant(i);
+			vClientIDs.push_back(i);
 			pPlayer->GetSharedData().m_TempStartDungeonTick = Server()->Tick();
 		}
+
+		// a broken blueprint is content data: it must not stop the server
+		m_ScenarioID = GS()->ScenarioGroupManager()->RegisterScenario<CDungeonScenario>(vClientIDs, m_pDungeon->GetScenario());
+		if(m_ScenarioID == -1)
+		{
+			dbg_msg("dungeon", "dungeon '%s' was not started: its scenario is empty or invalid", m_pDungeon->GetName());
+			GS()->ChatWorld(m_pDungeon->GetWorldID(), "Dungeon:", "The dungeon is temporarily unavailable.");
+			ChangeState(CDungeonData::STATE_INACTIVE);
+			return;
+		}
+
+		// update & initialize by state start
+		m_StartedPlayersNum = GetPlayersNum();
+		m_EndTick = Server()->TickSpeed() * m_pDungeon->GetTimeLimit();
+		m_SafeSpawnTick = Server()->Tick() + (Server()->TickSpeed() * g_Config.m_SvDungeonSafeTime);
+		m_pEntWaitingDoor->Open();
 
 		KillAllPlayers();
 

@@ -63,17 +63,9 @@ public:
 	//! Step a component asks to jump to, if any (`branch_random`, condition gates).
 	std::optional<StepId> GetBranchTarget() const;
 
-	// --- phase subroutines -----------------------------------------------------------
-
-	//! `call_step_id` of the blueprint: the step the scenario jumps into when this step
-	//! completes, running it as a subroutine.
+	//! `call_step_id` of the blueprint: the phase that runs when this step completes, before the
+	//! scenario continues with the step's own successor (see ScenarioBase::AdvanceStep).
 	const StepId& GetCallStepId() const noexcept { return m_CallStepId; }
-	//! True while this step runs as a subroutine body (entered through another step's
-	//! `call_step_id`): it returns to the caller instead of continuing in order.
-	bool IsPhaseBody() const noexcept { return m_IsPhaseBody; }
-	//! Marks the step as a subroutine body; ScenarioBase::AdvanceStep() calls it when it
-	//! jumps into the step through a `call_step_id`.
-	void SetPhaseBody(bool IsBody) noexcept { m_IsPhaseBody = IsBody; }
 
 private:
 	friend class ScenarioBase;
@@ -128,12 +120,7 @@ private:
 	size_t m_ActiveComponentIndex { 0 };
 	//! Number of components whose OnStart hook ran in any_of mode.
 	size_t m_StartedComponentCount {};
-	//! `call_step_id` of the blueprint: when the step completes, the scenario jumps into this
-	//! step as a subroutine and returns to the step's own successor once it finishes.
 	StepId m_CallStepId {};
-	//! True while the step runs as a subroutine body (entered through another step's
-	//! `call_step_id`); such a step returns to the caller instead of continuing in order.
-	bool m_IsPhaseBody { false };
 };
 
 #endif
