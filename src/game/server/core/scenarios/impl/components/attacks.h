@@ -9,6 +9,7 @@
 #include <game/server/core/scenarios/entities/attack_area_fill.h>
 #include <game/server/core/scenarios/base/scenario_target_expr.h>
 #include <game/server/core/scenarios/entities/scenario_visuals.h>
+#include <game/server/entity_manager.h>
 #include <game/server/gamecontext.h>
 #include <game/server/player.h>
 #include <game/server/playerbot.h>
@@ -314,8 +315,13 @@ private:
 			return;
 		}
 
-		for(const auto& Center : m_vStrikeCenters)
+		for(size_t i = 0; i < m_vStrikeCenters.size(); ++i)
+		{
+			const auto& Center = m_vStrikeCenters[i];
 			DrawArea(Center);
+			DrawAreaPriority(Center, i);
+		}
+
 		CreateAreaFill();
 
 		// A failed warning must cancel the strike rather than hit without a readable warning.
@@ -401,7 +407,7 @@ private:
 			return Area.Pos + RotateOffset(vec2((2.f * U - 1.f) * HalfWidth, (2.f * V - 1.f) * HalfHeight), Area.AngleDeg);
 		}
 		const float Angle = (Area.AngleDeg - m_ResolvedSpread * 0.5f + U * m_ResolvedSpread) * pi / 180.f;
-		return Area.Pos + vec2(cos(Angle), sin(Angle)) * (sqrtf(V) * m_ResolvedRadius);
+		return Area.Pos + vec2(cos(Angle) * sqrtf(V) * m_ResolvedRadius, sin(Angle) * sqrtf(V) * m_ResolvedRadius);
 	}
 
 	void CreateAreaFill() const
@@ -417,6 +423,55 @@ private:
 				return RandomPointInShape(Area);
 			});
 		pFill->SetMask(m_MarkerMask);
+	}
+
+	void DrawAreaPriority(const Center& Center, size_t Index) const
+	{
+		if(!m_pMarkerGroup)
+			return;
+
+		const float PrepareSeconds = std::max(0.f, float(EvalNumberField(m_Prepare)));
+		const float IntervalSeconds = std::max(0.5f, float(EvalNumberField(m_Interval)));
+		const float ImpactSeconds = PrepareSeconds + (m_Simultaneous ? 0.f : IntervalSeconds * static_cast<float>(Index));
+		char aLabel[32];
+		if(m_Simultaneous)
+			str_copy(aLabel, "ALL", sizeof(aLabel));
+		else
+			str_format(aLabel, sizeof(aLabel), "%d  %.1fs", static_cast<int>(Index + 1), ImpactSeconds);
+
+		// Use a compact label above the danger area instead of placing large text
+		// over the center, where it obscures the player and overlapping outlines.
+		const float LabelOffset = ShapeExtent() * 0.18f + 32.f;
+		GS()->EntityManager()->TextMask(m_MarkerMask, Center.Pos - vec2(0.f, LabelOffset),
+			std::max(1, round_to_int(PrepareSeconds * Server()->TickSpeed())), EEntityTextType::Projectile, aLabel);
+
+		// The first impact is explicitly bracketed. Later areas keep a small center
+		// cross so their actual hit centers remain easy to distinguish.
+		const bool IsFirstImpact = !m_Simultaneous && Index == 0;
+		const float Arm = IsFirstImpact ? 24.f : 12.f;
+		const float Gap = IsFirstImpact ? 8.f : 5.f;
+		AddMarker(Center.Pos - vec2(Arm, 0.f), Center.Pos - vec2(Gap, 0.f));
+		AddMarker(Center.Pos + vec2(Gap, 0.f), Center.Pos + vec2(Arm, 0.f));
+		AddMarker(Center.Pos - vec2(0.f, Arm), Center.Pos - vec2(0.f, Gap));
+		AddMarker(Center.Pos + vec2(0.f, Gap), Center.Pos + vec2(0.f, Arm));
+
+		if(IsFirstImpact)
+		{
+			// Four corner brackets make the first strike zone stand out without
+			// drawing another full circle over the existing hitbox boundary.
+			const float Bracket = 34.f;
+			const float Inset = 12.f;
+			const vec2 Corners[] = {
+				Center.Pos + vec2(-Bracket, -Bracket), Center.Pos + vec2(Bracket, -Bracket),
+				Center.Pos + vec2(Bracket, Bracket), Center.Pos + vec2(-Bracket, Bracket)};
+			for(const auto& Corner : Corners)
+			{
+				const vec2 Horizontal = vec2(Corner.x < Center.Pos.x ? Inset : -Inset, 0.f);
+				const vec2 Vertical = vec2(0.f, Corner.y < Center.Pos.y ? Inset : -Inset);
+				AddMarker(Corner, Corner + Horizontal);
+				AddMarker(Corner, Corner + Vertical);
+			}
+		}
 	}
 
 	void DrawArea(const Center& Center) const
