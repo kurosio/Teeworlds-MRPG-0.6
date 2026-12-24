@@ -127,7 +127,9 @@ class ScenarioMobAttackComponent final : public PlayerAwareComponent
 	ScenarioNumberField m_Angle {0}, m_Spread {90}, m_Prepare {2}, m_Damage {10};
 	ScenarioNumberField m_Strikes {1}, m_Interval {0};
 	int m_Count {1};
-	bool m_Simultaneous {true};
+	// Sequential attacks are the readable default: only the next area is filled.
+	// Set simultaneous=true explicitly when every area must strike at once.
+	bool m_Simultaneous {false};
 	bool m_Freeze {false};
 	std::string m_Invulnerable;
 	std::string m_Effect;
@@ -187,7 +189,7 @@ public:
 		m_Count = j.value("count", 1);
 		if(m_Count < 1 || m_Count > 32)
 			throw std::invalid_argument("count must be between 1 and 32");
-		m_Simultaneous = j.value("simultaneous", true);
+		m_Simultaneous = j.value("simultaneous", false);
 		m_Freeze = IsDirectionalShape() || j.value("freeze", false);
 		m_Invulnerable = j.value("invulnerable", std::string(""));
 		if(!m_Invulnerable.empty() && m_Invulnerable != "true" && m_Invulnerable != "false")
@@ -408,7 +410,7 @@ private:
 	{
 		if(!m_pMarkerGroup || m_vStrikeCenters.empty())
 			return;
-		const int Count = std::clamp(4 * static_cast<int>(m_vStrikeCenters.size()), 4, 10);
+		const int Count = std::clamp(2 * static_cast<int>(m_vStrikeCenters.size()), 12, 20);
 		const auto vCenters = m_vStrikeCenters;
 		auto* pFill = new CAttackAreaFill(&GS()->m_World, m_pMarkerGroup, vCenters[0].Pos, Count,
 			[this, vCenters]
