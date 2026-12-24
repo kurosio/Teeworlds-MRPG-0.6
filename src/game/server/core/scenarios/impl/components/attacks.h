@@ -406,23 +406,46 @@ private:
 		return Area.Pos + vec2(cos(Angle) * sqrtf(V) * m_ResolvedRadius, sin(Angle) * sqrtf(V) * m_ResolvedRadius);
 	}
 
-	void CreateAreaFill() const
+	void UpdateUpcomingAttackPreview()
+	{
+		if(!Scenario())
+			return;
+
+		if(m_Finished || m_MarkerMask == 0 || m_vStrikeCenters.empty() ||
+			(m_Phase != PhaseWarning && m_Phase != PhaseStriking))
+		{
+			Scenario()->RemoveMobAttackPreview(this);
+			return;
+		}
+
+		// Publish the exact tick of the next Strike(). ScenarioBase arbitrates
+		// between all mob_attack components running in parallel in the same step.
+		const int64_t StrikeTick = m_Phase == PhaseStriking ? m_AreaDeadlineTick : m_DeadlineTick;
+		Scenario()->UpdateMobAttackPreview(this, StrikeTick);
+	}
+
+	void CreateAreaFill()
 	{
 		if(!m_pMarkerGroup || m_vStrikeCenters.empty())
 			return;
-		const int Count = std::clamp(2 * static_cast<int>(m_vStrikeCenters.size()), 12, 20);
-		const auto vCenters = m_vStrikeCenters;
-		auto* pFill = new CAttackAreaFill(&GS()->m_World, m_pMarkerGroup, vCenters[0].Pos, Count,
-			[this, vCenters]
+
+		// One dynamic Projectile pool per component. The scenario-wide arbiter
+		// allows only the component whose real Strike() is due next to emit it.
+		const int Count = std::clamp(4 * static_cast<int>(m_vStrikeCenters.size()), 20, 32);
+		auto* pAreaFill = new CAttackAreaFill(&GS()->m_World, m_pMarkerGroup, m_vStrikeCenters[0].Pos, Count,
+			[this](int SnappingClient, int ProjectileIndex) -> std::optional<vec2>
 			{
-				// In sequential mode, emit particles only in the first area that has not
-				// exploded. After each strike the same snap IDs are moved to the next area.
-				if(!m_Simultaneous)
-					return RandomPointInShape(vCenters[std::min(static_cast<size_t>(m_AreaIndex), vCenters.size() - 1)]);
-				const auto& Area = vCenters[rand() % vCenters.size()];
-				return RandomPointInShape(Area);
+				(void)SnappingClient;
+				if(!Scenario() || !Scenario()->IsNextMobAttackPreview(this) || m_vStrikeCenters.empty())
+					return std::nullopt;
+
+				// Every component whose next Strike() has the same server tick is
+				// visible. Spread this pool evenly over all zones in that impact group.
+				const size_t NextIndex = m_Simultaneous ? static_cast<size_t>(ProjectileIndex) % m_vStrikeCenters.size() :
+					std::min(static_cast<size_t>(m_AreaIndex), m_vStrikeCenters.size() - 1);
+				return RandomPointInShape(m_vStrikeCenters[NextIndex]);
 			});
-		pFill->SetMask(m_MarkerMask);
+		pAreaFill->SetMask(m_MarkerMask);
 	}
 
 	void DrawArea(const Center& Center) const
@@ -728,6 +751,7 @@ private:
 
 	void OnStartImpl() override
 	{
+		Scenario()->RemoveMobAttackPreview(this);
 		m_IntervalTick = Server() ? std::max(1, round_to_int(std::max(0.5f, float(EvalNumberField(m_Interval))) * Server()->TickSpeed())) : 1;
 
 		// the attacking mobs are the only ones this component may pin down; the freeze
@@ -745,6 +769,7 @@ private:
 		// a mob group that already spawned and lost all its mobs cannot strike: cancel
 		if(m_Anchor == "mob" && Scenario()->WasTagSpawned(m_Tag) && Scenario()->TagAlive(m_Tag) == 0)
 		{
+			Scenario()->RemoveMobAttackPreview(this);
 			Finish();
 			return;
 		}
@@ -755,6 +780,7 @@ private:
 		// The prior round's warning must stay hidden during cooldown.
 		if(m_Phase == PhaseCooldown)
 		{
+			Scenario()->RemoveMobAttackPreview(this);
 			if(Tick >= m_DeadlineTick)
 				BeginRound();
 			return;
@@ -763,15 +789,19 @@ private:
 		RefreshMarkerMask();
 		if(m_vStrikeCenters.empty())
 		{
+			Scenario()->RemoveMobAttackPreview(this);
 			Finish();
 			return;
 		}
 		if(m_MarkerMask == 0)
 		{
+			Scenario()->RemoveMobAttackPreview(this);
 			// No participant can see or receive this attack yet; pause until one returns.
 			m_DeadlineTick = int64_t(Tick) + 1;
 			return;
 		}
+
+		UpdateUpcomingAttackPreview();
 
 		// The freeze-type outline and jittering projectile fill show the exact damage area;
 		// switch to the urgent shotgun laser for the final 750 ms before impact.
@@ -799,13 +829,15 @@ private:
 					m_Phase = PhaseStriking;
 					m_AreaIndex = 0;
 					Strike(m_vStrikeCenters[m_AreaIndex]);
-					// The area has exploded. Move the projectile fill away immediately.
+					// The next snapshot reads the incremented index from the same sampler
+					// that feeds the projectile pool, so it switches to the next damage area.
 					++m_AreaIndex;
 					if(m_AreaIndex < static_cast<int>(m_vStrikeCenters.size()))
 						m_AreaDeadlineTick = Tick + m_IntervalTick;
 					else
 						AdvanceOrFinish();
 				}
+				UpdateUpcomingAttackPreview();
 			}
 			return;
 		}
@@ -819,6 +851,7 @@ private:
 				AdvanceOrFinish();
 			else
 				m_AreaDeadlineTick = Tick + m_IntervalTick;
+			UpdateUpcomingAttackPreview();
 		}
 	}
 
@@ -875,6 +908,7 @@ private:
 
 	void OnEndImpl() override
 	{
+		Scenario()->RemoveMobAttackPreview(this);
 		ClearMarkers();
 		m_vStrikeCenters.clear();
 

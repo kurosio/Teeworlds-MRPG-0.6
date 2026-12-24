@@ -92,6 +92,35 @@ int ScenarioBase::GetVariable(std::string_view Name) const
 	return It == m_Variables.end() ? 0 : It->second;
 }
 
+void ScenarioBase::UpdateMobAttackPreview(const void* Owner, int64_t StrikeTick)
+{
+	if(Owner)
+		m_MobAttackPreviewTicks.insert_or_assign(Owner, StrikeTick);
+}
+
+void ScenarioBase::RemoveMobAttackPreview(const void* Owner)
+{
+	if(Owner)
+		m_MobAttackPreviewTicks.erase(Owner);
+}
+
+bool ScenarioBase::IsNextMobAttackPreview(const void* Owner) const
+{
+	if(!Owner || m_MobAttackPreviewTicks.empty())
+		return false;
+
+	const auto It = m_MobAttackPreviewTicks.find(Owner);
+	if(It == m_MobAttackPreviewTicks.end())
+		return false;
+
+	const auto Earliest = std::min_element(m_MobAttackPreviewTicks.begin(), m_MobAttackPreviewTicks.end(),
+		[](const auto& A, const auto& B) { return A.second < B.second; });
+
+	// All attacks scheduled for the same server tick are one impact group.
+	// Let every owner in that group show its own danger area simultaneously.
+	return Earliest != m_MobAttackPreviewTicks.end() && It->second == Earliest->second;
+}
+
 int ScenarioBase::Name(std::string_view Name) const
 {
 	if(Name == "step_time")
@@ -818,6 +847,7 @@ void ScenarioBase::Stop()
 		if(ScenarioStep* pStep = GetCurrentStep())
 			pStep->End();
 	}
+	m_MobAttackPreviewTicks.clear();
 
 	// the doors and the actors belong to the scenario, not to a step: they disappear with it
 	m_Doors.Clear();

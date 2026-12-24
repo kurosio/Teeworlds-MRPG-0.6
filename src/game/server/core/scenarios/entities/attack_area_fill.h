@@ -4,9 +4,11 @@
 #include <game/server/core/entities/group/base_entity.h>
 #include <game/server/gamecontext.h>
 
+#include <optional>
+
 class CAttackAreaFill final : public CBaseEntity
 {
-	using Sampler = std::function<vec2()>;
+	using Sampler = std::function<std::optional<vec2>(int SnappingClient, int ProjectileIndex)>;
 
 	Sampler m_Sampler;
 
@@ -18,10 +20,15 @@ public:
 		RegisterEvent(EventSnap, NumProjectiles, [](CBaseEntity* pEntity, int SnappingClient, const std::vector<int>& vIDs)
 		{
 			auto* pFill = static_cast<CAttackAreaFill*>(pEntity);
-			if(pFill->NetworkClipped(SnappingClient))
-				return;
-			for(const int ID : vIDs)
-				pFill->GS()->SnapProjectile(SnappingClient, ID, pFill->m_Sampler(), {}, pFill->Server()->Tick(), WEAPON_HAMMER, -1);
+			for(size_t i = 0; i < vIDs.size(); ++i)
+			{
+				// Sample and clip each particle against its actual target zone. This
+				// supports multiple distant zones scheduled for the same impact tick.
+				const auto Pos = pFill->m_Sampler(SnappingClient, static_cast<int>(i));
+				if(!Pos || pFill->NetworkClipped(SnappingClient, *Pos))
+					continue;
+				pFill->GS()->SnapProjectile(SnappingClient, vIDs[i], *Pos, {}, pFill->Server()->Tick(), WEAPON_HAMMER, -1);
+			}
 		});
 	}
 };

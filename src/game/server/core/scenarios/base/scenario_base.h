@@ -104,6 +104,9 @@ private:
 
 	// --- state every scenario kind shares (a step component may read/write all of it) ---
 	std::map<std::string, int, std::less<>> m_Variables;
+	// Active mob_attack components publish the tick of their next real Strike().
+	// The earliest one owns the single visible Projectile telegraph for this scenario.
+	std::map<const void*, int64_t> m_MobAttackPreviewTicks;
 	int m_Lives {};
 	int m_ScenarioFlags {};
 	std::optional<vec2> m_SpawnPos {};
@@ -246,6 +249,9 @@ public:
 	// --- scenario state: the same for a single player, a group and a world ---------------
 
 	int GetVariable(std::string_view Name) const;
+	void UpdateMobAttackPreview(const void* Owner, int64_t StrikeTick);
+	void RemoveMobAttackPreview(const void* Owner);
+	bool IsNextMobAttackPreview(const void* Owner) const;
 	int Name(std::string_view Name) const override;
 	int Variable(std::string_view Name) const override { return GetVariable(Name); }
 	int Random(int Min, int Max) override;
