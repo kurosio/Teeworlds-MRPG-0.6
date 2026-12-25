@@ -173,6 +173,9 @@ public:
 	void SetEmote(int Emote, int Sec, bool SendEmoticon);
 	void SetWeapon(int Weapon);
 	bool IncreaseHealth(int Amount);
+	//! Writes the health of a live character to a percent of its own maximum (0..100): 100 heals
+	//! fully, 0 kills it through the normal death. It never changes who the character is targeting.
+	void SetHealthPercent(int Percent);
 	bool IncreaseMana(int Amount);
 	bool TryUseMana(int Mana);
 	int Mana() const { return m_Mana; }

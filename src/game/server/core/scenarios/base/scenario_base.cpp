@@ -687,6 +687,122 @@ void ScenarioBase::DespawnTagged(std::string_view Tag)
 		DespawnScenarioMob(ClientID, Mob.m_MobID, true);
 }
 
+ScenarioBase::MobPin& ScenarioBase::FreshMobPin(CPlayerBot& Bot)
+{
+	auto& Pin = m_MobPins[Bot.GetCID()];
+	// the slot can already belong to another mob: a stored pointer of a dead mob is never restored
+	if(Pin.m_pBot != &Bot)
+		Pin = MobPin{&Bot, {}, 0, 0, false, false};
+	return Pin;
+}
+
+void ScenarioBase::RestoreMobPin(CPlayerBot& Bot, const MobPin& Pin) const
+{
+	auto* pChr = Bot.GetCharacter();
+	if(!pChr || !pChr->IsAlive())
+		return;
+	pChr->SetScenarioPositionPinned(false, Pin.m_Pos);
+	pChr->SetScenarioMovementDisabled(Pin.m_MovementDisabled);
+}
+
+void ScenarioBase::PinMob(CPlayerBot& Bot)
+{
+	auto* pChr = Bot.GetCharacter();
+	if(!pChr || !pChr->IsAlive())
+		return;
+
+	auto& Pin = FreshMobPin(Bot);
+	if(!Pin.m_Pins)
+	{
+		Pin.m_Pos = pChr->GetPos();
+		Pin.m_MovementDisabled = pChr->m_Core.m_MovingDisabled;
+	}
+	++Pin.m_Pins;
+	pChr->SetScenarioPositionPinned(true, Pin.m_Pos);
+}
+
+void ScenarioBase::UnpinMob(CPlayerBot& Bot)
+{
+	const auto It = m_MobPins.find(Bot.GetCID());
+	if(It == m_MobPins.end() || It->second.m_pBot != &Bot || !It->second.m_Pins)
+		return;
+
+	It->second.m_Pins = std::max(0, It->second.m_Pins - 1);
+	if(It->second.m_Pins)
+		return;
+	RestoreMobPin(Bot, It->second);
+	if(!It->second.m_Shields)
+		m_MobPins.erase(It);
+}
+
+void ScenarioBase::EnforceMobPin(CPlayerBot& Bot)
+{
+	const auto It = m_MobPins.find(Bot.GetCID());
+	if(It == m_MobPins.end() || It->second.m_pBot != &Bot || !It->second.m_Pins)
+		return;
+
+	if(auto* pChr = Bot.GetCharacter(); pChr && pChr->IsAlive())
+		pChr->PinPosition(It->second.m_Pos);
+}
+
+void ScenarioBase::ShieldMob(CPlayerBot& Bot, bool Invulnerable)
+{
+	auto& Pin = FreshMobPin(Bot);
+	if(!Pin.m_Shields)
+		Pin.m_Invulnerable = Bot.GetMobInfo().m_Invulnerable;
+	++Pin.m_Shields;
+	Bot.GetMobInfo().m_Invulnerable = Invulnerable;
+}
+
+void ScenarioBase::UnshieldMob(CPlayerBot& Bot)
+{
+	const auto It = m_MobPins.find(Bot.GetCID());
+	if(It == m_MobPins.end() || It->second.m_pBot != &Bot || !It->second.m_Shields)
+		return;
+
+	It->second.m_Shields = std::max(0, It->second.m_Shields - 1);
+	if(!It->second.m_Shields)
+		Bot.GetMobInfo().m_Invulnerable = It->second.m_Invulnerable;
+	if(!It->second.m_Pins && !It->second.m_Shields)
+		m_MobPins.erase(It);
+}
+
+void ScenarioBase::PruneMobPins()
+{
+	for(auto It = m_MobPins.begin(); It != m_MobPins.end(); )
+	{
+		auto* pBot = GS() ? dynamic_cast<CPlayerBot*>(GS()->GetPlayer(It->first)) : nullptr;
+		if(!pBot || pBot != It->second.m_pBot || pBot->IsMarkedForDestroy() || !pBot->GetCharacter() ||
+			!pBot->GetCharacter()->IsAlive())
+		{
+			// a mob that died or left must not leave its counts behind
+			if(pBot && pBot == It->second.m_pBot)
+			{
+				if(It->second.m_Shields)
+					pBot->GetMobInfo().m_Invulnerable = It->second.m_Invulnerable;
+				RestoreMobPin(*pBot, It->second);
+			}
+			It = m_MobPins.erase(It);
+			continue;
+		}
+		++It;
+	}
+}
+
+void ScenarioBase::ClearMobPins()
+{
+	for(const auto& [ClientID, Pin] : m_MobPins)
+	{
+		auto* pBot = GS() ? dynamic_cast<CPlayerBot*>(GS()->GetPlayer(ClientID)) : nullptr;
+		if(!pBot || pBot != Pin.m_pBot)
+			continue;
+		if(Pin.m_Shields)
+			pBot->GetMobInfo().m_Invulnerable = Pin.m_Invulnerable;
+		RestoreMobPin(*pBot, Pin);
+	}
+	m_MobPins.clear();
+}
+
 void ScenarioBase::ClearTagged(bool KeepScenario)
 {
 	std::vector<std::pair<int, int>> vCleanup;
@@ -860,6 +976,8 @@ void ScenarioBase::Stop()
 			pStep->End();
 	}
 	m_MobAttackPreviewTicks.clear();
+	// an attack that never ended (finished scenario, stopped run) must not keep a mob pinned
+	ClearMobPins();
 
 	// the doors and the actors belong to the scenario, not to a step: they disappear with it
 	m_Doors.Clear();
@@ -891,6 +1009,10 @@ void ScenarioBase::Tick()
 	}
 	if(!m_Actors.IsEmpty())
 		SyncActors();
+	// a mob that died or was despawned mid-round leaves its pins behind: drop them here, the
+	// attack component only returns the state of the mobs it still sees
+	if(!m_MobPins.empty())
+		PruneMobPins();
 
 	if(OnStopConditions())
 	{

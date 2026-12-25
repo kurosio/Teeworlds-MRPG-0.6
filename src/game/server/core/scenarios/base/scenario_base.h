@@ -102,6 +102,23 @@ private:
 	std::set<std::string, std::less<>> m_SpawnedTags;
 	void ClearTagged(bool KeepScenario);
 
+	struct MobPin
+	{
+		CPlayerBot* m_pBot {};
+		vec2 m_Pos {};
+		int m_Pins {};
+		int m_Shields {};
+		bool m_MovementDisabled {};
+		bool m_Invulnerable {};
+	};
+	//! Mobs an attack round holds in place, by client id: one entry per mob, shared by every
+	//! component of the scenario, so the state is stored once and given back once (see PinMob).
+	std::map<int, MobPin> m_MobPins;
+	MobPin& FreshMobPin(CPlayerBot& Bot);
+	void RestoreMobPin(CPlayerBot& Bot, const MobPin& Pin) const;
+	void PruneMobPins();
+	void ClearMobPins();
+
 	// --- state every scenario kind shares (a step component may read/write all of it) ---
 	std::map<std::string, int, std::less<>> m_Variables;
 	// Active mob_attack components publish the tick of their next real Strike().
@@ -249,6 +266,26 @@ public:
 	int TagPending(std::string_view Tag) const;
 	bool IsTagged(std::string_view Tag, const CPlayer& Player) const;
 	void DespawnTagged(std::string_view Tag);
+
+	// --- pinned mobs: an attack round holds its mobs exactly where they stood --------------
+
+	/**
+	 * @brief Holds the mob in the air and stops its movement for one attack round.
+	 *
+	 * Every PinMob needs its own UnpinMob: what the mob looked like before is stored on the
+	 * first pin and put back by the last one, so two attacks in one step release the mob
+	 * together instead of leaving it frozen for good. Pinning again while the mob is held
+	 * keeps the point the first round took it at.
+	 */
+	void PinMob(CPlayerBot& Bot);
+	//! One round less; the mob walks and falls again when no round holds it.
+	void UnpinMob(CPlayerBot& Bot);
+	//! Keeps the mob at the point its first pin took it from; does nothing when nothing holds it.
+	void EnforceMobPin(CPlayerBot& Bot);
+	//! Overrides the shield of the mob for one component; the first override stores its own flag.
+	void ShieldMob(CPlayerBot& Bot, bool Invulnerable);
+	//! One component less; the last override restores the shield the mob spawned with.
+	void UnshieldMob(CPlayerBot& Bot);
 
 	// --- scenario state: the same for a single player, a group and a world ---------------
 
