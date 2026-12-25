@@ -858,6 +858,7 @@ class ScenarioMobCondition final : public ConditionBranchComponent
 		HpBelow,
 		HpAbove,
 		NotSpawned,
+		Spawned,
 		CountAliveBelow,
 	};
 
@@ -877,6 +878,7 @@ class ScenarioMobCondition final : public ConditionBranchComponent
 			{"all_dead", ECondition::AllDead, false},
 			{"any_alive", ECondition::AnyAlive, false},
 			{"not_spawned", ECondition::NotSpawned, false},
+			{"spawned", ECondition::Spawned, false},
 			{"hp_below_percent", ECondition::HpBelow, true},
 			{"hp_above_percent", ECondition::HpAbove, true},
 			{"count_alive_below", ECondition::CountAliveBelow, true},
@@ -913,8 +915,9 @@ public:
 	/**
 	 * @brief A step gate that waits for one condition of a tagged mob group.
 	 *
-	 * Exactly one condition is required: `all_dead`, `any_alive`, `not_spawned`,
-	 * `hp_below_percent`, `hp_above_percent` (0..100) or `count_alive_below`
+	 * Exactly one condition is required: `all_dead`, `any_alive`, `not_spawned`, `spawned`
+	 * (the group was requested and no mob of it is still queued for spawn), `hp_below_percent`,
+	 * `hp_above_percent` (0..100) or `count_alive_below`
 	 * (the group spawned and fewer than N mobs are alive).
 	 */
 	explicit ScenarioMobCondition(const nlohmann::json& j)
@@ -940,6 +943,8 @@ private:
 			case ECondition::AllDead: return Scenario()->WasTagSpawned(m_Tag) && Scenario()->TagAlive(m_Tag) == 0;
 			case ECondition::AnyAlive: return Scenario()->WasTagSpawned(m_Tag) && Scenario()->TagAlive(m_Tag) > 0;
 			case ECondition::NotSpawned: return !Scenario()->WasTagSpawned(m_Tag);
+			// the group was requested and every mob of it is on the ground: nothing is queued any more
+			case ECondition::Spawned: return Scenario()->WasTagSpawned(m_Tag) && Scenario()->TagPending(m_Tag) == 0;
 			case ECondition::HpBelow: return Scenario()->TagHealth(m_Tag) < m_Threshold;
 			case ECondition::HpAbove: return Scenario()->WasTagSpawned(m_Tag) && Scenario()->TagHealth(m_Tag) >= m_Threshold;
 			// kill-mobs variant: the group spawned and fewer than N mobs are still alive

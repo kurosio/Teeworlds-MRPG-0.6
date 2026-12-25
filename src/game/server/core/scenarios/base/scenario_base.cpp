@@ -616,6 +616,18 @@ int ScenarioBase::TagHealth(std::string_view Tag) const
 	return Lowest.value_or(Pending ? 100 : 0);
 }
 
+int ScenarioBase::TagPending(std::string_view Tag) const
+{
+	const auto It = m_TaggedMobs.find(Tag);
+	if(It == m_TaggedMobs.end())
+		return 0;
+	return static_cast<int>(std::ranges::count_if(It->second, [this](const auto& Entry)
+	{
+		const auto* pBot = FindScenarioMob(Entry.first, Entry.second.m_MobID);
+		return pBot && !pBot->IsMarkedForDestroy() && !pBot->GetCharacter() && pBot->m_WantSpawn;
+	}));
+}
+
 void ScenarioBase::ForEachTagged(std::string_view Tag, const std::function<void(CPlayerBot&)>& Func)
 {
 	const auto It = m_TaggedMobs.find(Tag);

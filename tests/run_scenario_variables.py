@@ -25,5 +25,6 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
     link[link.index(main)] = obj
     link[link.index('-o') + 1] = exe
     subprocess.run(link, cwd=build, check=True)
-    blueprint = source.parent / "fixtures" / "dynamic_boss.json"
-    subprocess.run([exe, blueprint], cwd=temp, check=True)
+    fixtures = source.parent / "fixtures"
+    subprocess.run([exe, fixtures / "dynamic_boss.json", fixtures / "spawn_on_spawn.json",
+                    fixtures / "mob_positions.json"], cwd=temp, check=True)

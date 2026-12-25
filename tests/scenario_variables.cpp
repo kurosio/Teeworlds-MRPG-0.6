@@ -2,6 +2,8 @@
 #undef NDEBUG
 #endif
 #include <array>
+#include <set>
+#include <vector>
 #include <cassert>
 #include <fstream>
 #include <base/logger.h>
@@ -194,6 +196,15 @@ struct TestArena
 		CItemDescription::Data().try_emplace(itBreathingReed, itBreathingReed);
 		DataBotInfo::ms_aDataBot.try_emplace(51);
 		DataBotInfo::ms_aDataBot.try_emplace(52);
+	}
+
+	void DestroyMarkedBots()
+	{
+		for(int ClientID = MAX_PLAYERS; ClientID < MAX_CLIENTS; ++ClientID)
+		{
+			if(auto* pPlayer = m_Game.GetPlayer(ClientID); pPlayer && pPlayer->IsMarkedForDestroy())
+				m_Game.DestroyPlayer(ClientID);
+		}
 	}
 
 	void SpawnPending()
@@ -567,9 +578,200 @@ static void TestDynamics(const char* pBlueprint)
 	}
 }
 
+static std::vector<CPlayerBot*> TaggedBots(TestArena& Arena, const TestScenario& Run, std::string_view Tag)
+{
+	std::vector<CPlayerBot*> vBots;
+	for(int ClientID = MAX_PLAYERS; ClientID < MAX_CLIENTS; ++ClientID)
+	{
+		auto* pBot = dynamic_cast<CPlayerBot*>(Arena.m_Game.GetPlayer(ClientID));
+		if(pBot && !pBot->IsMarkedForDestroy() && Run.IsTagged(Tag, *pBot))
+			vBots.push_back(pBot);
+	}
+	return vBots;
+}
+
+static std::set<std::pair<float, float>> BotPositions(const std::vector<CPlayerBot*>& vBots)
+{
+	std::set<std::pair<float, float>> Points;
+	for(auto* pBot : vBots)
+		Points.insert({pBot->GetMobInfo().m_Position.x, pBot->GetMobInfo().m_Position.y});
+	return Points;
+}
+
+static void TestSpawnOrder(const char* pBlueprint)
+{
+	TestArena Arena;
+	TestScenario Run(SCENEKIND_DUNGEON);
+	Run.Bind(&Arena.m_Game, 74);
+	Run.SetParticipants(2);
+	const auto IsAt = [&](std::string_view Step)
+	{
+		return Run.GetCurrentStep() && Run.GetCurrentStep()->GetID() == Step;
+	};
+	const auto Load = [&](const nlohmann::json& Blueprint)
+	{
+		Run.SetBlueprint(Blueprint);
+		Run.Start();
+	};
+
+	std::ifstream File(pBlueprint);
+	assert(File.good());
+	const int PreviousCompletions = Run.Completions();
+	Load(nlohmann::json::parse(File));
+	Run.Tick();
+	// the character of a spawned bot is created on a later tick, so the group is not on the
+	// ground yet and `spawned` must keep the step closed
+	assert(IsAt("ambush") && Run.CountTagged("guards") == 0 && Run.TagPending("guards") == 4);
+	// on_spawn is written into the bot info while the mob still waits for its character
+	auto vGuards = TaggedBots(Arena, Run, "guards");
+	assert(vGuards.size() == 4);
+	for(auto* pBot : vGuards)
+	{
+		assert(pBot->GetMobInfo().m_Invulnerable);
+		assert(pBot->GetMobInfo().HasBehaviorFlag(MOBFLAG_BEHAVIOR_SLEEPY));
+	}
+	assert(Run.WasTagSpawned("guards") && Run.TagAlive("guards") == 4);
+	Arena.SpawnPending();
+	assert(Run.TagPending("guards") == 0 && Run.CountTagged("guards") == 4);
+	Run.Tick();
+	assert(IsAt("shield_down"));
+	Run.Tick();
+	for(auto* pBot : TaggedBots(Arena, Run, "guards"))
+	{
+		assert(!pBot->GetMobInfo().m_Invulnerable);
+		assert(pBot->GetMobInfo().HasBehaviorFlag(MOBFLAG_BEHAVIOR_SLEEPY));
+	}
+	// a group that already stood on the ground stays spawned after it is killed
+	Arena.KillTag(Run, "guards");
+	Run.Tick();
+	assert(Run.TagPending("guards") == 0);
+	for(int i = 0; i < 5 && Run.IsRunning(); ++i)
+		Run.Tick();
+	assert(!Run.IsRunning() && Run.Completions() == PreviousCompletions + 1);
+	Arena.DestroyMarkedBots();
+
+	Load(nlohmann::json::parse(R"({"steps":[
+		{"id":"hold","components":[{"type":"mob_condition","tag":"ghosts","spawned":true,"pass_step_id":"ready"}]},
+		{"id":"ready","components":[{"type":"wait","duration":100}]}]})"));
+	Run.Tick();
+	assert(IsAt("hold") && Run.TagPending("ghosts") == 0);
+	Run.Stop();
+
+	// the reading of the old gates: a mob without a character still counts as alive, so
+	// `any_alive` opens the step while nothing stands on the ground yet
+	Load(nlohmann::json::parse(R"({"steps":[
+		{"id":"call","components":[{"type":"spawn_mobs","tag":"wave","mobs":[{"bot_id":52,"count":2}]},
+			{"type":"mob_condition","tag":"wave","any_alive":true,"pass_step_id":"wrong"}]},
+		{"id":"wrong","components":[{"type":"wait","duration":100}]}]})"));
+	Run.Tick();
+	assert(IsAt("wrong"));
+	Run.Stop();
+	Arena.DestroyMarkedBots();
+
+	Load(nlohmann::json::parse(R"({"steps":[
+		{"id":"call","components":[{"type":"spawn_mobs","tag":"wave","mobs":[{"bot_id":52,"count":2}]},
+			{"type":"mob_condition","tag":"wave","spawned":true,"pass_step_id":"ground"}]},
+		{"id":"ground","components":[{"type":"wait","duration":100}]}]})"));
+	Run.Tick();
+	assert(IsAt("call") && Run.TagPending("wave") == 2);
+	Arena.SpawnPending();
+	Run.Tick();
+	assert(IsAt("ground"));
+	Run.Stop();
+	Arena.DestroyMarkedBots();
+
+	// a spawn that produced no bot at all keeps the gate closed: only a timeout can leave the step
+	Load(nlohmann::json::parse(R"({"steps":[
+		{"id":"call","timeout":2,"timeout_step_id":"empty","components":[
+			{"type":"spawn_mobs","tag":"void","mobs":[{"bot_id":777}]},
+			{"type":"mob_condition","tag":"void","spawned":true,"pass_step_id":"ground"}]},
+		{"id":"ground","components":[{"type":"wait","duration":100}]},
+		{"id":"empty","components":[{"type":"wait","duration":100}]}]})"));
+	Run.Tick();
+	assert(IsAt("call") && Run.TagPending("void") == 0);
+	Arena.m_pServer->Advance(2);
+	Run.Tick();
+	assert(IsAt("empty"));
+	Run.Stop();
+
+	// all_of plus a wait keeps the step open: its own spawn would end a plain step and despawn
+	// the step-kept groups before the checks below can read them
+	Load(nlohmann::json::parse(R"({"steps":[{"id":"call","completion_logic":"all_of","components":[
+		{"type":"spawn_mobs","tag":"shielded","on_spawn":{"invulnerable":true,"behavior":["slower","neutral"]},
+			"mobs":[{"bot_id":52,"count":1}]},
+		{"type":"spawn_mobs","tag":"plain","mobs":[{"bot_id":52,"count":1}]},
+		{"type":"wait","duration":100}]}]})"));
+	Run.Tick();
+	const auto vShielded = TaggedBots(Arena, Run, "shielded");
+	const auto vPlain = TaggedBots(Arena, Run, "plain");
+	assert(vShielded.size() == 1 && vPlain.size() == 1);
+	assert(vShielded[0]->GetMobInfo().m_Invulnerable);
+	assert(vShielded[0]->GetMobInfo().HasBehaviorFlag(MOBFLAG_BEHAVIOR_SLOWER | MOBFLAG_BEHAVIOR_NEUTRAL));
+	assert(!vPlain[0]->GetMobInfo().m_Invulnerable);
+	Run.Stop();
+	Arena.DestroyMarkedBots();
+
+	// a malformed on_spawn is rejected with the blueprint instead of being ignored
+	Load(nlohmann::json::parse(R"({"steps":[{"id":"call","components":[
+		{"type":"spawn_mobs","tag":"bad","on_spawn":true,"mobs":[{"bot_id":52}]}]}]})"));
+	assert(!Run.IsRunning());
+}
+
+static void TestMobPositions(const char* pBlueprint)
+{
+	TestArena Arena;
+	TestScenario Run(SCENEKIND_DUNGEON);
+	Run.Bind(&Arena.m_Game, 75);
+	Run.SetParticipants(2);
+	const auto IsAt = [&](std::string_view Step)
+	{
+		return Run.GetCurrentStep() && Run.GetCurrentStep()->GetID() == Step;
+	};
+	const auto Load = [&](const nlohmann::json& Blueprint)
+	{
+		Run.SetBlueprint(Blueprint);
+		Run.Start();
+	};
+
+	std::ifstream File(pBlueprint);
+	assert(File.good());
+	const int PreviousCompletions = Run.Completions();
+	Load(nlohmann::json::parse(File));
+	Run.Tick();
+	assert(IsAt("posts") && Run.TagPending("posts") == 3);
+	const std::set<std::pair<float, float>> Posts {{1200.f, 300.f}, {2650.f, 800.f}, {2150.f, 940.f}};
+	assert(BotPositions(TaggedBots(Arena, Run, "posts")) == Posts);
+	Arena.SpawnPending();
+	Run.Tick();
+	assert(IsAt("taken"));
+	Arena.KillTag(Run, "posts");
+	for(int i = 0; i < 5 && Run.IsRunning(); ++i)
+		Run.Tick();
+	assert(!Run.IsRunning() && Run.Completions() == PreviousCompletions + 1);
+	Arena.DestroyMarkedBots();
+
+	// without position and offset the mob keeps the step point; an offset alone moves (0, 0)
+	Load(nlohmann::json::parse(R"({"steps":[{"id":"posts","completion_logic":"all_of","components":[
+		{"type":"spawn_mobs","tag":"legacy","position":{"x":100,"y":200},"mobs":[{"bot_id":51,"count":2}]},
+		{"type":"spawn_mobs","tag":"nomad","mobs":[{"bot_id":52,"offset":{"x":-40,"y":12}}]},
+		{"type":"wait","duration":100}]}]})"));
+	Run.Tick();
+	assert(Run.TagPending("legacy") == 2 && Run.TagPending("nomad") == 1);
+	const std::set<std::pair<float, float>> Legacy {{100.f, 200.f}};
+	const std::set<std::pair<float, float>> Nomad {{-40.f, 12.f}};
+	assert(BotPositions(TaggedBots(Arena, Run, "legacy")) == Legacy);
+	assert(BotPositions(TaggedBots(Arena, Run, "nomad")) == Nomad);
+	Run.Stop();
+
+	// a coordinate is a vector: a bare number is rejected with the blueprint
+	Load(nlohmann::json::parse(R"({"steps":[{"id":"posts","components":[
+		{"type":"spawn_mobs","tag":"bad","mobs":[{"bot_id":52,"position":120}]}]}]})"));
+	assert(!Run.IsRunning());
+}
+
 int main(int argc, const char** argv)
 {
-	assert(argc == 2);
+	assert(argc == 4);
 	log_set_global_logger_default();
 	{
 		struct TestExprContext final : IScenarioExprContext
@@ -584,6 +786,8 @@ int main(int argc, const char** argv)
 		assert(!CScenarioExpr::Parse("pct(25)").has_value());
 	}
 	TestDynamics(argv[1]);
+	TestSpawnOrder(argv[2]);
+	TestMobPositions(argv[3]);
 	Instance::Data::g_pServer = nullptr;
 	{
 		CScenarioPlayerManager Manager(nullptr);
