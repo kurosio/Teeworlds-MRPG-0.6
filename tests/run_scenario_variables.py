@@ -27,4 +27,5 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
     subprocess.run(link, cwd=build, check=True)
     fixtures = source.parent / "fixtures"
     subprocess.run([exe, fixtures / "dynamic_boss.json", fixtures / "spawn_on_spawn.json",
-                    fixtures / "mob_positions.json"], cwd=temp, check=True)
+                    fixtures / "mob_positions.json", fixtures / "pin_two_attacks.json",
+                    fixtures / "mob_hp_phase.json"], cwd=temp, check=True)

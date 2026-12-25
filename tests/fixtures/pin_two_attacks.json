@@ -1,0 +1,120 @@
+{
+  "description": "S2: два mob_attack в одном шаге держат одну группу мобов",
+  "author_notes": "Шаг volley держит волков двумя атаками с разным временем подготовки: пины должны сниматься только после второй. Обе точки фиксированные, направление конуса задано числом и триггер не требует игрока — телеграф не зависит от того, стоят ли игроки в зоне.",
+  "steps": [
+    {
+      "id": "pack",
+      "timeout": 20,
+      "components": [
+        {
+          "type": "spawn_mobs",
+          "tag": "wolves",
+          "keep": "scenario",
+          "position": {
+            "x": 2500,
+            "y": 1000
+          },
+          "radius": 64,
+          "mobs": [
+            {
+              "bot_id": 52,
+              "count": 3,
+              "boss": false
+            }
+          ]
+        },
+        {
+          "type": "mob_condition",
+          "tag": "wolves",
+          "spawned": true,
+          "pass_step_id": "volley"
+        }
+      ],
+      "timeout_step_id": "volley"
+    },
+    {
+      "id": "volley",
+      "completion_logic": "all_of",
+      "timeout": 30,
+      "timeout_step_id": "after",
+      "components": [
+        {
+          "type": "mob_attack",
+          "tag": "wolves",
+          "shape": "cone",
+          "anchor": "position",
+          "position": {
+            "x": 2500,
+            "y": 1200
+          },
+          "direction_mode": "fixed",
+          "angle": -90,
+          "radius": 400,
+          "half_angle_deg": 120,
+          "prepare": 2,
+          "strikes": 4,
+          "interval": 1,
+          "cooldown": 0,
+          "damage": 10,
+          "invulnerable": "true"
+        },
+        {
+          "type": "mob_attack",
+          "tag": "wolves",
+          "shape": "circle",
+          "freeze": true,
+          "anchor": "position",
+          "position": {
+            "x": 2500,
+            "y": 1000
+          },
+          "radius": 300,
+          "prepare": 3,
+          "strikes": 2,
+          "interval": 2,
+          "cooldown": 0,
+          "damage": 25
+        }
+      ],
+      "next_step_id": "after"
+    },
+    {
+      "id": "after",
+      "completion_logic": "all_of",
+      "timeout": 2,
+      "components": [
+        {
+          "type": "character_restrictions",
+          "players_moving": false,
+          "players_shooting": false,
+          "players_jumping": false,
+          "players_health_regeneration": false,
+          "players_damage_disabled": true,
+          "players_heal_multiplier": 0,
+          "players_hud_masks": {
+            "default": "hide",
+            "score": "hide"
+          },
+          "player_join_leave_chat_messages": false,
+          "players_chat": false,
+          "players_emotes": false
+        },
+        {
+          "type": "mob_condition",
+          "tag": "wolves",
+          "all_dead": true,
+          "pass_step_id": "failed"
+        }
+      ],
+      "next_step_id": "failed"
+    },
+    {
+      "id": "failed",
+      "fail": true,
+      "on_fail": {
+        "quest_abort": "pin_two_attacks"
+      },
+      "components": []
+    }
+  ]
+}

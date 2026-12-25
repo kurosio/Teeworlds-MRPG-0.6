@@ -100,14 +100,13 @@ class ScenarioMobAttackComponent final : public PlayerAwareComponent
 		bool TargetResolved {true};
 	};
 
-	// a mob the component froze or re-shielded: remembered to put it back on end
-	struct FrozenMob
+	// a mob this attack took over: the scenario keeps the held point and the original state,
+	// the component only remembers what it still has to hand back. The bot is tracked by object,
+	// so a freed slot handed to another mob never inherits the freeze of the old one.
+	struct OwnedMob
 	{
-		int CID {};
-		vec2 Pos {};
-		bool OriginalInvulnerable {};
-		bool OriginalMovementDisabled {};
-		bool Applied {};
+		CPlayerBot* m_pBot {};
+		bool m_Pinned {};
 	};
 
 	enum Phase
@@ -140,7 +139,7 @@ class ScenarioMobAttackComponent final : public PlayerAwareComponent
 	int64_t m_DeadlineTick {};
 	int64_t m_AreaDeadlineTick {};
 	int m_IntervalTick {};
-	std::vector<FrozenMob> m_vFrozen;
+	std::vector<OwnedMob> m_vOwned;
 	std::vector<Center> m_vStrikeCenters;
 	std::shared_ptr<CEntityGroup> m_pMarkerGroup;
 	int64_t m_MarkerMask {};
@@ -673,23 +672,22 @@ private:
 			return;
 		Scenario()->ForEachTagged(m_Tag, [&](CPlayerBot& Bot)
 		{
-			const int CID = Bot.GetCID();
-			for(const auto& Frozen : m_vFrozen)
-			{
-				if(Frozen.CID == CID)
-					return;
-			}
-			auto* pChr = Bot.GetCharacter();
-			const bool OriginalMovementDisabled = pChr ? pChr->m_Core.m_MovingDisabled : false;
-			const bool OriginalInvulnerable = Bot.GetMobInfo().m_Invulnerable;
+			if(FindOwned(Bot))
+				return;
 			if(!m_Invulnerable.empty())
-				Bot.GetMobInfo().m_Invulnerable = (m_Invulnerable == "true");
-			m_vFrozen.push_back({CID, pChr ? pChr->GetPos() : vec2 {}, OriginalInvulnerable, OriginalMovementDisabled});
+				Scenario()->ShieldMob(Bot, m_Invulnerable == "true");
+			m_vOwned.push_back({&Bot, false});
 		});
 	}
 
-	//! Pins or releases the attacking mobs. Pinning refreshes the held position to the
-	//! mob's current one, so each round freezes the mob where the round started.
+	OwnedMob* FindOwned(const CPlayerBot& Bot)
+	{
+		const auto It = std::find_if(m_vOwned.begin(), m_vOwned.end(), [&Bot](const OwnedMob& Mob) { return Mob.m_pBot == &Bot; });
+		return It == m_vOwned.end() ? nullptr : &*It;
+	}
+
+	//! Pins or releases the attacking mobs. Pinning keeps the mob at the point of the round that
+	//! took it first, so each round freezes the mob where the round started.
 	void ApplyFreeze(bool Freeze)
 	{
 		if(!m_Freeze)
@@ -698,30 +696,20 @@ private:
 		m_FreezeApplied = Freeze;
 		Scenario()->ForEachTagged(m_Tag, [&](CPlayerBot& Bot)
 		{
-			auto* pChr = Bot.GetCharacter();
-			if(!pChr)
+			auto* pOwned = FindOwned(Bot);
+			if(!pOwned)
 				return;
-			for(auto& Frozen : m_vFrozen)
+			// per-mob state: a mob spawned mid-round is pinned on the next pass
+			// without refreshing the position of the mobs already held
+			if(Freeze && !pOwned->m_Pinned)
 			{
-				if(Frozen.CID != Bot.GetCID())
-					continue;
-				// per-mob state: a mob spawned mid-round is pinned on the next pass
-				// without refreshing the position of the mobs already held
-				if(Freeze && !Frozen.Applied)
-				{
-					Frozen.Pos = pChr->GetPos();
-					// Hard freeze: pin in place, gravity suspended — the mob must
-					// stay where the round started, not fall to the ground.
-					pChr->SetScenarioPositionPinned(true, Frozen.Pos);
-					Frozen.Applied = true;
-				}
-				else if(!Freeze && Frozen.Applied)
-				{
-					pChr->SetScenarioPositionPinned(false, Frozen.Pos);
-					pChr->SetScenarioMovementDisabled(Frozen.OriginalMovementDisabled);
-					Frozen.Applied = false;
-				}
-				return;
+				Scenario()->PinMob(Bot);
+				pOwned->m_Pinned = true;
+			}
+			else if(!Freeze && pOwned->m_Pinned)
+			{
+				Scenario()->UnpinMob(Bot);
+				pOwned->m_Pinned = false;
 			}
 		});
 	}
@@ -732,20 +720,12 @@ private:
 	{
 		if(!m_Freeze || !m_FreezeApplied || !Server())
 			return;
-		RegisterMobs();
+		// a mob that spawned into a running round is taken the way the round would take it
+		ApplyFreeze(true);
 		Scenario()->ForEachTagged(m_Tag, [&](CPlayerBot& Bot)
 		{
-			auto* pChr = Bot.GetCharacter();
-			if(!pChr)
-				return;
-			for(const auto& Frozen : m_vFrozen)
-			{
-				if(Frozen.CID == Bot.GetCID())
-				{
-					pChr->PinPosition(Frozen.Pos);
-					return;
-				}
-			}
+			if(FindOwned(Bot))
+				Scenario()->EnforceMobPin(Bot);
 		});
 	}
 
@@ -912,33 +892,27 @@ private:
 		ClearMarkers();
 		m_vStrikeCenters.clear();
 
-		// put every pinned mob back: movement, damage and its original shield
+		// put every pinned mob back: movement, gravity and its original shield. Only what this
+		// component still holds is handed back, so a second attack of the same step keeps its pin.
 		if(Server())
 			RegisterMobs();
 		m_FreezeApplied = false;
-		if(m_vFrozen.empty() || !Server())
+		if(m_vOwned.empty() || !Server())
 			return;
 		Scenario()->ForEachTagged(m_Tag, [&](CPlayerBot& Bot)
 		{
-			const int CID = Bot.GetCID();
-			for(const auto& Frozen : m_vFrozen)
-			{
-				if(Frozen.CID != CID)
-					continue;
-				if(auto* pChr = Bot.GetCharacter())
-				{
-					if(m_Freeze)
-					{
-						pChr->SetScenarioPositionPinned(false, Frozen.Pos);
-						pChr->SetScenarioMovementDisabled(Frozen.OriginalMovementDisabled);
-					}
-				}
-				if(!m_Invulnerable.empty())
-					Bot.GetMobInfo().m_Invulnerable = Frozen.OriginalInvulnerable;
+			auto* pOwned = FindOwned(Bot);
+			if(!pOwned)
 				return;
+			if(pOwned->m_Pinned)
+			{
+				Scenario()->UnpinMob(Bot);
+				pOwned->m_Pinned = false;
 			}
+			if(!m_Invulnerable.empty())
+				Scenario()->UnshieldMob(Bot);
 		});
-		m_vFrozen.clear();
+		m_vOwned.clear();
 	}
 };
 

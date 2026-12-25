@@ -1,0 +1,79 @@
+{
+  "steps": [
+    {
+      "id": "arena",
+      "components": [
+        {
+          "type": "spawn_mobs",
+          "tag": "boss",
+          "keep": "scenario",
+          "position": {
+            "x": 2400,
+            "y": 900
+          },
+          "mobs": [
+            {
+              "bot_id": 51,
+              "count": 1,
+              "boss": true,
+              "power": "100 + 10*players",
+              "level": "max_level"
+            }
+          ]
+        },
+        {
+          "type": "mob_condition",
+          "tag": "boss",
+          "hp_below_percent": 50,
+          "pass_step_id": "phase2"
+        }
+      ]
+    },
+    {
+      "id": "phase2",
+      "timeout": 240,
+      "timeout_step_id": "too_long",
+      "completion_logic": "sequential",
+      "components": [
+        {
+          "type": "message",
+          "mode": "broadcast",
+          "text": "Босс перегруппировался и вернулся к половине сил!"
+        },
+        {
+          "type": "mob_control",
+          "tag": "boss",
+          "hp_percent": 50,
+          "behavior": [
+            "poisonous"
+          ]
+        },
+        {
+          "type": "mob_condition",
+          "tag": "boss",
+          "all_dead": true,
+          "pass_step_id": "victory"
+        }
+      ]
+    },
+    {
+      "id": "too_long",
+      "components": [
+        {
+          "type": "dungeon_complete",
+          "successful": false
+        }
+      ]
+    },
+    {
+      "id": "victory",
+      "components": [
+        {
+          "type": "dungeon_complete",
+          "successful": true
+        }
+      ]
+    }
+  ],
+  "scenario_mode": "dungeon"
+}

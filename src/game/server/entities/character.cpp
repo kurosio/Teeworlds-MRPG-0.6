@@ -850,6 +850,25 @@ bool CCharacter::IncreaseHealth(int Amount)
 	return true;
 }
 
+void CCharacter::SetHealthPercent(int Percent)
+{
+	if(!m_Alive)
+		return;
+
+	const int MaxHealth = maximum(1, m_pPlayer->GetMaxHealth());
+	const int Health = static_cast<int>(int64_t {MaxHealth} * clamp(Percent, 0, 100) / 100);
+	if(Health <= 0)
+	{
+		Die(m_ClientID, WEAPON_WORLD);
+		return;
+	}
+
+	m_Health = std::min(Health, MaxHealth);
+	m_pPlayer->UpdateSharedCharacterData(m_Health, m_Mana);
+	GS()->MarkUpdatedBroadcast(m_pPlayer->GetCID());
+	m_pPlayer->ShowHealthNickname(2);
+}
+
 bool CCharacter::IncreaseMana(int Amount)
 {
 	if(m_Mana >= m_pPlayer->GetMaxMana())

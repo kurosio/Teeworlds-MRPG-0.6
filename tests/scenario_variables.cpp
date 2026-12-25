@@ -769,9 +769,308 @@ static void TestMobPositions(const char* pBlueprint)
 	assert(!Run.IsRunning());
 }
 
+static void TestPinCounter(const char* pBlueprint)
+{
+	TestArena Arena;
+	TestScenario Run(SCENEKIND_DUNGEON);
+	Run.Bind(&Arena.m_Game, 76);
+	Run.SetParticipants(2);
+	const auto IsAt = [&](std::string_view Step)
+	{
+		return Run.GetCurrentStep() && Run.GetCurrentStep()->GetID() == Step;
+	};
+	// a held mob may neither walk away nor drift: the freeze is the hard, pinned kind
+	const auto Held = [](CPlayerBot* pBot)
+	{
+		auto* pChr = pBot->GetCharacter();
+		return pChr && pChr->m_Core.m_PositionPinned && pChr->m_Core.m_MovingDisabled;
+	};
+	const auto Free = [](CPlayerBot* pBot)
+	{
+		auto* pChr = pBot->GetCharacter();
+		return pChr && !pChr->m_Core.m_PositionPinned && !pChr->m_Core.m_MovingDisabled;
+	};
+	const auto Clean = [&]
+	{
+		if(Run.IsRunning())
+			Run.Stop();
+		Arena.DestroyMarkedBots();
+	};
+	//! One tick of the run, with the mob characters of the current step created before it.
+	const auto Step = [&]
+	{
+		Arena.SpawnPending();
+		Arena.m_pServer->Advance(1);
+		Run.Tick();
+	};
+	const auto Pump = [&](int MaxSeconds, std::string_view Want)
+	{
+		for(int i = 0; i < MaxSeconds && !IsAt(Want); ++i)
+			Step();
+		return IsAt(Want);
+	};
+
+	std::ifstream File(pBlueprint);
+	assert(File.good());
+	const auto Blueprint = nlohmann::json::parse(File);
+	const int PreviousCompletions = Run.Completions();
+
+	// --- the two attacks of the volley step hold the same pack ---
+	Run.SetBlueprint(Blueprint);
+	Run.Start();
+	assert(Pump(20, "volley"));
+	auto vWolves = TaggedBots(Arena, Run, "wolves");
+	assert(vWolves.size() == 3);
+	// every mob is held at the spot where the round that took it started
+	std::map<int, vec2> HeldPos;
+	for(auto* pBot : vWolves)
+		HeldPos[pBot->GetCID()] = pBot->GetCharacter()->GetPos();
+	// the two attacks wind up and rest alternately, so every second has to find the pack pinned
+	for(int i = 0; i < 4; ++i)
+	{
+		Step();
+		for(auto* pBot : TaggedBots(Arena, Run, "wolves"))
+		{
+			assert(Held(pBot));
+			assert(pBot->GetMobInfo().m_Invulnerable);
+		}
+	}
+	// a mob that dies mid-round leaves its pins behind with it, the others keep theirs
+	vWolves[0]->KillCharacter(WEAPON_WORLD);
+	Step();
+	auto vLeft = TaggedBots(Arena, Run, "wolves");
+	assert(vLeft.size() == 2);
+	for(auto* pBot : vLeft)
+		assert(Held(pBot) && pBot->GetCharacter()->GetPos() == HeldPos[pBot->GetCID()]);
+	// the volley closes as soon as both attacks are through: the pack has to be back to normal
+	assert(Pump(30, "after"));
+	for(auto* pBot : TaggedBots(Arena, Run, "wolves"))
+	{
+		assert(Free(pBot));
+		assert(!pBot->GetMobInfo().m_Invulnerable);
+	}
+	// the pack is still standing, so the run leaves through the failure of the fixture
+	for(int i = 0; i < 60 && Run.IsRunning(); ++i)
+		Step();
+	assert(!Run.IsRunning() && Run.Completions() == PreviousCompletions);
+	Clean();
+
+	// --- the same volley again: a leaked pin would hold the pack past its attacks ---
+	Run.SetBlueprint(Blueprint);
+	Run.Start();
+	assert(Pump(20, "volley"));
+	assert(TaggedBots(Arena, Run, "wolves").size() == 3);
+	for(int i = 0; i < 4 && IsAt("volley"); ++i)
+	{
+		Step();
+		for(auto* pBot : TaggedBots(Arena, Run, "wolves"))
+			assert(Held(pBot));
+	}
+	assert(Pump(30, "after"));
+	for(auto* pBot : TaggedBots(Arena, Run, "wolves"))
+	{
+		assert(Free(pBot));
+		assert(!pBot->GetMobInfo().m_Invulnerable);
+	}
+	Clean();
+
+	// --- the step leaves while an attack still holds its mobs ---
+	Run.SetBlueprint(nlohmann::json::parse(R"({"steps":[
+		{"id":"call","timeout":20,"timeout_step_id":"held","components":[{"type":"spawn_mobs","tag":"pack","keep":"scenario",
+				"radius":64,"position":{"x":2440,"y":900},"mobs":[{"bot_id":52,"count":2}]},
+			{"type":"mob_condition","tag":"pack","spawned":true,"pass_step_id":"held"}]},
+		{"id":"held","completion_logic":"all_of","timeout":3,"timeout_step_id":"done","components":[
+			{"type":"mob_attack","tag":"pack","shape":"circle","freeze":true,"anchor":"position",
+				"position":{"x":2400,"y":900},"radius":300,"prepare":20,"damage":1},
+			{"type":"mob_control","tag":"pack","behavior":["slower"]}]},
+		{"id":"done","components":[{"type":"wait","duration":100}]}]})"));
+	Run.Start();
+	assert(Pump(20, "held"));
+	Step();
+	auto vPack = TaggedBots(Arena, Run, "pack");
+	assert(vPack.size() == 2);
+	for(auto* pBot : vPack)
+		assert(Held(pBot));
+	assert(Pump(30, "done"));
+	for(auto* pBot : TaggedBots(Arena, Run, "pack"))
+	{
+		// the mobs are let go where they stand, they are neither despawned nor healed back
+		assert(Free(pBot));
+		assert(pBot->GetCharacter()->IsAlive());
+		assert(pBot->GetMobInfo().HasBehaviorFlag(MOBFLAG_BEHAVIOR_SLOWER));
+	}
+	Clean();
+
+	// --- an attack without a freeze only shields, and hands the shield back ---
+	Run.SetBlueprint(nlohmann::json::parse(R"({"steps":[
+		{"id":"call","timeout":20,"timeout_step_id":"guard","components":[{"type":"spawn_mobs","tag":"seal","keep":"scenario",
+				"radius":32,"on_spawn":{"invulnerable":true},"position":{"x":2400,"y":900},
+				"mobs":[{"bot_id":52,"count":1}]},
+			{"type":"mob_condition","tag":"seal","spawned":true,"pass_step_id":"guard"}]},
+		{"id":"guard","completion_logic":"all_of","timeout":6,"timeout_step_id":"gone","components":[
+			{"type":"mob_attack","tag":"seal","shape":"circle","radius":300,"anchor":"position",
+				"position":{"x":2400,"y":900},"prepare":3,"damage":1,"invulnerable":"false"},
+			{"type":"wait","duration":100}]},
+		{"id":"gone","components":[{"type":"wait","duration":100}]}]})"));
+	Run.Start();
+	assert(Pump(20, "guard"));
+	auto vSeal = TaggedBots(Arena, Run, "seal");
+	assert(vSeal.size() == 1);
+	Step();
+	for(int i = 0; i < 2; ++i)
+	{
+		Step();
+		assert(!vSeal[0]->GetMobInfo().m_Invulnerable);
+		assert(Free(vSeal[0]));
+	}
+	assert(IsAt("guard"));
+	// once the attack is through, the mob is sealed again: the shield was taken once, given back once
+	assert(Pump(20, "gone"));
+	assert(vSeal[0]->GetMobInfo().m_Invulnerable);
+	Clean();
+}
+
+static void TestMobHealth(const char* pBlueprint)
+{
+	TestArena Arena;
+	TestScenario Run(SCENEKIND_DUNGEON);
+	Run.Bind(&Arena.m_Game, 77);
+	Run.SetParticipants(2);
+	const auto IsAt = [&](std::string_view Step)
+	{
+		return Run.GetCurrentStep() && Run.GetCurrentStep()->GetID() == Step;
+	};
+	const auto Load = [&](const nlohmann::json& Blueprint)
+	{
+		Run.SetBlueprint(Blueprint);
+		Run.Start();
+	};
+	const auto Clean = [&]
+	{
+		if(Run.IsRunning())
+			Run.Stop();
+		Arena.DestroyMarkedBots();
+	};
+
+	std::ifstream File(pBlueprint);
+	assert(File.good());
+	const int PreviousCompletions = Run.Completions();
+	Load(nlohmann::json::parse(File));
+	Run.Tick();
+	Arena.SpawnPending();
+	Run.Tick();
+	CPlayerBot* pBoss = nullptr;
+	Run.ForEachTagged("boss", [&](CPlayerBot& Bot) { pBoss = &Bot; });
+	assert(pBoss && pBoss->GetCharacter());
+	assert(pBoss->GetMaxHealth() == 100);
+	CCharacter* pBefore = pBoss->GetCharacter();
+	TestCharacterHealth::Set(*pBefore, 30);
+	Run.Tick();
+	assert(IsAt("phase2"));
+	Run.Tick();
+	// the phase writes the health of the same character: no respawn, so no fresh target either
+	assert(pBoss->GetCharacter() == pBefore);
+	assert(pBefore->Health() == 50 && pBoss->GetHealth() == 50);
+	assert(pBoss->GetMobInfo().HasBehaviorFlag(MOBFLAG_BEHAVIOR_POISONOUS));
+	assert(Run.TagHealth("boss") == 50);
+	Run.Tick();
+	assert(IsAt("phase2"));
+	Arena.KillTag(Run, "boss");
+	for(int i = 0; i < 5 && Run.IsRunning(); ++i)
+		Run.Tick();
+	assert(!Run.IsRunning() && Run.Completions() == PreviousCompletions + 1);
+	Clean();
+
+	// the same character is healed back to its own maximum
+	Load(nlohmann::json::parse(R"({"steps":[
+		{"id":"arena","components":[{"type":"spawn_mobs","tag":"boss","keep":"scenario","radius":64,
+			"position":{"x":2400,"y":900},"mobs":[{"bot_id":51,"count":1,"boss":true}]},
+			{"type":"mob_condition","tag":"boss","spawned":true,"pass_step_id":"wound"}]},
+		{"id":"wound","components":[{"type":"mob_condition","tag":"boss","hp_below_percent":50,"pass_step_id":"full"}]},
+		{"id":"full","components":[{"type":"mob_control","tag":"boss","hp_percent":100},
+			{"type":"wait","duration":100}]}]})"));
+	Run.Tick();
+	Arena.SpawnPending();
+	Run.Tick();
+	assert(IsAt("wound"));
+	CPlayerBot* pHealed = nullptr;
+	Run.ForEachTagged("boss", [&](CPlayerBot& Bot) { pHealed = &Bot; });
+	assert(pHealed && pHealed->GetCharacter());
+	CCharacter* pWounded = pHealed->GetCharacter();
+	TestCharacterHealth::Set(*pWounded, 12);
+	assert(Run.TagHealth("boss") == 12);
+	Run.Tick();
+	assert(IsAt("full"));
+	assert(pHealed->GetCharacter() == pWounded);
+	assert(pWounded->Health() == 100 && Run.TagHealth("boss") == 100);
+	Clean();
+
+	// a percent of a mob with another maximum stays a percent of its own, and may come from a variable
+	Load(nlohmann::json::parse(R"({"steps":[
+		{"id":"arena","components":[{"type":"spawn_mobs","tag":"big","keep":"scenario","radius":64,
+			"position":{"x":2400,"y":900},"mobs":[{"bot_id":51,"count":1}]},
+			{"type":"mob_condition","tag":"big","spawned":true,"pass_step_id":"quarter"}]},
+		{"id":"quarter","components":[{"type":"set_variable","variable":"wound","value":25},
+			{"type":"mob_control","tag":"big","hp_percent":"${wound}"},
+			{"type":"wait","duration":100}]}]})"));
+	Run.Tick();
+	Arena.SpawnPending();
+	CPlayerBot* pBig = nullptr;
+	Run.ForEachTagged("big", [&](CPlayerBot& Bot) { pBig = &Bot; });
+	assert(pBig && pBig->GetCharacter());
+	pBig->InitBasicStats(400, 0, 400, 0);
+	TestCharacterHealth::Set(*pBig->GetCharacter(), 400);
+	Run.Tick();
+	assert(IsAt("quarter"));
+	assert(pBig->GetCharacter()->Health() == 100 && Run.TagHealth("big") == 25);
+	Clean();
+
+	// 0 kills through the normal death, so the death triggers of the run still count it
+	Load(nlohmann::json::parse(R"({"triggers":[
+		{"event":"CharacterDeath","filter":{"tag":"doomed"},"do":{"variable":"killed","operation":"add","value":1}}],
+		"steps":[
+		{"id":"arena","components":[{"type":"spawn_mobs","tag":"doomed","keep":"scenario","radius":64,
+			"position":{"x":2400,"y":900},"mobs":[{"bot_id":52,"count":2}]},
+			{"type":"mob_condition","tag":"doomed","spawned":true,"pass_step_id":"die"}]},
+		{"id":"die","components":[{"type":"mob_control","tag":"doomed","hp_percent":0},
+			{"type":"mob_condition","tag":"doomed","all_dead":true,"pass_step_id":"gone"}]},
+		{"id":"gone","components":[{"type":"wait","duration":100}]}]})"));
+	Run.Tick();
+	Arena.SpawnPending();
+	Run.Tick();
+	Run.Tick();
+	assert(IsAt("gone"));
+	assert(Run.GetVariable("killed") == 2);
+	Clean();
+
+	// a group with no character yet keeps its health: `spawned` is the gate that waits for it
+	Load(nlohmann::json::parse(R"({"steps":[
+		{"id":"early","completion_logic":"all_of","components":[
+			{"type":"spawn_mobs","tag":"fresh","keep":"scenario","radius":64,"position":{"x":2400,"y":900},
+				"mobs":[{"bot_id":52,"count":1}]},
+			{"type":"mob_control","tag":"fresh","hp_percent":50},
+			{"type":"wait","duration":100}]}]})"));
+	Run.Tick();
+	// one-shot components run once, they do not adopt the characters that arrive later
+	Arena.SpawnPending();
+	Run.Tick();
+	auto vFresh = TaggedBots(Arena, Run, "fresh");
+	assert(vFresh.size() == 1 && vFresh[0]->GetCharacter());
+	assert(vFresh[0]->GetCharacter()->Health() == 100);
+	Clean();
+
+	// a percent is a percent: a literal outside 0..100 rejects the blueprint
+	Load(nlohmann::json::parse(R"({"steps":[{"id":"a","components":[
+		{"type":"mob_control","tag":"boss","hp_percent":150}]}]})"));
+	assert(!Run.IsRunning());
+	Load(nlohmann::json::parse(R"({"steps":[{"id":"a","components":[
+		{"type":"mob_control","tag":"boss","hp_percent":-5}]}]})"));
+	assert(!Run.IsRunning());
+}
+
 int main(int argc, const char** argv)
 {
-	assert(argc == 4);
+	assert(argc == 6);
 	log_set_global_logger_default();
 	{
 		struct TestExprContext final : IScenarioExprContext
@@ -788,6 +1087,8 @@ int main(int argc, const char** argv)
 	TestDynamics(argv[1]);
 	TestSpawnOrder(argv[2]);
 	TestMobPositions(argv[3]);
+	TestPinCounter(argv[4]);
+	TestMobHealth(argv[5]);
 	Instance::Data::g_pServer = nullptr;
 	{
 		CScenarioPlayerManager Manager(nullptr);

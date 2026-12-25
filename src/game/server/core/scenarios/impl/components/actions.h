@@ -706,10 +706,18 @@ private:
 	}
 };
 
+/**
+ * @brief Changes a tagged mob group in place: behavior, shield or the health it keeps.
+ *
+ * `hp_percent` (0..100, integer or expression) writes the health of every mob with a character
+ * to that share of its own maximum, so a boss phase neither respawns the mob nor resets the
+ * target it is chasing. `0` is a kill: it runs the normal death, so the death events fire.
+ */
 class ScenarioMobControl final : public StepComponent
 {
 	std::string m_Tag, m_Behavior;
 	std::optional<bool> m_Invulnerable;
+	std::optional<ScenarioNumberField> m_HealthPercent;
 	bool m_Despawn;
 
 public:
@@ -726,6 +734,12 @@ public:
 		m_Behavior = ScenarioMobSpawn::JoinStringValues(j.value("behavior", nlohmann::json::array()));
 		if(j.contains("invulnerable"))
 			m_Invulnerable = j.at("invulnerable").get<bool>();
+		if(j.contains("hp_percent"))
+		{
+			m_HealthPercent = ParseNumberField(j, "hp_percent", 100);
+			if(const auto* pFixed = std::get_if<int>(&*m_HealthPercent); pFixed && (*pFixed < 0 || *pFixed > 100))
+				throw std::invalid_argument("hp_percent must be between 0 and 100");
+		}
 	}
 
 private:
@@ -735,13 +749,19 @@ private:
 			Scenario()->DespawnTagged(m_Tag);
 		else
 		{
-			Scenario()->ForEachTagged(m_Tag, [this](CPlayerBot& Bot)
+			const int Percent = m_HealthPercent ? std::clamp(EvalNumberField(*m_HealthPercent), 0, 100) : 0;
+			Scenario()->ForEachTagged(m_Tag, [this, Percent](CPlayerBot& Bot)
 			{
 				auto& Info = Bot.GetMobInfo();
 				if(m_Invulnerable)
 					Info.m_Invulnerable = *m_Invulnerable;
 				if(!m_Behavior.empty())
 					Info.InitBehaviors(DBSet(m_Behavior));
+				if(m_HealthPercent)
+				{
+					if(auto* pChr = Bot.GetCharacter(); pChr && pChr->IsAlive())
+						pChr->SetHealthPercent(Percent);
+				}
 			});
 		}
 		Finish();
