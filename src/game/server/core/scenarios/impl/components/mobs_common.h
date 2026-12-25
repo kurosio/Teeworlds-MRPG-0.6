@@ -18,6 +18,9 @@ class ScenarioMobSpawn
 	std::vector<Mob> m_vMobs;
 	std::string m_Tag;
 	bool m_KeepScenario {};
+	// spawn_mobs.on_spawn: applied to every bot this spawn creates
+	std::optional<bool> m_OnSpawnInvulnerable;
+	std::string m_OnSpawnBehavior;
 	static inline std::atomic<int> ms_NextReservedMobID { -1 };
 
 public:
@@ -41,6 +44,25 @@ public:
 	}
 
 private:
+	//! A behaviour list is either one comma separated string or an array of strings.
+	static std::string ReadBehaviors(const nlohmann::json& JsonValue)
+	{
+		if(JsonValue.is_string())
+			return JsonValue.get<std::string>();
+		return JoinStringValues(JsonValue);
+	}
+
+	//! Where the mob appears: its own `position` wins, `offset` moves the step point, and
+	//! without either the mob uses the step position. Both are `{"x": .., "y": ..}` vectors.
+	static vec2 ResolveMobPosition(const nlohmann::json& Data, const vec2& StepPosition)
+	{
+		if(Data.contains("position"))
+			return Data.at("position").get<vec2>();
+		if(Data.contains("offset"))
+			return StepPosition + Data.at("offset").get<vec2>();
+		return StepPosition;
+	}
+
 	static void ApplyBehaviors(MobBotInfo& MobInfo, const nlohmann::json& MobsJson)
 	{
 		if(const auto Behavior = JoinStringValues(MobsJson.value("Behavior", nlohmann::json::array())); !Behavior.empty())
@@ -99,6 +121,17 @@ public:
 
 		const float ConfigActiveRadius = static_cast<float>(g_Config.m_SvMapDistanceActveBot);
 		const float ActiveRadius = j.value("activeradius", ConfigActiveRadius);
+		const vec2 StepPosition = j.value("position", vec2 {});
+
+		// a following mob_control cannot reach mobs that have no character yet, on_spawn can
+		const auto OnSpawnJson = j.value("on_spawn", nlohmann::json::object());
+		if(!OnSpawnJson.is_object())
+			throw std::invalid_argument("on_spawn must be an object");
+		if(OnSpawnJson.contains("invulnerable"))
+			m_OnSpawnInvulnerable = OnSpawnJson.at("invulnerable").get<bool>();
+		if(OnSpawnJson.contains("behavior"))
+			m_OnSpawnBehavior = ReadBehaviors(OnSpawnJson.at("behavior"));
+
 		const auto Mobs = j.value("mobs", nlohmann::json::array());
 		if(!Mobs.is_array())
 			throw std::invalid_argument("mobs must be an array");
@@ -112,7 +145,7 @@ public:
 			auto& Info = Entry.m_Info;
 			Info.m_BotID = Data.value("bot_id", (int)NOPE);
 			Info.m_Boss = Data.value("boss", false);
-			Info.m_Position = j.value("position", vec2 {});
+			Info.m_Position = ResolveMobPosition(Data, StepPosition);
 			Info.m_Radius = j.value("radius", 800.f);
 			Info.m_LimitMoving = true;
 			Info.m_ActiveRadius = ActiveRadius > 1.f ? ActiveRadius : ConfigActiveRadius;
@@ -156,6 +189,11 @@ public:
 				if(!pBot)
 					break;
 				pBot->InitBotMobInfo(Info);
+				// the character is created on a later tick and reads these fields from the info
+				if(m_OnSpawnInvulnerable)
+					pBot->GetMobInfo().m_Invulnerable = *m_OnSpawnInvulnerable;
+				if(!m_OnSpawnBehavior.empty())
+					pBot->GetMobInfo().InitBehaviors(DBSet(m_OnSpawnBehavior));
 				Scenario.AddTagged(m_Tag, *pBot, m_KeepScenario);
 				OnSpawn(*pBot);
 			}

@@ -1,0 +1,72 @@
+{
+  "steps": [
+    {
+      "id": "posts",
+      "components": [
+        {
+          "type": "spawn_mobs",
+          "tag": "posts",
+          "keep": "scenario",
+          "position": {
+            "x": 2400,
+            "y": 900
+          },
+          "mobs": [
+            {
+              "bot_id": 51,
+              "count": 1,
+              "boss": true,
+              "position": {
+                "x": 1200,
+                "y": 300
+              }
+            },
+            {
+              "bot_id": 52,
+              "count": 1,
+              "offset": {
+                "x": 250,
+                "y": -100
+              }
+            },
+            {
+              "bot_id": 52,
+              "count": 1,
+              "offset": {
+                "x": -250,
+                "y": 40
+              }
+            }
+          ]
+        },
+        {
+          "type": "mob_condition",
+          "tag": "posts",
+          "spawned": true,
+          "pass_step_id": "taken"
+        }
+      ]
+    },
+    {
+      "id": "taken",
+      "components": [
+        {
+          "type": "mob_condition",
+          "tag": "posts",
+          "all_dead": true,
+          "pass_step_id": "clear"
+        }
+      ]
+    },
+    {
+      "id": "clear",
+      "components": [
+        {
+          "type": "dungeon_complete",
+          "successful": true
+        }
+      ]
+    }
+  ],
+  "scenario_mode": "dungeon"
+}

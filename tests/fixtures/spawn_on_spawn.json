@@ -1,0 +1,87 @@
+{
+  "steps": [
+    {
+      "id": "ambush",
+      "components": [
+        {
+          "type": "spawn_mobs",
+          "tag": "guards",
+          "keep": "scenario",
+          "position": {
+            "x": 2400,
+            "y": 900
+          },
+          "on_spawn": {
+            "invulnerable": true,
+            "behavior": "sleepy"
+          },
+          "mobs": [
+            {
+              "bot_id": 51,
+              "count": 1,
+              "boss": true
+            },
+            {
+              "bot_id": 52,
+              "count": "1 + players"
+            }
+          ]
+        },
+        {
+          "type": "mob_condition",
+          "tag": "guards",
+          "spawned": true,
+          "pass_step_id": "shield_down"
+        }
+      ]
+    },
+    {
+      "id": "shield_down",
+      "timeout": 240,
+      "timeout_step_id": "too_long",
+      "completion_logic": "sequential",
+      "components": [
+        {
+          "type": "message",
+          "mode": "broadcast",
+          "text": "Стражи сошли с троп и закрылись щитом!"
+        },
+        {
+          "type": "mob_control",
+          "tag": "guards",
+          "invulnerable": false
+        },
+        {
+          "type": "mob_condition",
+          "tag": "guards",
+          "all_dead": true,
+          "pass_step_id": "clear"
+        }
+      ]
+    },
+    {
+      "id": "too_long",
+      "components": [
+        {
+          "type": "dungeon_complete",
+          "successful": false
+        }
+      ]
+    },
+    {
+      "id": "clear",
+      "components": [
+        {
+          "type": "message",
+          "mode": "chat",
+          "text": "Стражи легли."
+        },
+        {
+          "type": "dungeon_complete",
+          "successful": true
+        }
+      ]
+    }
+  ],
+  "scenario_mode": "dungeon"
+}

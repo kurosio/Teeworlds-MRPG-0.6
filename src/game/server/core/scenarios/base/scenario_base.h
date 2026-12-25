@@ -243,6 +243,10 @@ public:
 	//! Lowest health of the living mobs in percent: 0 once the spawned group is gone, 100 before
 	//! it ever spawned.
 	int TagHealth(std::string_view Tag) const;
+	//! Bots of the tag that have not produced a live character yet (still queued for spawn).
+	//! Unlike TagAlive it does not count a mob whose character already lived and died, only the
+	//! ones that never appeared; see `spawned` in mob_condition.
+	int TagPending(std::string_view Tag) const;
 	bool IsTagged(std::string_view Tag, const CPlayer& Player) const;
 	void DespawnTagged(std::string_view Tag);
 
