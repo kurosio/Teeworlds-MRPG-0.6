@@ -174,6 +174,8 @@ MACRO_CONFIG_INT(SvGoldLossOnDeath, sv_gold_loss_on_death, 5, 0, 100, CFGFLAG_SE
 MACRO_CONFIG_INT(SvArrestGoldOnDeath, sv_arrest_gold_on_death, 30, 0, 100, CFGFLAG_SERVER, "Percentage of gold confiscated upon death from kill list")
 MACRO_CONFIG_INT(SvBankCommissionRate, sv_bank_commission_rate, 5, 0, 100, CFGFLAG_SERVER, "Commission rate for bank transactions (in percentage)")
 
+MACRO_CONFIG_INT(SvEconomyLedger, sv_economy_ledger, 1, 0, 1, CFGFLAG_SERVER, "Record gold faucets and sinks into tw_economy_ledger (0 = off, used by the economy dashboard)")
+
 // -----------------------
 // Mini-events
 // -----------------------
