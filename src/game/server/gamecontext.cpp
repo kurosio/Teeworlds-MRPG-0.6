@@ -3,6 +3,7 @@
 #include "gamecontext.h"
 
 #include <game/server/core/balance/balance.h>
+#include <game/server/core/economy/economy.h>
 
 #include <engine/storage.h>
 #include <engine/map.h>
@@ -656,6 +657,7 @@ void CGS::OnInit(int WorldID)
 	m_pConsole = Kernel()->RequestInterface<IConsole>();
 	m_pStorage = Kernel()->RequestInterface<IStorageEngine>();
 	Balance::Init();
+	Economy::Init();
 
 	m_World.SetGameServer(this);
 	m_Events.SetGameServer(this);
