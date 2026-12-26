@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <mutex>
+#include <string_view>
 #include <utility>
 
 namespace
@@ -40,19 +41,19 @@ namespace
 		}
 	}
 
-	const nlohmann::json& Required(const nlohmann::json& Parent, const char* pKey, const std::string& Path)
+	const nlohmann::json& Required(const nlohmann::json& Parent, const char* pKey, std::string_view Path)
 	{
 		const auto It = Parent.find(pKey);
 		if(It == Parent.end())
-			Fail(Path + " is required");
+			Fail(std::string(Path) + " is required");
 		return *It;
 	}
 
-	const nlohmann::json& Object(const nlohmann::json& Parent, const char* pKey, const std::string& Path)
+	const nlohmann::json& Object(const nlohmann::json& Parent, const char* pKey, std::string_view Path)
 	{
 		const nlohmann::json& Value = Required(Parent, pKey, Path);
 		if(!Value.is_object())
-			Fail(Path + " must be an object");
+			Fail(std::string(Path) + " must be an object");
 		return Value;
 	}
 
