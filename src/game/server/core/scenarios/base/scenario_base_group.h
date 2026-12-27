@@ -26,7 +26,7 @@ public:
 
 	bool HasPlayer(CPlayer* pPlayer) const;
 	void ForEachClientID(const std::function<void(int)>& Func) const override;
-	bool IsParticipant(int ClientID) const override { return m_vParticipantIDs.contains(ClientID); }
+	bool IsParticipant(int ClientID) const override { return m_vParticipantIDs.contains(ClientID) && !IsDetached(ClientID); }
 	bool IsGroupScenario() const override { return true; }
 
 	virtual bool AddParticipant(int ClientID);

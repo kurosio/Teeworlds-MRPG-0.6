@@ -78,6 +78,8 @@ bool CCharacter::Spawn(CPlayer* pPlayer, vec2 Pos)
 	m_ScenarioIncomingDamageDisabled = false;
 	m_ScenarioOutgoingDamageDisabled = false;
 	m_ScenarioFireDisabled = false;
+	m_ScenarioMovementDisabled = false;
+	m_CinematicOwners.clear();
 	m_WaterAir = GetMaxWaterAir();
 
 	m_Pos = Pos;
@@ -241,7 +243,7 @@ void CCharacter::SetAttackSpeedReloadTimer(int Weapon, float WeaponDelayFactor)
 
 void CCharacter::FireWeapon()
 {
-	if(m_ScenarioFireDisabled || m_ReloadTimer != 0)
+	if(IsCinematic() || m_ScenarioFireDisabled || m_ReloadTimer != 0)
 		return;
 
 	DoWeaponSwitch();
@@ -402,7 +404,8 @@ bool CCharacter::FireRifle(vec2 Direction, vec2 ProjStartPos, int TotalWeaponDam
 
 void CCharacter::HandleWeapons()
 {
-	HandleNinja();
+	if(!IsCinematic())
+		HandleNinja();
 
 	if(m_ReloadTimer)
 	{
@@ -1022,6 +1025,8 @@ void CCharacter::HandleWater(CTuningParams* pTuningParams)
 void CCharacter::Die(int Killer, int Weapon)
 {
 	m_Alive = false;
+	m_CinematicOwners.clear();
+	SetScenarioMovementDisabled(m_ScenarioMovementDisabled);
 	CEntityGravityGun::Stop(this);
 
 	// send the kill message
@@ -1139,6 +1144,11 @@ CPlayer* CCharacter::GetLastPlayerAttacker(int Timeout) const
 
 bool CCharacter::TakeDamage(vec2 Force, int Damage, int FromCID, int Weapon, int ForceFlag)
 {
+	auto* pFrom = GS()->GetPlayer(FromCID);
+	auto* pAttacker = pFrom ? pFrom->GetCharacter() : nullptr;
+	if(IsCinematic() || (pAttacker && pAttacker->IsCinematic()))
+		return false;
+
 	// apply force
 	bool CanApplyForce = true;
 	if(
@@ -1161,8 +1171,6 @@ bool CCharacter::TakeDamage(vec2 Force, int Damage, int FromCID, int Weapon, int
 	if(m_ScenarioIncomingDamageDisabled || !IsAllowedPVP(FromCID))
 		return false;
 
-	auto* pFrom = GS()->GetPlayer(FromCID);
-	auto* pAttacker = pFrom ? pFrom->GetCharacter() : nullptr;
 	if(pAttacker && pAttacker->m_ScenarioOutgoingDamageDisabled)
 		return false;
 
@@ -1656,8 +1664,31 @@ void CCharacter::HandleTuning()
 	HandleIndependentTuning();
 }
 
+void CCharacter::PushCinematic(const void* pOwner)
+{
+	++m_CinematicOwners[pOwner];
+	SetScenarioMovementDisabled(m_ScenarioMovementDisabled);
+	ResetInput();
+	CEntityGravityGun::Stop(this);
+}
+
+void CCharacter::PopCinematic(const void* pOwner)
+{
+	const auto It = m_CinematicOwners.find(pOwner);
+	if(It != m_CinematicOwners.end() && --It->second == 0)
+		ClearCinematic(pOwner);
+}
+
+void CCharacter::ClearCinematic(const void* pOwner)
+{
+	if(m_CinematicOwners.erase(pOwner))
+		SetScenarioMovementDisabled(m_ScenarioMovementDisabled);
+}
+
 void CCharacter::SetScenarioMovementDisabled(bool MovementDisabled)
 {
+	m_ScenarioMovementDisabled = MovementDisabled;
+	MovementDisabled = MovementDisabled || IsCinematic();
 	if(MovementDisabled)
 	{
 		m_Core.m_Vel = {};

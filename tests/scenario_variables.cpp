@@ -92,7 +92,8 @@ public:
 	bool m_MapClients {};
 	CWorldDetail* GetWorldDetail(int) override { return &m_World; }
 	bool ClientIngame(int ClientID) const override { return m_MapClients && (ClientID == 0 || ClientID >= MAX_PLAYERS); }
-	void Advance(int Seconds) { m_CurrentGameTick += Seconds * TickSpeed(); }
+	void Advance(int Seconds) { AdvanceTicks(Seconds * TickSpeed()); }
+	void AdvanceTicks(int Ticks) { m_CurrentGameTick += Ticks; }
 	int GetClientWorldID(int ClientID) const override { return ClientID == 9 ? 1 : 0; }
 	IGameServer* m_pGameServer {};
 	IGameServer* GameServerPlayer(int) const override { return m_pGameServer; }
@@ -1068,6 +1069,61 @@ static void TestMobHealth(const char* pBlueprint)
 	assert(!Run.IsRunning());
 }
 
+static void TestCutsceneTiming()
+{
+	TestArena Arena;
+	Arena.m_Game.OnClientConnected(0);
+	auto* pPlayer = Arena.m_Game.GetPlayer(0);
+	auto* pCharacter = new(0) CCharacter(&Arena.m_Game.m_World);
+	pCharacter->Spawn(pPlayer, vec2(16, 16));
+	TestPlayerCharacter::Attach(*pPlayer, pCharacter);
+	TestScenario Run(SCENEKIND_UNIVERSAL);
+	Run.Bind(&Arena.m_Game, 74);
+	Run.SetParticipants(1);
+	Run.SetParticipantActive(0, true);
+	Run.SetBlueprint(nlohmann::json::parse(R"({
+		"groups": [{"id":"intro","steps":["intro"],"skippable":true,"skip_after":1.5,"skip_to":"after"}],
+		"steps": [
+			{"id":"intro","delay_s":3,"components":[
+				{"type":"cinematic","on":true},
+				{"type":"cinematic","on":true},
+				{"type":"set_variable","variable":"beat","value":1},
+				{"type":"cinematic","on":false,"at":1.5},
+				{"type":"set_variable","variable":"beat","value":2,"at":1.5},
+				{"type":"set_variable","variable":"beat","value":3,"at":3}
+			]},
+			{"id":"after","components":[{"type":"set_variable","variable":"after","value":1}]}
+		]
+	})"));
+	pCharacter->SetScenarioMovementDisabled(true);
+	Run.Start();
+	assert(pCharacter->IsCinematic() && Run.GetVariable("beat") == 1);
+	assert(Run.HandleCutsceneCommand(0, true));
+	assert(Run.GetCurrentStep()->GetID() == "intro");
+
+	const int Half = Arena.m_pServer->TickSpeed() * 3 / 2;
+	Arena.m_pServer->AdvanceTicks(Half - 1);
+	Run.Tick();
+	assert(Run.GetVariable("beat") == 1);
+	Arena.m_pServer->AdvanceTicks(1);
+	Run.Tick();
+	assert(Run.GetVariable("beat") == 2 && pCharacter->IsCinematic());
+	assert(Run.HandleCutsceneCommand(0, true));
+	assert(Run.GetCurrentStep()->GetID() == "after" && Run.GetVariable("after") == 1);
+	assert(!pCharacter->IsCinematic() && pCharacter->IsScenarioMovementDisabled());
+	Run.Stop();
+
+	Run.Start();
+	Arena.m_pServer->AdvanceTicks(Half);
+	Run.Tick();
+	assert(Run.GetVariable("beat") == 2);
+	Arena.m_pServer->AdvanceTicks(Half);
+	Run.Tick();
+	assert(Run.GetVariable("beat") == 3 && Run.GetVariable("after") == 1 && !pCharacter->IsCinematic());
+	Run.Stop();
+	Arena.m_Game.DestroyPlayer(0);
+}
+
 int main(int argc, const char** argv)
 {
 	assert(argc == 6);
@@ -1089,6 +1145,7 @@ int main(int argc, const char** argv)
 	TestMobPositions(argv[3]);
 	TestPinCounter(argv[4]);
 	TestMobHealth(argv[5]);
+	TestCutsceneTiming();
 	Instance::Data::g_pServer = nullptr;
 	{
 		CScenarioPlayerManager Manager(nullptr);

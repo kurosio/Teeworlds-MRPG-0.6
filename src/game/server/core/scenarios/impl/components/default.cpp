@@ -16,6 +16,8 @@ template struct ComponentRegistrar<ScenarioEmoteComponent>;
 template struct ComponentRegistrar<ScenarioFollowCameraComponent>;
 template struct ComponentRegistrar<ScenarioTeleportComponent>;
 template struct ComponentRegistrar<ScenarioCharacterRestrictionsComponent>;
+template struct ComponentRegistrar<ScenarioCinematicComponent>;
+template struct ComponentRegistrar<ScenarioSoundComponent>;
 template struct ComponentRegistrar<ScenarioRestoreResourcesComponent>;
 template struct ComponentRegistrar<ScenarioQuestActionComponent>;
 template struct ComponentRegistrar<ScenarioDoorComponent>;

@@ -35,6 +35,78 @@
 // -------------------------------------------------------
 
 //! Draw once on entry, so messages, timers and routes can reuse the same result.
+class ScenarioCinematicComponent final : public StepComponent
+{
+	bool m_On;
+
+public:
+	static constexpr std::string_view Name = "cinematic";
+	explicit ScenarioCinematicComponent(const nlohmann::json& j) : m_On(j.value("on", true))
+	{
+		InitCommonFields(j);
+	}
+
+private:
+	void OnStartImpl() override
+	{
+		Scenario()->SetCinematic(m_On);
+		Finish();
+	}
+};
+
+class ScenarioSoundComponent final : public StepComponent
+{
+	int m_SoundID {};
+	bool m_Global {};
+	std::optional<vec2> m_Position;
+
+public:
+	static constexpr std::string_view Name = "sound";
+	explicit ScenarioSoundComponent(const nlohmann::json& j)
+	{
+		InitCommonFields(j);
+		const auto ID = j.at("id").get<std::string>();
+		const auto Mode = j.value("mode", "player");
+		const auto It = std::ranges::find(g_apSpecialSoundNames, ID);
+		if(It == std::end(g_apSpecialSoundNames) || (Mode != "player" && Mode != "global"))
+			throw std::invalid_argument("invalid sound id or mode");
+		m_SoundID = SOUND_FIRST_CUSTOM + (It - std::begin(g_apSpecialSoundNames));
+		m_Global = Mode == "global";
+		if(j.contains("position"))
+		{
+			const auto& Position = j.at("position");
+			m_Position = vec2(Position.at("x").get<float>(), Position.at("y").get<float>());
+			if(!std::isfinite(m_Position->x) || !std::isfinite(m_Position->y))
+				throw std::invalid_argument("invalid sound position");
+		}
+	}
+
+private:
+	void OnStartImpl() override
+	{
+		if(Scenario()->ClaimSound(this))
+		{
+			if(m_Global && m_Position)
+				GS()->CreateSound(*m_Position, m_SoundID);
+			else if(m_Global)
+			{
+				std::optional<vec2> Position;
+				Scenario()->ForEachClientID([&](int ClientID)
+				{
+					if(!Position)
+						if(const auto* pCharacter = GS()->GetPlayerChar(ClientID))
+							Position = pCharacter->GetPos();
+				});
+				if(Position)
+					GS()->CreateSound(*Position, m_SoundID);
+			}
+			else
+				Scenario()->ForEachClientID([this](int ClientID) { GS()->CreatePlayerSound(ClientID, m_SoundID); });
+		}
+		Finish();
+	}
+};
+
 class ScenarioRandomVariable final : public StepComponent
 {
 	std::string m_Name;
@@ -104,9 +176,10 @@ class ScenarioMessageComponent final : public PlayerAwareComponent
 {
 	std::string m_Broadcast {};
 	std::string m_Chat {};
+	std::string m_ActorTag;
 
 public:
-	explicit ScenarioMessageComponent(const nlohmann::json& j)
+	explicit ScenarioMessageComponent(const nlohmann::json& j) : m_ActorTag(j.value("actor_tag", ""))
 	{
 		InitCommonFields(j);
 		const auto Mode = j.value("mode", "");
@@ -125,8 +198,14 @@ private:
 	void OnStartImpl() override
 	{
 		const int Time = std::max(GetExecutionTimeTick(), Server()->TickSpeed());
-		const auto Chat = Scenario()->ExpandVariables(m_Chat);
-		const auto Broadcast = Scenario()->ExpandVariables(m_Broadcast);
+		std::string Prefix;
+		if(!m_ActorTag.empty())
+		{
+			if(const auto* pActor = Scenario()->FindActor(m_ActorTag))
+				Prefix = std::string(Server()->ClientName(pActor->GetCID())) + ": ";
+		}
+		const auto Chat = Prefix + Scenario()->ExpandVariables(m_Chat);
+		const auto Broadcast = Prefix + Scenario()->ExpandVariables(m_Broadcast);
 		ForEachScenarioPlayer([this, Time, &Chat, &Broadcast](CPlayer* pPlayer)
 		{
 			if(!m_Chat.empty())
@@ -624,22 +703,6 @@ protected:
 	//! Legacy names complete the scenario silently (no sound, no rewards).
 	bool m_CompletionEffects { true };
 
-private:
-	void GiveRewards(CPlayer* pPlayer) const
-	{
-		for(const auto& Reward : Scenario()->GetCompletionRewards())
-		{
-			if(!CItemDescription::Data().contains(Reward.m_ItemID))
-				continue;
-			auto* pItem = pPlayer->GetItem(Reward.m_ItemID);
-			if(!pItem || random_float(100.0f) > Reward.m_Chance)
-				continue;
-
-			pItem->Add(Reward.m_Value, 0, 0, 0, false);
-			GS()->Chat(pPlayer->GetCID(), "Scenario reward: {} x{}.", pItem->Info()->GetName(), Reward.m_Value);
-		}
-	}
-
 public:
 	explicit ScenarioCompleteComponent(const nlohmann::json& j)
 	{
@@ -661,7 +724,7 @@ private:
 				GS()->CreatePlayerSound(pPlayer->GetCID(), SoundId);
 
 				if(m_Successful)
-					GiveRewards(pPlayer);
+					Scenario()->GrantCompletionRewards(pPlayer);
 			});
 		}
 

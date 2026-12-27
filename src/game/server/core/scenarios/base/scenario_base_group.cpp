@@ -18,19 +18,20 @@ void GroupScenarioBase::ForEachClientID(const std::function<void(int)>& Func) co
 	for(auto It = m_vParticipantIDs.begin(); It != m_vParticipantIDs.end();)
 	{
 		const int ClientID = *It;
-		Func(ClientID);
+		if(!IsDetached(ClientID))
+			Func(ClientID);
 		It = m_vParticipantIDs.upper_bound(ClientID);
 	}
 }
 
 bool GroupScenarioBase::OnPauseConditions()
 {
-	return std::ranges::all_of(m_vParticipantIDs, [this](int id) { return !GS()->GetPlayerChar(id); });
+	return std::ranges::all_of(m_vParticipantIDs, [this](int id) { return IsDetached(id) || !GS()->GetPlayerChar(id); });
 }
 
 bool GroupScenarioBase::OnStopConditions()
 {
-	return m_vParticipantIDs.empty();
+	return std::ranges::all_of(m_vParticipantIDs, [this](int ID) { return IsDetached(ID); });
 }
 
 void GroupScenarioBase::OnScenarioEnd()
@@ -49,6 +50,8 @@ bool GroupScenarioBase::AddParticipant(int ClientID)
 }
 bool GroupScenarioBase::RemoveParticipant(int ClientID)
 {
+	ClearCinematic(ClientID);
+	ForgetDetachedClient(ClientID);
 	return m_vParticipantIDs.erase(ClientID) != 0;
 }
 

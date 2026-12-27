@@ -1,6 +1,63 @@
 #include "component.h"
 
 #include <scenarios/base/scenario_base.h>
+#include <game/server/gamecontext.h>
+
+#include <cmath>
+#include <limits>
+
+double ParseScenarioSeconds(const nlohmann::json& j, const char* pKey, double Default)
+{
+	const auto It = j.find(pKey);
+	if(It == j.end())
+		return Default;
+	const double Seconds = It->is_number() ? It->get<double>() : -1;
+	if(!std::isfinite(Seconds) || Seconds < 0 || Seconds > 86400)
+		throw std::invalid_argument(pKey);
+	return Seconds;
+}
+
+int ScenarioSecondsToTicks(double Seconds, int TickSpeed)
+{
+	return static_cast<int>(std::min(std::round(Seconds * TickSpeed), double(std::numeric_limits<int>::max())));
+}
+
+void StepComponent::OnStart()
+{
+	const auto* pServer = Server();
+	const int TickSpeed = pServer ? pServer->TickSpeed() : 0;
+	m_StartAt = Scenario()->CurrentStepStartTick() + ScenarioSecondsToTicks(m_AtSeconds, TickSpeed);
+	m_StartPending = pServer && m_AtSeconds > 0 && pServer->Tick() < m_StartAt;
+	m_ExecutionTimeTick = m_pVariables && !m_pVariables->m_Time.empty() ? VariableTime() :
+		m_StartExecutionTimeTick + ScenarioSecondsToTicks(m_ExecutionSeconds, TickSpeed);
+	m_NextStepId = m_ConfiguredNextStepId;
+	m_ImmediateBranch = false;
+	m_Finished = false;
+	if(!m_StartPending)
+		OnStartImpl();
+}
+
+void StepComponent::OnActive()
+{
+	if(m_StartPending)
+	{
+		if(Server()->Tick() < m_StartAt)
+			return;
+		m_StartPending = false;
+		OnStartImpl();
+		return;
+	}
+	if(m_ExecutionTimeTick > 0)
+		m_ExecutionTimeTick--;
+	if(!m_Finished)
+		OnActiveImpl();
+}
+
+void StepComponent::OnEnd()
+{
+	if(!m_StartPending)
+		OnEndImpl();
+}
 
 ScenarioBase* StepComponent::Scenario() const
 {
