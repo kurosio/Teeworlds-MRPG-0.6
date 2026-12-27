@@ -466,6 +466,12 @@ def gen_server_content_header():
 		print("};")
 		print("")
 
+		print("inline constexpr const char* g_apSpecialSoundNames[SOUND_CUSTOM_COUNT] = {")
+		for e in entries:
+			print(f'\t"{e.enum}",')
+		print("};")
+		print("")
+
 		# Constant <ALIAS>_INTERVAL (in ticks)
 		for e in entries:
 			print(f"inline constexpr int {e.enum}_INTERVAL = {e.interval_ticks};")

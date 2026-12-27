@@ -62,6 +62,7 @@ public:
 		return scenarioID;
 	}
 
+	bool HandleCutsceneCommand(int ClientID, bool Skip);
 	void UpdateClientScenarios(int ClientID);
 	void Stop(int ClientID, int ScenarioID) { RemoveScenarioInternal(ClientID, ScenarioID); }
 	void StopAll(int ClientID);

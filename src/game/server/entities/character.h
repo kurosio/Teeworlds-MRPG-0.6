@@ -2,6 +2,8 @@
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #ifndef GAME_SERVER_ENTITIES_CHARACTER_H
 #define GAME_SERVER_ENTITIES_CHARACTER_H
+#include <map>
+
 #include <game/server/entity.h>
 
 #include <tools/tiles_handler.h>
@@ -119,6 +121,8 @@ public:
 
 	int m_TuneZoneOverride {};
 	int m_MoveRestrictions {};
+	std::map<const void*, unsigned> m_CinematicOwners;
+	bool m_ScenarioMovementDisabled {};
 	vec2 m_RespawnedPos{};
 	vec2 m_PrevPos {};
 
@@ -146,6 +150,7 @@ public:
 	void ApplyMoveRestrictions();
 	//! Soft freeze: blocks input/control/jump/hook but keeps gravity, so the
 	//! character falls to the ground instead of hanging in the air.
+	bool IsScenarioMovementDisabled() const { return m_ScenarioMovementDisabled; }
 	void SetScenarioMovementDisabled(bool MovementDisabled);
 	//! Holds the character exactly at Pos: entity, core and previous positions, no velocity.
 	//! Asserts the hard (pinned) freeze; use SetScenarioPositionPinned to release it.
@@ -153,6 +158,10 @@ public:
 	//! Hard freeze for mobs casting a skill: pins the character at Pos in the air
 	//! (gravity suspended) and blocks movement; releases the pin when Pinned is false.
 	void SetScenarioPositionPinned(bool Pinned, vec2 Pos);
+	bool IsCinematic() const { return !m_CinematicOwners.empty(); }
+	void PushCinematic(const void* pOwner);
+	void PopCinematic(const void* pOwner);
+	void ClearCinematic(const void* pOwner);
 	void SetScenarioRestrictions(bool MovementDisabled, bool IncomingDamageDisabled, bool OutgoingDamageDisabled, bool FireDisabled = false);
 	void SetAttackSpeedReloadTimer(int Weapon, float WeaponDelayFactor = 1.0f);
 

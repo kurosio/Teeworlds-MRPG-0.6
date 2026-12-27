@@ -15,6 +15,8 @@
 using ScenarioNumberField = std::variant<int, CScenarioExpr>;
 
 ScenarioNumberField ParseScenarioNumberField(const nlohmann::json& j, const char* pKey, int Default, bool AllowEventValue = false, bool AllowMobAttackDamage = false);
+double ParseScenarioSeconds(const nlohmann::json& j, const char* pKey, double Default = 0);
+int ScenarioSecondsToTicks(double Seconds, int TickSpeed);
 int EvalScenarioNumberField(const ScenarioNumberField& Field, IScenarioExprContext& Context);
 
 class ScenarioBase;
@@ -152,6 +154,10 @@ class StepComponent : public IStepComponent
 {
 	//! The optional `execution_time`: the component keeps its step open at least this many ticks.
 	int m_StartExecutionTimeTick {};
+	double m_ExecutionSeconds {};
+	double m_AtSeconds {};
+	int64_t m_StartAt {};
+	bool m_StartPending {};
 	std::optional<StepId> m_ConfiguredNextStepId {};
 	struct VariableOptions
 	{
@@ -217,6 +223,10 @@ protected:
 		if(j.contains("route_variable") || j.contains("execution_time_variable"))
 			InitVariables(j);
 		m_StartExecutionTimeTick = j.value("execution_time", 0);
+		m_AtSeconds = ParseScenarioSeconds(j, "at");
+		m_ExecutionSeconds = ParseScenarioSeconds(j, "execution_time_s");
+		if(j.contains("execution_time_s") && (j.contains("execution_time") || j.contains("execution_time_variable")))
+			throw std::invalid_argument("execution_time_s conflicts with tick timing");
 
 		m_ExecutionTimeTick = m_StartExecutionTimeTick;
 
@@ -232,40 +242,16 @@ public:
 
 	void AttachTo(ScenarioBase* pScenario) override { m_pScenario = pScenario; }
 
-	void OnStart() final
-	{
-		m_ExecutionTimeTick = m_pVariables && !m_pVariables->m_Time.empty() ? VariableTime() : m_StartExecutionTimeTick;
-		m_NextStepId = m_ConfiguredNextStepId;
-		m_ImmediateBranch = false;
-		m_Finished = false;
-		OnStartImpl();
-	}
-
-	void OnActive() final
-	{
-		if(m_ExecutionTimeTick > 0)
-			m_ExecutionTimeTick--;
-
-		// The work of a component happens once: a component that finished keeps the step open
-		// for the rest of `execution_time`, but it must not run its active phase again (a
-		// completion would fire twice, a message would be sent twice).
-		if(m_Finished)
-			return;
-
-		OnActiveImpl();
-	}
-
-	void OnEnd() final
-	{
-		OnEndImpl();
-	}
+	void OnStart() final;
+	void OnActive() final;
+	void OnEnd() final;
 
 	//! Ticks left before the active phase starts (`execution_time`, 0 = no delay).
 	int GetExecutionTimeTick() const noexcept { return m_ExecutionTimeTick; }
 
 	bool IsFinished() const noexcept override
 	{
-		return m_ExecutionTimeTick <= 0 && m_Finished;
+		return !m_StartPending && m_ExecutionTimeTick <= 0 && m_Finished;
 	}
 
 	std::optional<StepId> GetNextStepId() const override;

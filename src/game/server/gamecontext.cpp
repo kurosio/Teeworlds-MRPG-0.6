@@ -898,6 +898,23 @@ void CGS::OnMessage(int MsgID, CUnpacker* pUnpacker, int ClientID)
 			if(!str_utf8_check(pMsg->m_pMessage))
 				return;
 
+			const std::string_view Message = pMsg->m_pMessage;
+			if(Message == "/skip" || Message == "/scene_interact")
+			{
+				const bool Skip = Message == "/skip";
+				const auto TryScene = [&](ScenarioBase* pScene)
+				{
+					return pScene && pScene->HandleCutsceneCommand(ClientID, Skip);
+				};
+				if(!ScenarioPlayerManager()->HandleCutsceneCommand(ClientID, Skip) &&
+					!TryScene(ScenarioGroupManager()->GetActiveScenarioByPlayer(ClientID).get()) &&
+					!TryScene(ScenarioWorldManager()->GetActiveScenarioByPlayer(ClientID).get()))
+					Chat(ClientID, "No available cutscene action.");
+				return;
+			}
+			if(Message.starts_with('/') && pPlayer->GetCharacter() && pPlayer->GetCharacter()->IsCinematic())
+				return;
+
 			// is apply field edit
 			if(pPlayer->m_pMotdMenu && pPlayer->m_pMotdMenu->ApplyFieldEdit(pMsg->m_pMessage))
 				return;
