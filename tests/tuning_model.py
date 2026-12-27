@@ -1,5 +1,6 @@
 """Run the server's standalone evaluator against the real generated seed."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -22,6 +23,28 @@ class Tuning(unittest.TestCase):
         self.assertEqual(len(self.settings), 53)
         self.assertEqual(sum(row[0] for row in rows), 20)
         self.assertEqual(self.settings['mobs.mode'], 'off')
+
+    @unittest.skipUnless(os.getenv('EDITOR_MODEL'), 'optional Editor Studio comparison')
+    def test_editor_preview(self):
+        php = """require $argv[1];
+            $input = json_decode(stream_get_contents(STDIN), true, 16, JSON_THROW_ON_ERROR);
+            echo json_encode(tuning_simulate($input['settings'], $input['request']), JSON_THROW_ON_ERROR);"""
+        for request in [{}, dict(level=17, profile='boss', party=3, scale=135, tier=3, depth=4)]:
+            with self.subTest(request=request):
+                expected = simulate(self.settings, **request)
+                output = subprocess.run(['php', '-r', php, os.environ['EDITOR_MODEL']],
+                                        input=json.dumps(dict(settings=self.settings, request=request)),
+                                        text=True, capture_output=True, timeout=5, check=True)
+                actual = json.loads(output.stdout)
+                self.assertEqual(len(expected), len(actual))
+                for i, (row, preview) in enumerate(zip(expected, actual)):
+                    self.assertEqual(row.keys(), preview.keys())
+                    for key, value in row.items():
+                        if isinstance(value, float):
+                            self.assertAlmostEqual(value, preview[key], delta=1e-10 * max(1, abs(value)),
+                                                   msg=f'cell {i}: {key}')
+                        else:
+                            self.assertEqual(value, preview[key], f'cell {i}: {key}')
 
     def test_reference(self):
         cells = simulate(self.settings, level=60, context='dungeon')

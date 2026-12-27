@@ -102,8 +102,24 @@ int Legacy(std::string_view Name, int Default)
 	return Default;
 }
 
+std::string ActiveDigest()
+{
+	std::shared_lock Guard(Lock);
+	if(Current.Source.empty())
+		return {};
+	char aHash[SHA256_MAXSTRSIZE];
+	sha256_str(sha256(Current.Source.data(), Current.Source.size()), aHash, sizeof(aHash));
+	return aHash;
+}
+
 void Dump(IConsole *pConsole, const std::string &Filter)
 {
+	if(Filter == "hash")
+	{
+		const auto Hash = ActiveDigest();
+		pConsole->Print(IConsole::OUTPUT_LEVEL_STANDARD, "tuning", Hash.empty() ? "No database settings loaded" : Hash.c_str());
+		return;
+	}
 	std::shared_lock Guard(Lock);
 	for(const auto &Rule : Catalog)
 	{
@@ -237,22 +253,16 @@ static void Fingerprint(IConsole::IResult *, void *pData)
 	auto *pConsole = static_cast<IConsole *>(pData);
 	try
 	{
-		std::string Source;
-		{
-			std::shared_lock Guard(Lock);
-			Source = Current.Source;
-		}
-		if(Source.empty())
+		const auto Hash = ActiveDigest();
+		if(Hash.empty())
 			throw std::runtime_error("Run tuning_reload first");
-		char aHash[SHA256_MAXSTRSIZE];
-		sha256_str(sha256(Source.data(), Source.size()), aHash, sizeof(aHash));
 		const auto Cells = MobScaling::Simulate(Number, Curve, Json::object());
 		const auto Payload = Cells.dump();
 		if(Payload.size() > 2097152 || Cells.size() != 432)
 			throw std::runtime_error("Invalid fingerprint size");
 		auto Saved = Db::Query(Db::EKind::Remote,
 			"INSERT INTO tw_balance_fingerprint (Digest,Payload) VALUES (?,?)",
-			Db::Bind(std::string(aHash), Payload)).Result(5000);
+			Db::Bind(Hash, Payload)).Result(5000);
 		if(!Saved.Ok())
 			throw std::runtime_error(Saved.Error().ToString());
 		auto Pruned = Db::Query(Db::EKind::Remote,
@@ -260,7 +270,7 @@ static void Fingerprint(IConsole::IResult *, void *pData)
 			"(SELECT ID AS oldest FROM tw_balance_fingerprint ORDER BY ID DESC LIMIT 1 OFFSET 2) AS keep_three)").Result(5000);
 		if(!Pruned.Ok())
 			throw std::runtime_error(Pruned.Error().ToString());
-		pConsole->Print(IConsole::OUTPUT_LEVEL_STANDARD, "balance_fingerprint", aHash);
+		pConsole->Print(IConsole::OUTPUT_LEVEL_STANDARD, "balance_fingerprint", Hash.c_str());
 	}
 	catch(const std::exception &Ex)
 	{
@@ -409,11 +419,12 @@ void Register(IConsole *pConsole)
 	pConsole->Register("content_dump", "s[type] r[ids]", CFGFLAG_SERVER | CFGFLAG_STORE, ContentDump, pConsole, "Inspect up to 50 records");
 	pConsole->Register("tuning_dump", "?s[filter]", CFGFLAG_SERVER | CFGFLAG_STORE, [](IConsole::IResult *pResult, void *pData) {
 		Dump(static_cast<IConsole *>(pData), pResult->GetStringOr(0, ""));
-	}, pConsole, "Show tuning values");
+	}, pConsole, "Show tuning values or active hash");
 	pConsole->Register("tuning_reload", "", CFGFLAG_SERVER | CFGFLAG_STORE, [](IConsole::IResult *, void *pData) {
 		std::string Error;
 		const bool Ok = Reload(Error);
-		static_cast<IConsole *>(pData)->Print(IConsole::OUTPUT_LEVEL_STANDARD, "tuning", Ok ? "Reloaded" : Error.c_str());
+		const auto Message = Ok ? "Reloaded " + ActiveDigest() : "Reload failed, settings unchanged: " + Error;
+		static_cast<IConsole *>(pData)->Print(IConsole::OUTPUT_LEVEL_STANDARD, "tuning", Message.c_str());
 	}, pConsole, "Validate and reload tuning");
 }
 }

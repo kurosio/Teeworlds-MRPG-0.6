@@ -626,54 +626,9 @@ EOF2
     fi
 }
 
-install_balance_service() {
-    local unit=mrpg-balance.service dir=/usr/local/lib/mrpg-balance mode="${1:-optional}"
-    if [[ ! -x "$BUILD_DIR/mrpg-balance" || ! -x /usr/bin/python3 || ! -r "$PROJECT_DIR/tools/balance_http.py" ]]; then
-        warn "Balance needs $BUILD_DIR/mrpg-balance, $PROJECT_DIR/tools/balance_http.py and /usr/bin/python3."
-        [[ "$mode" != required ]] || return 1
-        return 0
-    fi
-    run_sudo install -d -m 0755 "$dir"
-    run_sudo install -m 0755 "$BUILD_DIR/mrpg-balance" "$dir/mrpg-balance"
-    run_sudo install -m 0644 "$PROJECT_DIR/tools/balance_http.py" "$dir/balance_http.py"
-    write_unit_file "/etc/systemd/system/$unit" <<EOF2
-[Unit]
-Description=MRPG balance model on the Docker bridge
-After=docker.service network.target
-
-[Service]
-ExecStart=/usr/bin/python3 -I $dir/balance_http.py
-Restart=on-failure
-RestartSec=10
-DynamicUser=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
-PrivateDevices=yes
-NoNewPrivileges=yes
-RestrictAddressFamilies=AF_INET
-SystemCallFilter=~connect
-CapabilityBoundingSet=
-TasksMax=32
-MemoryMax=192M
-
-[Install]
-WantedBy=multi-user.target
-EOF2
-    run_sudo systemctl daemon-reload
-    run_sudo systemctl enable "$unit"
-    if ! run_sudo systemctl restart "$unit"; then
-        warn "Balance HTTP service failed to start. Check journalctl -u $unit."
-        [[ "$mode" != required ]] || return 1
-        return 0
-    fi
-    log "Restarted $unit. Check model access from Editor Studio with tools.sh doctor."
-}
-
 install_or_reinstall_services() {
     print_header "INSTALL OR REINSTALL SERVICES"
     bootstrap_runtime
-    install_balance_service
     recreate_server_service_unit
     recreate_replication_guard_unit
     recreate_relay_service_unit
@@ -915,7 +870,6 @@ update_and_build() {
 
     # --- Сервис релея: создать при отсутствии (с автозапуском), иначе перезапустить ---
     ensure_relay_service
-    install_balance_service
 
     if [[ "$AUTO_RESTART_SERVICE" == "1" && -f "$SERVER_SERVICE_UNIT_PATH" ]]; then
         print_header "AUTO RESTART SERVER SERVICE"
@@ -1195,7 +1149,6 @@ Usage:
   $0 build-only <debug|asan|release>  # сборка без перезапуска сервисов и уведомлений
   $0 build-relay <debug|asan|release> # обновление и сборка только релея с запуском через сервис
   $0 service <install|reinstall|server|relay|all>
-  $0 service balance install         # install only the built model and its HTTP service
   $0 run <gdb|valgrind|asan>
   $0 test
   $0 clean
@@ -1235,10 +1188,6 @@ handle_cli() {
             case "$target" in
                 install|reinstall|recreate)
                     install_or_reinstall_services
-                    ;;
-                balance)
-                    [[ "$action" == install ]] || die "Usage: $0 service balance install"
-                    install_balance_service required
                     ;;
                 server)
                     case "$action" in

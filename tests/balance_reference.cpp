@@ -1,4 +1,4 @@
-// Offline adapter for Editor Studio. Reads one bounded batch from stdin.
+// Test oracle for comparing Editor Studio previews with the game model.
 #include <game/server/core/balance/simulation.h>
 #include <iostream>
 

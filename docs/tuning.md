@@ -8,7 +8,7 @@
 ```sh
 mariadb mrpg_shared < sql/upgrade_tuning.sql
 cmake -S . -B build -DSERVER_COMPILE=ON
-cmake --build build --target mmoteeworlds_srv --parallel 4
+cmake --build build --target mmoteeworlds_srv --parallel 1
 ```
 
 Повтор миграции сохраняет существующие значения. Имя остаётся первичным ключом.
@@ -21,9 +21,10 @@ cmake --build build --target mmoteeworlds_srv --parallel 4
 ## Запуск и проверка
 
 Запускайте сервер из каталога с игровыми данными и отдельной тестовой базой.
-В серверной консоли доступны команды
+В консоли сервера и через административный RCON доступны команды
 
 ```text
+tuning_dump hash
 tuning_dump economy
 tuning_dump ctx.ttk
 tuning_reload
@@ -61,58 +62,35 @@ content_dump craft 1
 * Отпечаток хранит три последних снимка и хеш строк обеих таблиц.
   Хеш не включает время записи. Изменения контента в этот хеш не входят.
 
-## Общая модель для Editor Studio
+## Одна база для нескольких серверов
 
-На Linux цель `mmoteeworlds_srv` автоматически собирает `mrpg-balance`.
-Обычный `deploy.sh build release` устанавливает утилиту и HTTP-обёртку в
-`/usr/local/lib/mrpg-balance` и перезапускает `mrpg-balance.service`.
-Это происходит после успешной сборки игры и релея. Отдельная команда
-`deploy.sh service balance install` устанавливает только модель и перезапускает
-только её службу. Если сборка игры прервалась, можно выполнить из корня проекта
-со сконфигурированной директорией build
+Укажите на каждом игровом хосте один адрес MariaDB в `sv_sql_host` и одну базу
+в `sv_sql_database_shared`. Выберите ту же базу в Editor Studio. Локальные базы
+игровых серверов остаются раздельными. Для удалённой БД используйте защищённую сеть
+или TLS. Для баланса не нужны отдельные ID серверов, порты и правила Zoraxy.
 
-```sh
-cmake --build build --target mrpg-balance --parallel 1
-sudo ./deploy.sh service balance install
-systemctl is-enabled mrpg-balance.service
-systemctl is-active mrpg-balance.service
-ip -4 addr show docker0
-curl -fsS --max-time 3 "http://$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}'):8787/health"
-```
+1. В Studio внесите изменения и одобрите заявку. Общие значения хранятся
+   в `tw_economy` и `tw_balance`. Откройте «Настройка» → «Отчёт» → «Пересчитать».
+2. При запуске сервер сам читает настройки. Для применения без перезапуска
+   выполните `tuning_reload` на каждом работающем сервере. Команда действует
+   только на текущий процесс. Можно сначала проверить один сервер.
+3. Сравните хеш после `Reloaded` или вывод `tuning_dump hash` с хешем базы
+   в отчёте. Хеш относится к настройкам. Для записи контрольного отчёта C++
+   достаточно вызвать `balance_fingerprint` на одном обновлённом сервере.
 
-Ответ модели при доступном исполняемом файле — `{"ok":true}`.
-Если производственный deploy.sh находится в другом каталоге, сверьте его
-с версией из Git перед следующей полной сборкой. Отдельная установка
-не обновляет запущенный игровой сервер и не выполняет SQL-миграции.
+Если таблицы настройки уже установлены, новая миграция не нужна. Обновите также
+отдельную копию `deploy.sh`, если запускаете её вне репозитория. После обновления
+Studio на хостах со старой службой один раз выполните
+`sudo systemctl disable --now mrpg-balance.service`.
 
-Режим `build-only` оставляет службы без изменений. Нужны systemd и
-`/usr/bin/python3` со стандартной библиотекой.
+## Проверка формул при разработке
 
-Служба работает под отдельным временным пользователем без учётных данных БД.
-Она ждёт адрес IPv4 интерфейса `docker0` и слушает только этот адрес на порту 8787.
-Editor Studio обращается к нему через `host.docker.internal`. Не публикуйте порт
-в интернете. Аутентификации на этом внутреннем порту нет. Если на хосте есть
-недоверенные контейнеры, ограничьте входящие соединения сетью Editor Studio
-в межсетевом экране хоста. После смены адреса моста перезапустите службу.
-
-* `POST /simulate` принимает `application/json` с полями `settings` (53 значения)
-  и `request` (объект). Успешный ответ содержит исходный JSON-массив утилиты.
-  Пределы составляют 128 КиБ на входе, 2 МиБ на выходе и 2 секунды на процесс.
-* `GET /health` проверяет доступность исполняемого файла. Диагностика доступна
-  через `systemctl status mrpg-balance` и `journalctl -u mrpg-balance`.
-* Для разработки без Docker используйте `python3 tools/balance_http.py --loopback --binary build/mrpg-balance`.
-  Адрес для PHP на том же хосте — `http://127.0.0.1:8787/simulate`.
-
-Короткая проверка без запуска игры
+Предпросмотр Studio выполняется в PHP. При изменении игровой формулы обновите
+предпросмотр и сравните результаты. Следующие команды нужны только разработчику
+с обоими репозиториями рядом, игровому серверу они не требуются.
 
 ```sh
-cmake --build build --target mrpg-balance
-python3 tests/tuning_http.py build/mrpg-balance
-python3 tests/tuning_model.py build/mrpg-balance
-bash tools/check_balance_literals.sh
+g++ -std=c++20 -Isrc tests/balance_reference.cpp -o build/balance-reference
+EDITOR_MODEL=../Teeworlds-MRPG-0.6-Web/editor-studio/api/balance-model.php \
+  python3 tests/tuning_model.py build/balance-reference
 ```
-
-Скрипт проверки охватывает перенесённые параметры и старые литералы наград.
-Цены гильдий, групповые коэффициенты ботов и часть старых игровых параметров
-не входят в эти 53 строки. Перед включением целевого режима сравните реальный
-бой с расчётом, особенно у границы мощности, при групповой игре и для боссов.
