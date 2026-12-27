@@ -447,6 +447,7 @@ void CGameWorld::UpdatePlayerMaps()
  */
 void FixedViewCam::ViewLock(const vec2& Position, bool Smooth, const void* pOwner)
 {
+	m_TrackRestoreTicks.reset();
 	m_pOwner = pOwner;
 	m_OwnerTicks = pOwner ? 2 : 0;
 	m_LockedAt = Position;
@@ -454,6 +455,13 @@ void FixedViewCam::ViewLock(const vec2& Position, bool Smooth, const void* pOwne
 	m_Locked = true;
 	m_Moving = true;
 	m_Returning = false;
+}
+
+void FixedViewCam::Track(const vec2& Position, int RestoreTicks, const void* pOwner)
+{
+	ViewLock(Position, false, pOwner);
+	m_CurrentView = Position;
+	m_TrackRestoreTicks = RestoreTicks;
 }
 
 void FixedViewCam::Tick(int TickSpeed, vec2& playerView)
@@ -464,6 +472,21 @@ void FixedViewCam::Tick(int TickSpeed, vec2& playerView)
 
 	if(!m_Smooth && !m_Returning && m_CurrentView.has_value())
 		playerView = *m_CurrentView;
+
+	if(m_Returning && m_TrackRestoreTicks)
+	{
+		if(++m_ReturnTick >= *m_TrackRestoreTicks)
+		{
+			m_Returning = false;
+			m_Moving = false;
+			m_CurrentView.reset();
+			m_TrackRestoreTicks.reset();
+			return;
+		}
+		m_CurrentView = lerp(m_TrackReturnFrom, playerView, float(m_ReturnTick) / *m_TrackRestoreTicks);
+		playerView = *m_CurrentView;
+		return;
+	}
 
 	if(m_Returning)
 	{
@@ -542,4 +565,6 @@ void FixedViewCam::Reset(const void* pOwner)
 	m_Moving = true;
 	m_Returning = true;
 	m_ReturnTick = 0;
+	if(m_TrackRestoreTicks)
+		m_TrackReturnFrom = m_CurrentView.value_or(m_LockedAt);
 }

@@ -253,6 +253,31 @@ protected:
 		});
 	}
 
+	template<typename P>
+	std::string ParticipantProgress(const ScenarioParticipants& Participants, P Passed, bool ListPending = false) const
+	{
+		int Satisfied = 0, Total = 0, Names = 0;
+		std::string Pending;
+		Participants.ForEach([&](CPlayer* pPlayer)
+		{
+			++Total;
+			if(Passed(pPlayer))
+				++Satisfied;
+			else if(ListPending && Names < 4)
+			{
+				if(Names++)
+					Pending += ", ";
+				Pending += Server()->ClientName(pPlayer->GetCID());
+			}
+		});
+		if(ListPending && Total - Satisfied > Names)
+			Pending += ", …";
+		auto Progress = std::to_string(Satisfied) + "/" + std::to_string(Total);
+		if(!Pending.empty())
+			Progress += " · " + Pending;
+		return Progress;
+	}
+
 	//! Whether the participant's character stands within `Radius` of `Position`.
 	static bool IsCharacterNear(const CPlayer* pPlayer, vec2 Position, float Radius)
 	{

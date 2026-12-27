@@ -1,12 +1,12 @@
 #include "scenario_player_manager.h"
 
-bool CScenarioPlayerManager::HandleCutsceneCommand(int ClientID, bool Skip)
+bool CScenarioPlayerManager::HandleCutsceneCommand(int ClientID, bool Skip, bool Support)
 {
 	const auto It = m_ClientScenarios.find(ClientID);
 	if(It == m_ClientScenarios.end())
 		return false;
 	for(const int ID : It->second)
-		if(auto* pScenario = GetScenario(ClientID, ID); pScenario && pScenario->HandleCutsceneCommand(ClientID, Skip))
+		if(auto* pScenario = GetScenario(ClientID, ID); pScenario && pScenario->HandleCutsceneCommand(ClientID, Skip, Support))
 			return true;
 	return false;
 }

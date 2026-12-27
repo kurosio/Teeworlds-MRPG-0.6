@@ -1124,6 +1124,139 @@ static void TestCutsceneTiming()
 	Arena.m_Game.DestroyPlayer(0);
 }
 
+static void TestCutsceneVotesAndCamera()
+{
+	TestArena Arena;
+	TestScenario Run(SCENEKIND_DUNGEON);
+	Run.Bind(&Arena.m_Game, 75);
+	Run.SetParticipants(4);
+	for(int ClientID = 0; ClientID < 4; ++ClientID)
+	{
+		Arena.m_Game.OnClientConnected(ClientID);
+		auto* pPlayer = Arena.m_Game.GetPlayer(ClientID);
+		auto* pCharacter = new(ClientID) CCharacter(&Arena.m_Game.m_World);
+		pCharacter->Spawn(pPlayer, vec2(16, 16));
+		TestPlayerCharacter::Attach(*pPlayer, pCharacter);
+		Run.SetParticipantActive(ClientID, true);
+	}
+	const auto Reply = [&](int ClientID, const char* pAnswer)
+	{
+		g_EventListenerManager.Notify<IEventListener::PlayerChat>(Arena.m_Game.GetPlayer(ClientID), pAnswer);
+	};
+	auto Choice = nlohmann::json::parse(R"({"steps":[
+		{"id":"choice","components":[{"type":"choice","mode":"vote","timeout":5,"tie_break":"first","fail_step_id":"tie",
+			"options":[{"label":"A","variable":"pick","value":1,"step_id":"a"},
+				{"label":"B","variable":"pick","value":2,"step_id":"b"}]}]},
+		{"id":"a","delay_s":1},{"id":"b","delay_s":1},{"id":"tie","delay_s":1}
+	]})");
+	Run.SetBlueprint(Choice);
+	Run.Start();
+	Reply(0, "2");
+	Reply(0, "1");
+	Reply(1, "1");
+	Reply(2, "1");
+	Reply(3, "2");
+	assert(Run.GetVariable("pick") == 0);
+	Arena.m_pServer->Advance(5);
+	Run.Tick();
+	assert(Run.GetCurrentStep()->GetID() == "a" && Run.GetVariable("pick") == 1);
+	Run.Stop();
+
+	Run.SetBlueprint(Choice);
+	Run.Start();
+	Reply(0, "1");
+	Reply(1, "1");
+	Reply(2, "2");
+	Reply(3, "2");
+	Run.SetParticipantActive(0, false);
+	Arena.m_pServer->Advance(5);
+	Run.Tick();
+	assert(Run.GetCurrentStep()->GetID() == "b" && Run.GetVariable("pick") == 2);
+	Run.Stop();
+
+	Choice["steps"][0]["components"][0]["tie_break"] = "fail_step";
+	Run.SetBlueprint(Choice);
+	Run.Start();
+	Arena.m_pServer->Advance(5);
+	Run.Tick();
+	assert(Run.GetCurrentStep()->GetID() == "tie" && Run.GetVariable("pick") == 0);
+	Run.Stop();
+
+	Run.SetParticipants(1);
+	Run.SetParticipantActive(0, true);
+	Run.SetBlueprint(Choice);
+	Run.Start();
+	Reply(0, "2");
+	Run.Tick();
+	assert(Run.GetCurrentStep()->GetID() == "b" && Run.GetVariable("pick") == 2);
+	Run.Stop();
+
+	Run.SetParticipants(4);
+	Run.SetBlueprint(nlohmann::json::parse(R"({
+		"groups":[{"id":"intro","steps":["intro"],"skippable":true,"skip_mode":"vote","skip_after":1,"skip_to":"next"}],
+		"steps":[{"id":"intro","delay_s":20},{"id":"next","delay_s":1}]
+	})"));
+	Run.Start();
+	Run.HandleCutsceneCommand(0, true);
+	Arena.m_pServer->Advance(1);
+	Run.HandleCutsceneCommand(1, true);
+	Run.HandleCutsceneCommand(2, true);
+	assert(Run.GetCurrentStep()->GetID() == "intro");
+	Run.HandleCutsceneCommand(0, true);
+	assert(Run.GetCurrentStep()->GetID() == "next");
+	Run.Stop();
+
+	Run.SetParticipants(1);
+	Run.SetBlueprint(nlohmann::json::parse(R"({"steps":[{"id":"camera","components":[
+		{"type":"camera","keys":[{"pos":{"x":0,"y":0},"t":0},{"pos":{"x":100,"y":0},"t":1,"ease":"ease_in"},
+			{"pos":{"x":200,"y":100},"t":2},{"pos":{"x":300,"y":100},"t":3}],"restore_seconds":1}
+	]},{"id":"after","delay_s":1}]})"));
+	auto& View = Arena.m_Game.GetPlayer(0)->LockedView();
+	Run.Start();
+	assert(View.GetCurrentView()->x == 0.f);
+	Arena.m_pServer->AdvanceTicks(Arena.m_pServer->TickSpeed() / 2);
+	Run.Tick();
+	assert(View.GetCurrentView()->x == 25.f);
+	Arena.m_pServer->AdvanceTicks(Arena.m_pServer->TickSpeed() / 2);
+	Run.Tick();
+	assert(View.GetCurrentView()->x == 100.f);
+	Arena.m_pServer->Advance(2);
+	Run.Tick();
+	assert(Run.GetCurrentStep()->GetID() == "after" && View.GetCurrentView()->x == 300.f);
+	const int Speed = Arena.m_pServer->TickSpeed();
+	for(int i = 1; i <= Speed; ++i)
+	{
+		vec2 PlayerPos(0, 0);
+		View.Tick(Speed, PlayerPos);
+		if(i == Speed / 2)
+			assert(PlayerPos.x == 150.f);
+	}
+	assert(!View.GetCurrentView());
+	Run.Stop();
+
+	Run.SetBlueprint(nlohmann::json::parse(R"({"steps":[
+		{"id":"actor","components":[{"type":"actor_create","tag":"guide","bot_id":51,"position":{"x":64,"y":64}}]},
+		{"id":"follow","components":[{"type":"camera","follow_tag":"guide","keys":[
+			{"pos":{"x":16,"y":-8},"t":0},{"pos":{"x":16,"y":-8},"t":2}]}]}
+	]})"));
+	Run.Start();
+	Arena.SpawnPending();
+	Run.Tick();
+	auto* pActor = Run.FindActor("guide");
+	assert(pActor && pActor->GetCharacter());
+	for(const auto& Position : {vec2(80, 80), vec2(160, 112)})
+	{
+		pActor->GetCharacter()->ChangePosition(Position);
+		Arena.m_pServer->AdvanceTicks(1);
+		Run.Tick();
+		const auto Camera = View.GetCurrentView();
+		assert(Camera && Camera->x == Position.x + 16.f && Camera->y == Position.y - 8.f);
+	}
+	Run.Stop();
+	for(int ClientID = 0; ClientID < 4; ++ClientID)
+		Arena.m_Game.DestroyPlayer(ClientID);
+}
+
 int main(int argc, const char** argv)
 {
 	assert(argc == 6);
@@ -1146,6 +1279,7 @@ int main(int argc, const char** argv)
 	TestPinCounter(argv[4]);
 	TestMobHealth(argv[5]);
 	TestCutsceneTiming();
+	TestCutsceneVotesAndCamera();
 	Instance::Data::g_pServer = nullptr;
 	{
 		CScenarioPlayerManager Manager(nullptr);

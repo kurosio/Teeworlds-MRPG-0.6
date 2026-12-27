@@ -4,6 +4,7 @@
 #include <base/types.h>
 
 #include <scenarios/base/scenario_actors.h>
+#include <scenarios/base/scenario_ballot.h>
 #include <scenarios/base/scenario_doors.h>
 #include <scenarios/base/scenario_kind.h>
 #include <scenarios/base/scenario_step.h>
@@ -147,6 +148,7 @@ private:
 		float m_Radius {};
 		int m_SkipAfter {}, m_InvokeAfter {};
 		int64_t m_PlannedTicks {};
+		bool m_Vote {};
 		bool m_Grant {};
 	};
 	std::vector<CutsceneGroup> m_vCutscenes;
@@ -155,6 +157,10 @@ private:
 	std::set<int> m_DetachedClients;
 	std::set<std::pair<StepId, size_t>> m_PlayedSounds;
 	std::optional<size_t> m_ActiveCutscene;
+	ScenarioBallot m_SkipBallot;
+	std::map<int, unsigned> m_ParticipantRevisions;
+	bool TickCutsceneVote(bool Announce = true);
+	void SkipCutsceneGroup();
 	int64_t m_CutsceneTick {}, m_StepArrivalTick {};
 	bool m_StepStarted {}, m_CutsceneInvoked {};
 	void SetupCutscenes(const nlohmann::json& Blueprint);
@@ -427,9 +433,11 @@ public:
 	bool IsHalfSecondBoundary() const { return IsTickOf(2); }
 
 	bool ClaimSound(const IStepComponent* pComponent);
-	bool HandleCutsceneCommand(int ClientID, bool Skip);
+	bool HandleCutsceneCommand(int ClientID, bool Skip, bool Support = true);
+	unsigned ParticipantRevision(int ClientID) const;
+	bool IsVoteEligible(int ClientID, unsigned Revision) const;
 	bool IsDetached(int ClientID) const { return m_DetachedClients.contains(ClientID); }
-	void ForgetDetachedClient(int ClientID) { m_DetachedClients.erase(ClientID); }
+	void ForgetDetachedClient(int ClientID) { m_DetachedClients.erase(ClientID); ++m_ParticipantRevisions[ClientID]; }
 	void GrantCompletionRewards(CPlayer* pPlayer) const;
 	void SetCinematic(bool On);
 	void ClearCinematic(int ClientID);
