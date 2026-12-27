@@ -627,9 +627,10 @@ EOF2
 }
 
 install_balance_service() {
-    local unit=mrpg-balance.service dir=/usr/local/lib/mrpg-balance
-    if [[ ! -x "$BUILD_DIR/mrpg-balance" || ! -x /usr/bin/python3 ]]; then
-        warn "Balance HTTP service needs a Linux server build and /usr/bin/python3."
+    local unit=mrpg-balance.service dir=/usr/local/lib/mrpg-balance mode="${1:-optional}"
+    if [[ ! -x "$BUILD_DIR/mrpg-balance" || ! -x /usr/bin/python3 || ! -r "$PROJECT_DIR/tools/balance_http.py" ]]; then
+        warn "Balance needs $BUILD_DIR/mrpg-balance, $PROJECT_DIR/tools/balance_http.py and /usr/bin/python3."
+        [[ "$mode" != required ]] || return 1
         return 0
     fi
     run_sudo install -d -m 0755 "$dir"
@@ -661,7 +662,12 @@ WantedBy=multi-user.target
 EOF2
     run_sudo systemctl daemon-reload
     run_sudo systemctl enable "$unit"
-    run_sudo systemctl restart "$unit" || warn "Balance HTTP service failed to start."
+    if ! run_sudo systemctl restart "$unit"; then
+        warn "Balance HTTP service failed to start. Check journalctl -u $unit."
+        [[ "$mode" != required ]] || return 1
+        return 0
+    fi
+    log "Restarted $unit. Check model access from Editor Studio with tools.sh doctor."
 }
 
 install_or_reinstall_services() {
@@ -1189,6 +1195,7 @@ Usage:
   $0 build-only <debug|asan|release>  # сборка без перезапуска сервисов и уведомлений
   $0 build-relay <debug|asan|release> # обновление и сборка только релея с запуском через сервис
   $0 service <install|reinstall|server|relay|all>
+  $0 service balance install         # install only the built model and its HTTP service
   $0 run <gdb|valgrind|asan>
   $0 test
   $0 clean
@@ -1228,6 +1235,10 @@ handle_cli() {
             case "$target" in
                 install|reinstall|recreate)
                     install_or_reinstall_services
+                    ;;
+                balance)
+                    [[ "$action" == install ]] || die "Usage: $0 service balance install"
+                    install_balance_service required
                     ;;
                 server)
                     case "$action" in

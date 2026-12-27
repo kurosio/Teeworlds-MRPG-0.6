@@ -66,7 +66,25 @@ content_dump craft 1
 На Linux цель `mmoteeworlds_srv` автоматически собирает `mrpg-balance`.
 Обычный `deploy.sh build release` устанавливает утилиту и HTTP-обёртку в
 `/usr/local/lib/mrpg-balance` и перезапускает `mrpg-balance.service`.
-Для уже собранного проекта это также делает `deploy.sh service install`.
+Это происходит после успешной сборки игры и релея. Отдельная команда
+`deploy.sh service balance install` устанавливает только модель и перезапускает
+только её службу. Если сборка игры прервалась, можно выполнить из корня проекта
+со сконфигурированной директорией build
+
+```sh
+cmake --build build --target mrpg-balance --parallel 1
+sudo ./deploy.sh service balance install
+systemctl is-enabled mrpg-balance.service
+systemctl is-active mrpg-balance.service
+ip -4 addr show docker0
+curl -fsS --max-time 3 "http://$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}'):8787/health"
+```
+
+Ответ модели при доступном исполняемом файле — `{"ok":true}`.
+Если производственный deploy.sh находится в другом каталоге, сверьте его
+с версией из Git перед следующей полной сборкой. Отдельная установка
+не обновляет запущенный игровой сервер и не выполняет SQL-миграции.
+
 Режим `build-only` оставляет службы без изменений. Нужны systemd и
 `/usr/bin/python3` со стандартной библиотекой.
 
