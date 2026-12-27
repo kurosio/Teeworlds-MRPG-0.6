@@ -98,4 +98,4 @@ before sharing them with third parties.
 
 ## Economy and combat tuning
 
-See [Настройка экономики и боя](docs/tuning.md) for the shared database migration, runtime commands and private balance service for Editor Studio.
+See [Настройка экономики и боя](docs/tuning.md) for the shared database migration, runtime commands and Editor Studio previews.
