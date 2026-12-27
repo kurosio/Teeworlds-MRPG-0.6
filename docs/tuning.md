@@ -63,13 +63,34 @@ content_dump craft 1
 
 ## Общая модель для Editor Studio
 
-Соберите инструмент из этой же версии сервера. Для Docker используйте совместимую
-с образом PHP систему сборки и подключите файл через дополнительный compose-файл Web.
+На Linux цель `mmoteeworlds_srv` автоматически собирает `mrpg-balance`.
+Обычный `deploy.sh build release` устанавливает утилиту и HTTP-обёртку в
+`/usr/local/lib/mrpg-balance` и перезапускает `mrpg-balance.service`.
+Для уже собранного проекта это также делает `deploy.sh service install`.
+Режим `build-only` оставляет службы без изменений. Нужны systemd и
+`/usr/bin/python3` со стандартной библиотекой.
+
+Служба работает под отдельным временным пользователем без учётных данных БД.
+Она ждёт адрес IPv4 интерфейса `docker0` и слушает только этот адрес на порту 8787.
+Editor Studio обращается к нему через `host.docker.internal`. Не публикуйте порт
+в интернете. Аутентификации на этом внутреннем порту нет. Если на хосте есть
+недоверенные контейнеры, ограничьте входящие соединения сетью Editor Studio
+в межсетевом экране хоста. После смены адреса моста перезапустите службу.
+
+* `POST /simulate` принимает `application/json` с полями `settings` (53 значения)
+  и `request` (объект). Успешный ответ содержит исходный JSON-массив утилиты.
+  Пределы составляют 128 КиБ на входе, 2 МиБ на выходе и 2 секунды на процесс.
+* `GET /health` проверяет доступность исполняемого файла. Диагностика доступна
+  через `systemctl status mrpg-balance` и `journalctl -u mrpg-balance`.
+* Для разработки без Docker используйте `python3 tools/balance_http.py --loopback --binary build/mrpg-balance`.
+  Адрес для PHP на том же хосте — `http://127.0.0.1:8787/simulate`.
+
+Короткая проверка без запуска игры
 
 ```sh
-c++ -O2 -std=c++20 -Isrc tools/balance_cli.cpp -o build/mrpg-balance
-export MRPG_BALANCE_CLI="$PWD/build/mrpg-balance"
-python3 tests/tuning_model.py "$MRPG_BALANCE_CLI"
+cmake --build build --target mrpg-balance
+python3 tests/tuning_http.py build/mrpg-balance
+python3 tests/tuning_model.py build/mrpg-balance
 bash tools/check_balance_literals.sh
 ```
 
