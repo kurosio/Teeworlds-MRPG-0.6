@@ -247,6 +247,12 @@ void CBotManager::InitMobsBots(int WorldID)
 		MobBot.m_Position = vec2(MobBots.GetInt("PositionX"), MobBots.GetInt("PositionY"));
 		MobBot.m_Power = MobBots.GetInt("Power");
 		MobBot.m_Boss = MobBots.GetBoolean("Boss");
+		MobBot.m_Profile = MobBots.GetString("Profile");
+		if(MobBot.m_Profile.empty())
+			MobBot.m_Profile = MobBot.m_Boss ? "boss" : "trash";
+		MobBot.m_Scale = MobBots.GetInt("Scale");
+		if(MobBot.m_Scale <= 0 || MobBot.m_Scale > 1000)
+			MobBot.m_Scale = 100;
 		MobBot.m_Level = MobBots.GetInt("Level");
 		MobBot.m_RespawnTick = MobBots.GetInt("Respawn");
 			MobBot.m_Radius = static_cast<float>(MobBots.GetInt("Radius"));

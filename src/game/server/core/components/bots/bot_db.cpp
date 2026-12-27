@@ -27,7 +27,13 @@ namespace BotDb
 
 	Db::CResultSet ListMobBots(int WorldID)
 	{
-		return Db::Query(KIND_MOBS, "SELECT * FROM tw_bots_mobs WHERE WorldID = ?", Db::Bind(WorldID)).Result();
+		// Include aliases on legacy schemas so debug builds never read an unknown column.
+		auto Columns = Db::Query(KIND_MOBS, "SELECT COUNT(*) AS Found FROM information_schema.columns "
+			"WHERE table_schema=DATABASE() AND table_name='tw_bots_mobs' AND column_name IN ('Profile','Scale')").Result();
+		const char *pSql = Columns.Ok() && Columns.GetInt("Found") == 2 ?
+			"SELECT * FROM tw_bots_mobs WHERE WorldID = ?" :
+			"SELECT *, '' AS Profile, 100 AS Scale FROM tw_bots_mobs WHERE WorldID = ?";
+		return Db::Query(KIND_MOBS, pSql, Db::Bind(WorldID)).Result();
 	}
 
 	Db::CRequest FindByName(std::string_view Name)

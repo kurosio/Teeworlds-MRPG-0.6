@@ -1,3 +1,4 @@
+#include <game/server/core/balance/tuning_store.h>
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "eidolon_manager.h"
@@ -54,16 +55,24 @@ void CEidolonManager::OnPlayerProfessionExperience(CPlayer* pPlayer, CProfession
 
 	uint64_t Remaining = Experience;
 	const int OldLevel = Level;
-	while(Remaining >= computeExperience(Level) - Current)
+	while(Current >= TuningStore::Experience(Level) || Remaining >= TuningStore::Experience(Level) - Current)
 	{
-		Remaining -= computeExperience(Level) - Current;
-		Current = 0;
+		const uint64_t Need = TuningStore::Experience(Level);
+		if(Current >= Need)
+		{
+			Current -= Need;
+		}
+		else
+		{
+			Remaining -= Need - Current;
+			Current = 0;
+		}
 		++Level;
 		if(Points < std::numeric_limits<int>::max())
 			++Points;
 	}
 
-	const uint64_t Room = computeExperience(Level) - 1 - Current;
+	const uint64_t Room = TuningStore::Experience(Level) - 1 - Current;
 	Current += std::min(Remaining, Room);
 	Data["level"] = Level;
 	Data["exp"] = Current;

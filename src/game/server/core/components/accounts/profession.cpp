@@ -1,3 +1,4 @@
+#include <game/server/core/balance/tuning_store.h>
 #include "profession.h"
 
 #include "account_db.h"
@@ -70,7 +71,7 @@ void CProfession::Save()
 void CProfession::AddExperience(uint64_t Experience)
 {
 	auto* pPlayer = GetPlayer();
-	auto ExperienceNeed = computeExperience(m_Level);
+	auto ExperienceNeed = TuningStore::Experience(m_Level);
 	const char* pProfessionName = GetProfessionName(m_ProfessionID);
 	g_EventListenerManager.Notify<IEventListener::PlayerProfessionExperience>(pPlayer, this, Experience);
 
@@ -85,7 +86,7 @@ void CProfession::AddExperience(uint64_t Experience)
 		m_Experience -= ExperienceNeed;
 		m_Level++;
 		m_UpgradePoint++;
-		ExperienceNeed = computeExperience(m_Level);
+		ExperienceNeed = TuningStore::Experience(m_Level);
 
 		// post leveling visual effects and messages
 		if(m_Experience < ExperienceNeed)

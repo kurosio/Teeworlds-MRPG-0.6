@@ -1,3 +1,4 @@
+#include <game/server/core/balance/tuning_store.h>
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "item_info_data.h"
@@ -98,9 +99,9 @@ int CItemDescription::GetEnchantPrice(int EnchantLevel) const
 	{
 		if(Att.HasValue())
 		{
-			const float UpgradePriceInfluence = powf((float)maximum(1, Att.Info()->GetUpgradePrice() + 1), (float)(g_Config.m_SvEnchantUpgradeInfluence) / 100.f);
-			const float LevelInfluence = powf((float)maximum(1, EnchantLevel + 1), (float)(g_Config.m_SvEnchantIncreaseInfluence) / 100.f);
-			const float BaseAttributeCost = ((float)g_Config.m_SvEnchantPriceFactor * UpgradePriceInfluence);
+			const float UpgradePriceInfluence = powf((float)maximum(1, Att.Info()->GetUpgradePrice() + 1), (float)(TuningStore::Int("attributes.upgrade")) / 100.f);
+			const float LevelInfluence = powf((float)maximum(1, EnchantLevel + 1), (float)(TuningStore::Int("attributes.increase")) / 100.f);
+			const float BaseAttributeCost = ((float)TuningStore::Int("attributes.price_factor") * UpgradePriceInfluence);
 			FinishedPrice += round_to_int(BaseAttributeCost * Att.GetValue() * LevelInfluence);
 		}
 	}

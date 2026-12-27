@@ -1,3 +1,4 @@
+#include <game/server/core/balance/tuning_store.h>
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "character.h"
@@ -898,7 +899,7 @@ void CCharacter::HandleEventsDeath(int Killer, vec2 Force) const
 	auto* pItemGold = m_pPlayer->GetItem(itGold);
 
 	// loss gold at death
-	if(GS()->HasWorldFlag(WORLD_FLAG_LOST_DEATH_GOLD) && g_Config.m_SvGoldLossOnDeath)
+	if(GS()->HasWorldFlag(WORLD_FLAG_LOST_DEATH_GOLD) && TuningStore::Int("economy.gold_loss_death"))
 	{
 		// Module: Don't lose gold when you die from mobs
 		if (m_pPlayer->GetItem(itPiggyBank)->IsEquipped() && !KillerIsPlayer)
@@ -907,14 +908,14 @@ void CCharacter::HandleEventsDeath(int Killer, vec2 Force) const
 		}
 		else
 		{
-			const int LossGold = minimum(translate_to_percent_rest(pItemGold->GetValue(), (float)g_Config.m_SvGoldLossOnDeath), pItemGold->GetValue());
+			const int LossGold = minimum(translate_to_percent_rest(pItemGold->GetValue(), (float)TuningStore::Int("economy.gold_loss_death")), pItemGold->GetValue());
 			if (LossGold > 0 && pItemGold->Remove(LossGold))
 			{
 				GS()->EntityManager()->DropItem(m_Pos, Killer >= MAX_PLAYERS ? -1 : Killer, { itGold, LossGold }, Force);
 				if (KillerIsPlayer)
-					GS()->Chat(m_ClientID, "You lost '{}% ({$}) gold', killer '{~}'!", g_Config.m_SvGoldLossOnDeath, LossGold, Server()->ClientName(Killer));
+					GS()->Chat(m_ClientID, "You lost '{}% ({$}) gold', killer '{~}'!", TuningStore::Int("economy.gold_loss_death"), LossGold, Server()->ClientName(Killer));
 				else
-					GS()->Chat(m_ClientID, "You lost '{}% ({$})' gold due to death!", g_Config.m_SvGoldLossOnDeath, LossGold);
+					GS()->Chat(m_ClientID, "You lost '{}% ({$})' gold due to death!", TuningStore::Int("economy.gold_loss_death"), LossGold);
 			}
 		}
 	}
@@ -924,7 +925,7 @@ void CCharacter::HandleEventsDeath(int Killer, vec2 Force) const
 	{
 		if(m_pPlayer->Account()->IsCrimeMaxedOut() && (KillerIsGuardian || KillerIsPlayer))
 		{
-			const int Arrest = minimum(translate_to_percent_rest(pItemGold->GetValue(), (float)g_Config.m_SvArrestGoldOnDeath), pItemGold->GetValue());
+			const int Arrest = minimum(translate_to_percent_rest(pItemGold->GetValue(), (float)TuningStore::Int("economy.arrest_gold")), pItemGold->GetValue());
 			if(Arrest > 0 && pItemGold->Remove(Arrest))
 			{
 				if(KillerIsPlayer)
@@ -933,7 +934,7 @@ void CCharacter::HandleEventsDeath(int Killer, vec2 Force) const
 					GS()->Chat(-1, "'{~}' killed '{~}', who was wanted. The reward is '{$} gold'!",
 						Server()->ClientName(Killer), Server()->ClientName(m_pPlayer->GetCID()), Arrest);
 				}
-				GS()->Chat(m_ClientID, "Treasury confiscates '{}% ({$})' of your gold.", g_Config.m_SvArrestGoldOnDeath, Arrest);
+				GS()->Chat(m_ClientID, "Treasury confiscates '{}% ({$})' of your gold.", TuningStore::Int("economy.arrest_gold"), Arrest);
 			}
 
 			m_pPlayer->Account()->GetPrisonManager().Imprison(360);

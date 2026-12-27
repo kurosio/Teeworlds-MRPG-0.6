@@ -1,3 +1,4 @@
+#include <game/server/core/balance/tuning_store.h>
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "mmo_controller.h"
@@ -210,7 +211,7 @@ bool CMmoController::OnSendMenuVotes(CPlayer* pPlayer, int Menulist) const
 	if(Menulist == MENU_MAIN)
 	{
 		const auto pProfName = GetProfessionName(pPlayer->Account()->GetActiveProfessionID());
-		const auto expForLevel = computeExperience(pPlayer->Account()->GetLevel());
+		const auto expForLevel = TuningStore::Experience(pPlayer->Account()->GetLevel());
 		const auto spAmount = pPlayer->GetItem(itSkillPoint)->GetValue();
 		pPlayer->m_VotesData.SetLastMenuID(MENU_MAIN);
 

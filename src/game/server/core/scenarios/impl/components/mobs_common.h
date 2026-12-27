@@ -145,6 +145,10 @@ public:
 			auto& Info = Entry.m_Info;
 			Info.m_BotID = Data.value("bot_id", (int)NOPE);
 			Info.m_Boss = Data.value("boss", false);
+			Info.m_Profile = Data.value("profile", Info.m_Boss ? std::string("boss") : std::string("trash"));
+			Info.m_Scale = std::clamp(Data.value("scale", 100), 1, 1000);
+			Info.m_Tier = std::clamp(Data.value("tier", 1), 1, 3);
+			Info.m_Depth = std::clamp(Data.value("depth", 0), 0, 100);
 			Info.m_Position = ResolveMobPosition(Data, StepPosition);
 			Info.m_Radius = j.value("radius", 800.f);
 			Info.m_LimitMoving = true;
@@ -181,6 +185,7 @@ public:
 			Info.m_Power = Balance::Get().CalculateScenarioMobPower(Players,
 				EvalScenarioNumberField(Entry.m_Power, Scenario), Scenario.IsGroupScenario());
 			Info.m_WorldID = pGS->GetWorldID();
+			Info.m_PartySize = Scenario.IsGroupScenario() ? std::max(1, static_cast<int>(Players.size())) : 1;
 
 			for(int Index = 0, Count = EvalScenarioNumberField(Entry.m_Count, Scenario); Index < Count; ++Index)
 			{

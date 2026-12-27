@@ -1,3 +1,4 @@
+#include <game/server/core/balance/tuning_store.h>
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "account_manager.h"
@@ -633,7 +634,7 @@ bool CAccountManager::OnSendMenuMotd(CPlayer* pPlayer, int Menulist)
 				continue;
 
 			CPlayerItem* pItemGold = pPl->GetItem(itGold);
-			const int Reward = minimum(translate_to_percent_rest(pItemGold->GetValue(), (float)g_Config.m_SvArrestGoldOnDeath), pItemGold->GetValue());
+			const int Reward = minimum(translate_to_percent_rest(pItemGold->GetValue(), (float)TuningStore::Int("economy.arrest_gold")), pItemGold->GetValue());
 			MWanted.AddText("{~}", Server()->ClientName(i));
 			MWanted.AddText("Reward: {$} gold", Reward);
 			MWanted.AddText("Last seen in : {}", Server()->GetWorldName(pPl->GetCurrentWorldID()));

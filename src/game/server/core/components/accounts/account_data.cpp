@@ -1,3 +1,4 @@
+#include <game/server/core/balance/tuning_store.h>
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "account_data.h"
@@ -472,11 +473,11 @@ void CAccountData::AddExperience(uint64_t Value, bool ApplyMultipliers) const
 	if(pClassProfession->GetLevel() > OldLevel)
 	{
 		// increase skill points
-		if(g_Config.m_SvSkillPointsPerLevel > 0)
+		if(TuningStore::Int("progression.sp_per_level") > 0)
 		{
 			auto* pSkillPoint = pPlayer->GetItem(itSkillPoint);
-			pSkillPoint->Add(g_Config.m_SvSkillPointsPerLevel);
-			GS()->Chat(m_ClientID, "You have earned '{} Skill Points'! You now have '{} SP'!", g_Config.m_SvSkillPointsPerLevel, pSkillPoint->GetValue());
+			pSkillPoint->Add(TuningStore::Int("progression.sp_per_level"));
+			GS()->Chat(m_ClientID, "You have earned '{} Skill Points'! You now have '{} SP'!", TuningStore::Int("progression.sp_per_level"), pSkillPoint->GetValue());
 		}
 
 		// notify about new zones

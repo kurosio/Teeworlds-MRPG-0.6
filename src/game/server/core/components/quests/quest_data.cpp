@@ -1,3 +1,4 @@
+#include <game/server/core/balance/tuning_store.h>
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "quest_manager.h"
@@ -15,7 +16,7 @@ int CQuestDescription::GetRewardLevel(int PlayerLevel) const
 {
 	// reward growth of repeatable quests is capped, they stay low-level content.
 	if(HasFlag(QUEST_FLAG_TYPE_REPEATABLE))
-		return minimum(PlayerLevel, g_Config.m_SvQuestRepeatableRewardMaxLevel);
+		return minimum(PlayerLevel, TuningStore::Int("quests.repeatable_max_level"));
 
 	return PlayerLevel;
 }
@@ -35,8 +36,8 @@ CQuestDescription::CReward CQuestDescription::CalculateReward(CPlayer* pPlayer) 
 
 	CReward Reward;
 	Reward.Init(
-		ApplyBonus(ApplyBonus(m_Reward.GetExperience(), double(ExtraLevels) * g_Config.m_SvQuestExperiencePercentPerLevel), QuestExperienceBonus),
-		ApplyBonus(ApplyBonus(m_Reward.GetGold(), double(ExtraLevels) * g_Config.m_SvQuestGoldPercentPerLevel), QuestGoldBonus));
+		ApplyBonus(ApplyBonus(m_Reward.GetExperience(), double(ExtraLevels) * TuningStore::Int("quests.exp_per_level")), QuestExperienceBonus),
+		ApplyBonus(ApplyBonus(m_Reward.GetGold(), double(ExtraLevels) * TuningStore::Int("quests.gold_per_level")), QuestGoldBonus));
 	return Reward;
 }
 
