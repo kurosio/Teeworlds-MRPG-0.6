@@ -1,3 +1,4 @@
+#include <game/server/core/balance/tuning_store.h>
 #include "balance.h"
 
 #include <engine/server.h>
@@ -50,12 +51,28 @@ size_t Balance::ToIndex(AttributeIdentifier ID)
 // -------------------------------------------------------
 float Balance::GetAttributeCap(AttributeIdentifier ID) const
 {
-	return m_AttributeCaps[ToIndex(ID)];
+	const auto Default = m_AttributeCaps[ToIndex(ID)];
+	switch(ID)
+	{
+	case AttributeIdentifier::AttackSPD: return TuningStore::Int("attributes.caps.attack_speed", Default);
+	case AttributeIdentifier::AmmoRegen: return TuningStore::Int("attributes.caps.ammo_regen", Default);
+	case AttributeIdentifier::Crit: return TuningStore::Int("attributes.caps.crit", Default);
+	case AttributeIdentifier::Vampirism: return TuningStore::Int("attributes.caps.vampirism", Default);
+	case AttributeIdentifier::Lucky: return TuningStore::Int("attributes.caps.lucky", Default);
+	case AttributeIdentifier::LuckyDropItem: return TuningStore::Int("attributes.caps.lucky_drop", Default);
+	default: return Default;
+	}
 }
 
 int Balance::GetAttributeBase(AttributeIdentifier ID) const
 {
-	return m_AttributeBase[ToIndex(ID)];
+	const auto Default = m_AttributeBase[ToIndex(ID)];
+	switch(ID)
+	{
+	case AttributeIdentifier::HP: return TuningStore::Int("attributes.base.hp", Default);
+	case AttributeIdentifier::MP: return TuningStore::Int("attributes.base.mp", Default);
+	default: return Default;
+	}
 }
 
 float Balance::GetBotGroupPercent(AttributeGroup Group) const
@@ -112,7 +129,12 @@ int Balance::CalculateScenarioMobPower(
 	int BasePower,
 	bool IsGroupScenario) const
 {
-	const auto& Cfg = m_ScenarioMobPowerScaling;
+	auto Cfg = m_ScenarioMobPowerScaling;
+	Cfg.MinPower = TuningStore::Int("mobs.min_power", Cfg.MinPower);
+	Cfg.MaxPower = TuningStore::Int("mobs.max_power", Cfg.MaxPower);
+	Cfg.DiminishingKnee = TuningStore::Number("mobs.knee", Cfg.DiminishingKnee);
+	Cfg.SoloStatBaseWeight = TuningStore::Int("mobs.solo_weight", 35) / 100.f;
+	Cfg.GroupStatBaseWeight = TuningStore::Int("mobs.group_weight", 25) / 100.f;
 	const int ClampedBase = std::clamp(BasePower, Cfg.MinPower, Cfg.MaxPower);
 
 	if (vpPlayers.empty())

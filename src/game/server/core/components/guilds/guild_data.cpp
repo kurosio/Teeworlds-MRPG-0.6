@@ -1,3 +1,4 @@
+#include <game/server/core/balance/tuning_store.h>
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "guild_data.h"
@@ -347,7 +348,7 @@ void CGuild::AddExperience(uint64_t Experience)
 {
 	// initialize variables
 	bool UpdateTable = false;
-	auto ExperienceNeed = computeExperience(m_Level);
+	auto ExperienceNeed = TuningStore::Experience(m_Level);
 
 	// add experience
 	m_Experience += Experience;
@@ -364,7 +365,7 @@ void CGuild::AddExperience(uint64_t Experience)
 		m_pLogger->Add(LOGFLAG_GUILD_MAIN_CHANGES, "Guild raised level to '%d'.", m_Level);
 
 		// recompute experience
-		ExperienceNeed = computeExperience(m_Level);
+		ExperienceNeed = TuningStore::Experience(m_Level);
 		UpdateTable = true;
 	}
 

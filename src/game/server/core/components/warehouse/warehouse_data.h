@@ -1,3 +1,4 @@
+#include <game/server/core/balance/tuning_store.h>
 #ifndef GAME_SERVER_CORE_COMPONENTS_WAREHOUSE_WAREHOUSE_DATA_H
 #define GAME_SERVER_CORE_COMPONENTS_WAREHOUSE_WAREHOUSE_DATA_H
 
@@ -45,7 +46,7 @@ public:
 			return m_ExplicitProducts;
 
 		auto Price = maximum(1, GetPrice());
-		return translate_to_percent_rest(Price, g_Config.m_SvPercentProductsByPrice);
+		return translate_to_percent_rest(Price, TuningStore::Int("economy.warehouse_percent"));
 	}
 };
 

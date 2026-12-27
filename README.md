@@ -95,3 +95,7 @@ fails, or the directory or script is inaccessible. Secret redaction is
 best-effort: logs, arguments, and backtraces may contain personal data or
 passwords. Directories are created with restricted permissions; review reports
 before sharing them with third parties.
+
+## Economy and combat tuning
+
+See [Настройка экономики и боя](docs/tuning.md) for the shared database migration, runtime commands and Editor Studio evaluator.

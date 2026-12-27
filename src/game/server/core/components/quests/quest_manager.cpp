@@ -1,3 +1,4 @@
+#include <game/server/core/balance/tuning_store.h>
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "quest_manager.h"
@@ -358,7 +359,7 @@ void CQuestManager::ShowQuestsBoardList(CPlayer* pPlayer, CQuestsBoard* pBoard) 
 		if(!pPl || !pPl->Account()->IsCrimeMaxedOut())
 			continue;
 
-		const int Reward = minimum(translate_to_percent_rest(pPlayer->Account()->GetGold(), (float)g_Config.m_SvArrestGoldOnDeath), pPlayer->Account()->GetGold());
+		const int Reward = minimum(translate_to_percent_rest(pPlayer->Account()->GetGold(), (float)TuningStore::Int("economy.arrest_gold")), pPlayer->Account()->GetGold());
 		VWanted.Add("{~} (Reward: {} gold)", Server()->ClientName(i), Reward);
 		{
 			VWanted.BeginDepth();

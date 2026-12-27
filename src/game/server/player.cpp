@@ -1,4 +1,5 @@
-﻿/* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
+﻿#include <game/server/core/balance/tuning_store.h>
+/* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "player.h"
 #include "broadcast_format.h"
@@ -776,7 +777,7 @@ void CPlayer::FormatBroadcastBasicStats(char* pBuffer, int Size, const char* pAp
 		return;
 
 	// information
-	const int LevelPercent = round_to_int(translate_to_percent(computeExperience(Account()->GetLevel()), Account()->GetExperience()));
+	const int LevelPercent = round_to_int(translate_to_percent(TuningStore::Experience(Account()->GetLevel()), Account()->GetExperience()));
 	const auto ProgressBar = mystd::string::progressBar(100, LevelPercent, 10, ":", " ");
 	const auto MaxHP = GetMaxHealth();
 	const auto MaxMP = GetMaxMana();

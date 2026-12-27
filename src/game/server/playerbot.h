@@ -28,6 +28,11 @@ class CPlayerBot : public CPlayer
 	int m_BotType {};
 	int m_BotID {};
 	int m_MobID {};
+	int m_TargetHpPower = 0;
+	int m_TargetDamagePower = 0;
+	int m_TargetGold = 0;
+	double m_TargetXpFactor = 1.;
+	void PrepareTargetFight(vec2 Spawn);
 	int m_MaxHealth{};
 	int m_Health{};
 	int m_MaxMana{};
@@ -63,6 +68,8 @@ public:
 	bool IsBot() const override { return true; }
 	int GetBotID() const { return m_BotID; }
 	int GetBotType() const { return m_BotType; }
+	double TargetXpFactor() const { return m_TargetXpFactor; }
+	int TargetGold() const { return m_TargetGold; }
 	int GetBotMobID() const { return m_MobID; }
 	int GetCurrentWorldID() const override;
 	const CTeeInfo& GetTeeInfo() const override;

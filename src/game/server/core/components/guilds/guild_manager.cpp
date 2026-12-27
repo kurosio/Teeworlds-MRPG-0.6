@@ -1,3 +1,4 @@
+#include <game/server/core/balance/tuning_store.h>
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "guild_manager.h"
@@ -2001,7 +2002,7 @@ void CGuildManager::ShowMenu(int ClientID) const
 		return;
 
 	bool HasHouse = pGuild->HasHouse();
-	const auto ExpNeed = computeExperience(pGuild->GetLevel());
+	const auto ExpNeed = TuningStore::Experience(pGuild->GetLevel());
 	const int MemberUsedSlots = (int)pGuild->GetMembers()->GetContainer().size();
 	const int MemberMaxSlots = pGuild->GetUpgrades().getRef<int>((int)GuildUpgrade::AvailableSlots);
 

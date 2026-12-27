@@ -1,6 +1,8 @@
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "playerbot.h"
+#include "core/balance/mob_scaling.h"
+#include "core/balance/tuning_store.h"
 
 #include <game/server/core/balance/balance.h>
 #include "gamecontext.h"
@@ -246,8 +248,88 @@ int CPlayerBot::CalculateAttribute(AttributeIdentifier ID, int PowerLevel, bool 
 	return SyncPercentSize;
 }
 
+// Fix the reference player at spawn. Changing equipment or moving away mid-fight
+// must not heal the mob or reroll its reward.
+void CPlayerBot::PrepareTargetFight(vec2 Spawn)
+{
+	m_TargetHpPower = m_TargetDamagePower = m_TargetGold = 0;
+	m_TargetXpFactor = 1.;
+	const bool Quest = m_BotType == TYPE_BOT_QUEST_MOB;
+	if((!Quest && m_BotType != TYPE_BOT_MOB) || !TuningStore::Targets())
+		return;
+
+	CPlayer *pNearest = nullptr;
+	float Best = std::numeric_limits<float>::max();
+	for(int i = 0; i < MAX_PLAYERS; ++i)
+	{
+		auto *p = GS()->GetPlayer(i, true, true);
+		if(!p || !p->GetCharacter() || (Quest && !m_QuestMobInfo.m_ActiveForClient[i]))
+			continue;
+		const float Distance = distance(Spawn, p->GetCharacter()->GetPos());
+		if(Distance < Best)
+		{
+			Best = Distance;
+			pNearest = p;
+		}
+	}
+	if(!pNearest)
+		return;
+
+	using A = AttributeIdentifier;
+	const auto Chance = [&](A Id) { return pNearest->GetTotalAttributeChance(Id).value_or(0) / 100.; };
+	double Equipment = 0;
+	for(int i = 0; i < static_cast<int>(ItemType::NUM_EQUIPPED); ++i)
+	{
+		const auto Item = pNearest->GetEquippedSlotItemID(static_cast<ItemType>(i));
+		if(!Item)
+			continue;
+		auto *pItem = pNearest->GetItem(*Item);
+		if(!pItem || pItem->GetDurability() <= 0)
+			continue;
+		for(const auto &Attr : pItem->Info()->GetAttributes())
+			Equipment += double(pItem->GetEnchantAttributeValue(Attr.GetID())) * Attr.Info()->GetUpgradePrice();
+	}
+	const int Level = std::max(pNearest->Account()->GetLevel(), TuningStore::Int("mobs.level_floor", 15));
+	const double Dps = std::max(1, pNearest->GetTotalAttributeValue(A::DMG)) * std::max(1., Chance(A::AttackSPD)) *
+		(1 + Chance(A::Crit) * pNearest->GetTotalAttributeValue(A::CritDMG) / 100.);
+	const double Ehp = std::max(1, pNearest->GetMaxHealth()) * (1 + Chance(A::Vampirism));
+	const bool Dungeon = GS()->IsWorldType(WorldType::Dungeon);
+	const auto Fight = MobScaling::Calculate({Dps, Ehp, Equipment / TuningStore::Curve("targets.player_power_curve", Level, 1)},
+		Quest ? "quest" : Dungeon ? "dungeon" : m_MobID < 0 ? "scenario" : "map",
+		Quest ? "quest" : m_MobInfo.m_Profile.empty() ? (m_MobInfo.m_Boss ? "boss" : "trash") : m_MobInfo.m_Profile,
+		Quest ? 100 : m_MobInfo.m_Scale, Quest ? 1 : m_MobInfo.m_PartySize, m_MobInfo.m_Tier, m_MobInfo.m_Depth);
+	const int Base = Quest ? m_QuestMobInfo.m_AttributePower : m_MobInfo.m_Power;
+	const int Min = TuningStore::Int("mobs.min_power", 1);
+	const int Cap = static_cast<int>(std::clamp(Base * TuningStore::Number("mobs.power_cap", 300) / 100,
+		double(Min), TuningStore::Number("mobs.max_power", 10000)));
+	const auto Inverse = [&](A Id, double Value) {
+		int Low = Min, High = Cap;
+		while(Low < High)
+		{
+			const int Mid = Low + (High - Low) / 2;
+			if(CalculateAttribute(Id, Mid, false) < Value)
+				Low = Mid + 1;
+			else
+				High = Mid;
+		}
+		return Low;
+	};
+	m_TargetHpPower = Inverse(A::HP, Fight.Hp - Balance::Get().GetAttributeBase(A::HP));
+	m_TargetDamagePower = Inverse(A::DMG, Fight.Damage);
+	// Never pay for power that did not fit below the actor cap.
+	const double Hp = CalculateAttribute(A::HP, m_TargetHpPower, false) + Balance::Get().GetAttributeBase(A::HP);
+	const double Damage = CalculateAttribute(A::DMG, m_TargetDamagePower, false);
+	const double ActualThreat = std::min(Fight.Threat, std::sqrt(Hp * Damage));
+	const double Paid = Fight.Gold * std::pow(ActualThreat / Fight.Threat, TuningStore::Number("rewards.reward_exponent", 85) / 100);
+	m_TargetGold = static_cast<int>(std::clamp(std::round(Paid), 1., 1000000.));
+	const double Expected = TuningStore::Curve("targets.player_power_curve", m_MobInfo.m_Level, 1);
+	m_TargetXpFactor = std::sqrt(ActualThreat / Expected);
+}
+
 int CPlayerBot::GetTotalRawAttributeValue(AttributeIdentifier ID) const
 {
+	if(m_TargetHpPower && (ID == AttributeIdentifier::HP || ID == AttributeIdentifier::DMG))
+		return CalculateAttribute(ID, ID == AttributeIdentifier::HP ? m_TargetHpPower : m_TargetDamagePower, false);
 	int AttributeValue = 10;
 
 	if(m_BotType == TYPE_BOT_EIDOLON)
@@ -328,6 +410,7 @@ void CPlayerBot::TryRespawn()
 	// create character
 	if(FinalSpawnPos.has_value())
 	{
+		PrepareTargetFight(*FinalSpawnPos);
 		const int AllocMemoryCell = m_ClientID + GS()->GetWorldID() * MAX_CLIENTS;
 		m_pCharacter = new(AllocMemoryCell) CCharacterBotAI(&GS()->m_World);
 		const bool Spawned = m_pCharacter->Spawn(this, *FinalSpawnPos);

@@ -1,3 +1,4 @@
+#include <game/server/core/balance/tuning_store.h>
 #include "mob_ai.h"
 
 #include <scenarios/base/scenario_actors.h>
@@ -79,8 +80,8 @@ void CMobAI::OnRewardPlayer(CPlayer* pPlayer, vec2 Force) const
 	// would silently flatten the curve for every level between 20-level steps.
 	{
 		const float Power = (float)maximum(1, m_pMobInfo->m_Power);
-		const float LevelScale = 1.0f + static_cast<float>(MobLevel) / 20.0f;
-		int goldGain = maximum(1, round_to_int(0.5f * sqrtf(Power) * LevelScale));
+		const float LevelScale = 1.0f + static_cast<float>(MobLevel) / TuningStore::Int("rewards.gold_level_div", 20);
+		int goldGain = m_pPlayer->TargetGold() ? m_pPlayer->TargetGold() : maximum(1, round_to_int((TuningStore::Int("rewards.gold_k", 50) / 100.f) * sqrtf(Power) * LevelScale));
 		pPlayer->Account()->GetBonusManager().ApplyBonuses(MultiplierType::Gold, &goldGain);
 
 		if(showMessages)
@@ -91,7 +92,7 @@ void CMobAI::OnRewardPlayer(CPlayer* pPlayer, vec2 Force) const
 
 	// grinding materials
 	{
-		int materialGain = calculate_loot_gain(MobLevel, 10);
+		int materialGain = calculate_loot_gain(MobLevel, TuningStore::Int("rewards.material_divider", 10));
 		pPlayer->Account()->GetBonusManager().ApplyBonuses(MultiplierType::MobDrop, &materialGain);
 		pPlayer->GetItem(itMaterial)->Add(materialGain);
 	}
@@ -99,7 +100,12 @@ void CMobAI::OnRewardPlayer(CPlayer* pPlayer, vec2 Force) const
 	// grinding experience
 	{
 		int expGain = calculate_exp_gain(PlayerLevel, MobLevel);
-		const int expBonusDrop = maximum(expGain / 3, 1);
+		if(m_pPlayer->TargetGold())
+		{
+			const double Floor = MobLevel * TuningStore::Number("rewards.exp_floor", 5) / 100;
+			expGain = static_cast<int>(std::clamp(std::max(Floor, expGain * m_pPlayer->TargetXpFactor()), 1., 1000000.));
+		}
+		const int expBonusDrop = maximum(expGain / TuningStore::Int("rewards.exp_bonus_div", 3), 1);
 		pPlayer->Account()->GetBonusManager().ApplyBonuses(MultiplierType::Experience, &expGain);
 
 		if(showMessages)
@@ -151,7 +157,7 @@ void CMobAI::OnRewardPlayer(CPlayer* pPlayer, vec2 Force) const
 
 	// skill points
 	{
-		float BaseChance = m_pMobInfo->m_Boss ? g_Config.m_SvSkillPointsDropChanceRareMob : g_Config.m_SvSkillPointsDropChanceMob;
+		float BaseChance = m_pMobInfo->m_Boss ? TuningStore::Int("progression.sp_drop_rare") : TuningStore::Int("progression.sp_drop_mob");
 		const int LevelDifference = PlayerLevel - MobLevel;
 
 		// check leveling difference

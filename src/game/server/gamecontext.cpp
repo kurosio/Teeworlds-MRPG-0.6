@@ -1,3 +1,4 @@
+#include <game/server/core/balance/tuning_store.h>
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "gamecontext.h"
@@ -656,6 +657,12 @@ void CGS::OnInit(int WorldID)
 	m_pConsole = Kernel()->RequestInterface<IConsole>();
 	m_pStorage = Kernel()->RequestInterface<IStorageEngine>();
 	Balance::Init();
+	if(WorldID == 0)
+	{
+		std::string Error;
+		if(!TuningStore::Reload(Error))
+			dbg_msg("tuning", "Keeping previous values: %s", Error.c_str());
+	}
 
 	m_World.SetGameServer(this);
 	m_Events.SetGameServer(this);
@@ -700,6 +707,7 @@ void CGS::OnConsoleInit()
 	m_pServer = Kernel()->RequestInterface<IServer>();
 	m_pConsole = Kernel()->RequestInterface<IConsole>();
 
+	TuningStore::Register(m_pConsole);
 	m_pMmoController->OnConsoleInit(m_pConsole);
 }
 

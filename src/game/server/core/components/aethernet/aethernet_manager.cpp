@@ -1,3 +1,4 @@
+#include <game/server/core/balance/tuning_store.h>
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "aethernet_manager.h"
@@ -167,7 +168,7 @@ void CAethernetManager::ShowMenu(CCharacter* pChar) const
 				{
 					const auto* pWorld = GS()->GetWorldData(pAether->GetWorldID());
 					const int Level = pWorld ? pWorld->GetRequiredLevel() : 1;
-					const int Fee = maximum(10, g_Config.m_SvTeleportFeePerDistance * Level);
+					const int Fee = maximum(10, TuningStore::Int("economy.teleport_fee") * Level);
 					VAetherElem.AddOption("AETHER_TELEPORT", MakeAnyList(pAether->GetID(), Fee), "{} (Fee {$} gold)", pAether->GetName(), Fee);
 					UnlockedPlayerZoneAethers++;
 				}

@@ -1,3 +1,4 @@
+#include <game/server/core/balance/tuning_store.h>
 #ifndef GAME_SERVER_CORE_COMPONENTS_ACCOUNTS_PROFESSION_H
 #define GAME_SERVER_CORE_COMPONENTS_ACCOUNTS_PROFESSION_H
 
@@ -41,7 +42,7 @@ public:
 
 	int GetLevel() const { return m_Level; }
 	uint64_t GetExperience() const { return m_Experience; }
-	uint64_t GetExpForNextLevel() const { return computeExperience(m_Level); }
+	uint64_t GetExpForNextLevel() const { return TuningStore::Experience(m_Level); }
 	int GetUpgradePoint() const { return m_UpgradePoint; }
 	ProfessionIdentifier GetProfessionID() const { return m_ProfessionID; }
 	bool IsProfessionType(int ProfessionType) const { return m_ProfessionType == ProfessionType; }
