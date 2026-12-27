@@ -626,9 +626,48 @@ EOF2
     fi
 }
 
+install_balance_service() {
+    local unit=mrpg-balance.service dir=/usr/local/lib/mrpg-balance
+    if [[ ! -x "$BUILD_DIR/mrpg-balance" || ! -x /usr/bin/python3 ]]; then
+        warn "Balance HTTP service needs a Linux server build and /usr/bin/python3."
+        return 0
+    fi
+    run_sudo install -d -m 0755 "$dir"
+    run_sudo install -m 0755 "$BUILD_DIR/mrpg-balance" "$dir/mrpg-balance"
+    run_sudo install -m 0644 "$PROJECT_DIR/tools/balance_http.py" "$dir/balance_http.py"
+    write_unit_file "/etc/systemd/system/$unit" <<EOF2
+[Unit]
+Description=MRPG balance model on the Docker bridge
+After=docker.service network.target
+
+[Service]
+ExecStart=/usr/bin/python3 -I $dir/balance_http.py
+Restart=on-failure
+RestartSec=10
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_INET
+SystemCallFilter=~connect
+CapabilityBoundingSet=
+TasksMax=32
+MemoryMax=192M
+
+[Install]
+WantedBy=multi-user.target
+EOF2
+    run_sudo systemctl daemon-reload
+    run_sudo systemctl enable "$unit"
+    run_sudo systemctl restart "$unit" || warn "Balance HTTP service failed to start."
+}
+
 install_or_reinstall_services() {
     print_header "INSTALL OR REINSTALL SERVICES"
     bootstrap_runtime
+    install_balance_service
     recreate_server_service_unit
     recreate_replication_guard_unit
     recreate_relay_service_unit
@@ -870,6 +909,7 @@ update_and_build() {
 
     # --- Сервис релея: создать при отсутствии (с автозапуском), иначе перезапустить ---
     ensure_relay_service
+    install_balance_service
 
     if [[ "$AUTO_RESTART_SERVICE" == "1" && -f "$SERVER_SERVICE_UNIT_PATH" ]]; then
         print_header "AUTO RESTART SERVER SERVICE"

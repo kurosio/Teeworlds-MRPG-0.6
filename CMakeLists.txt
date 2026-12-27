@@ -816,6 +816,13 @@ if(SERVER_COMPILE)
   target_include_directories(${TARGET_SERVER} PRIVATE ${SERVER_INCLUDES_DIRS})
   target_link_libraries(${TARGET_SERVER} ${LIBS} mmoteeworlds_db)
 
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(mrpg-balance tools/balance_cli.cpp)
+    target_include_directories(mrpg-balance PRIVATE src)
+    target_compile_features(mrpg-balance PRIVATE cxx_std_20)
+    add_dependencies(${TARGET_SERVER} mrpg-balance)
+  endif()
+
   list(APPEND TARGETS_OWN ${TARGET_SERVER})
   list(APPEND TARGETS_LINK ${TARGET_SERVER})
 
