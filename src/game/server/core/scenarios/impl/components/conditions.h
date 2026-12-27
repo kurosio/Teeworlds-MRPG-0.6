@@ -339,7 +339,19 @@ private:
 		if(TickBranch(Participants))
 			return;
 
-		if(m_ShowProgress && Scenario()->IsSecondBoundary())
+		if(!m_ShowProgress || !Scenario()->IsSecondBoundary())
+			return;
+		if(m_ConditionType == EConditionType::ItemCount && m_ItemScope != EItemScope::Total && !m_Invert)
+			BroadcastObjective("Condition waiting ({})", ParticipantProgress(Participants, [this](CPlayer* pPlayer)
+			{
+				return CompareInt(GetPlayerItemCount(pPlayer), m_Value);
+			}, m_EntireGroup));
+		else if(m_ConditionType == EConditionType::QuestState && !m_Invert)
+			BroadcastObjective("Condition waiting ({})", ParticipantProgress(Participants, [this](CPlayer* pPlayer)
+			{
+				return IsQuestInState(pPlayer, m_QuestID, m_QuestState, m_Step);
+			}, m_EntireGroup));
+		else
 			BroadcastObjective("Objective: condition is not met yet.");
 	}
 };
@@ -376,12 +388,10 @@ class ScenarioMovementConditionComponent final : public ConditionBranchComponent
 			return;
 		}
 
-		const int InZone = Participants.CountIf([this](CPlayer* pPlayer)
+		BroadcastObjective("Move to the marked area ({}).", ParticipantProgress(Participants, [this](CPlayer* pPlayer)
 		{
 			return IsCharacterNear(pPlayer, m_Position, GetZoneRadius());
-		});
-
-		BroadcastObjective("Move to the marked area ({}/{}).", InZone, Participants.Count());
+		}, true));
 	}
 
 public:
@@ -518,22 +528,26 @@ private:
 	virtual void ResetReplies() = 0;
 	virtual void ShowPrompt() = 0;
 	virtual void HandleReply(int ClientId, std::string_view Message) = 0;
+	virtual void AfterRepliesReset() { }
+	virtual void TickReplies() { }
 
 	void StartObjective() final
 	{
 		ResetReplies();
+		AfterRepliesReset();
 		m_ListenerScope.Register();
 	}
 
 	void TickObjective() final
 	{
-		if(!m_Hidden && Scenario()->IsSecondBoundary())
+		TickReplies();
+		if(!m_Finished && !m_Hidden && Scenario()->IsSecondBoundary())
 			ShowPrompt();
 	}
 
 	void OnPlayerChat(CPlayer* pFrom, const char* pMessage) final
 	{
-		if(pFrom && pMessage && Scenario()->IsParticipant(pFrom->GetCID()))
+		if(!m_Finished && pFrom && pMessage && Scenario()->IsParticipant(pFrom->GetCID()))
 			HandleReply(pFrom->GetCID(), pMessage);
 	}
 
@@ -635,6 +649,22 @@ class ScenarioChoiceComponent final : public ChatObjectiveComponent
 	std::vector<Option> m_vOptions;
 	//! Participants that typed each option; only `entire_group` needs more than the first one.
 	std::vector<std::set<int>> m_vTyped;
+	enum class ETie { First, Random, Fail };
+	ETie m_Tie { ETie::First };
+	bool m_Vote {}, m_Voting {};
+	ScenarioBallot m_Ballot;
+
+	std::array<int, 4> VoteCounts() const
+	{
+		return m_Ballot.Count([this](int ID, unsigned Revision) { return Scenario()->IsVoteEligible(ID, Revision); });
+	}
+
+	void Choose(int Index)
+	{
+		const auto& Option = m_vOptions[Index];
+		Scenario()->SetVariable(Option.m_Variable, Option.m_Value);
+		FinishBranch(Option.m_StepId);
+	}
 
 public:
 	//! JSON `type` of this component in a scenario blueprint.
@@ -643,6 +673,22 @@ public:
 	explicit ScenarioChoiceComponent(const nlohmann::json& j)
 		: ChatObjectiveComponent(j, false)
 	{
+		const auto Mode = j.value("mode", m_EntireGroup ? "all" : "first");
+		if(Mode != "first" && Mode != "all" && Mode != "vote")
+			throw std::invalid_argument("invalid choice mode");
+		m_EntireGroup = Mode == "all";
+		m_Vote = Mode == "vote";
+		const auto Tie = j.value("tie_break", "first");
+		if(Tie == "random")
+			m_Tie = ETie::Random;
+		else if(Tie == "fail_step")
+			m_Tie = ETie::Fail;
+		else if(Tie != "first")
+			throw std::invalid_argument("invalid choice tie_break");
+		if(m_Vote && (!std::holds_alternative<int>(m_Timeout) || std::get<int>(m_Timeout) < 5 ||
+			(m_Tie == ETie::Fail && m_FailStepId.empty())))
+			throw std::invalid_argument("choice vote needs an integer timeout of at least five seconds and a route for fail_step");
+
 		const auto Options = j.find("options");
 		if(Options == j.end() || !Options->is_array())
 			throw std::invalid_argument("options must be an array");
@@ -696,10 +742,45 @@ private:
 		for(auto& Item : m_vOptions)
 			Item.m_Available = !Item.m_When || Item.m_When->Eval(*Scenario()) != 0;
 		m_vTyped.assign(m_vOptions.size(), {});
+		m_Ballot.Clear();
+	}
+
+	void AfterRepliesReset() override
+	{
+		m_Voting = m_Vote && Scenario()->GetParticipantCount() > 1;
+		if(m_Voting)
+			StartBranchTimer();
+	}
+
+	void TickReplies() override
+	{
+		if(!m_Voting || !BranchTimeoutElapsed())
+			return;
+
+		const auto Counts = VoteCounts();
+		std::array<int, 4> Candidates {};
+		int Count = 0;
+		int Best = -1;
+		for(size_t i = 0; i < m_vOptions.size(); ++i)
+		{
+			if(!m_vOptions[i].m_Available || Counts[i] < Best)
+				continue;
+			if(Counts[i] > Best)
+			{
+				Best = Counts[i];
+				Count = 0;
+			}
+			Candidates[Count++] = i;
+		}
+		if((Best == 0 || Count > 1) && m_Tie == ETie::Fail)
+			FinishBranchFailed();
+		else
+			Choose(Candidates[m_Tie == ETie::Random ? Scenario()->Random(0, Count - 1) : 0]);
 	}
 
 	void ShowPrompt() override
 	{
+		const auto Counts = VoteCounts();
 		std::string Options;
 		for(size_t i = 0; i < m_vOptions.size(); ++i)
 		{
@@ -710,6 +791,13 @@ private:
 			Options.append(std::to_string(i + 1));
 			Options.append(") ");
 			Options.append(m_vOptions[i].m_Label);
+			if(m_Voting)
+				Options.append(" (" + std::to_string(Counts[i]) + ")");
+			else if(m_EntireGroup)
+				Options.append(" (" + std::to_string(GetParticipants().CountIf([&](CPlayer* pPlayer)
+				{
+					return m_vTyped[i].contains(pPlayer->GetCID());
+				})) + "/" + std::to_string(GetParticipants().Count()) + ")");
 		}
 		BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "Choose: {}", Options);
 	}
@@ -717,11 +805,15 @@ private:
 	void HandleReply(int ClientId, std::string_view Message) override
 	{
 		const int Index = OptionIndexFor(Message);
-		if(Index < 0 || !RecordReply(m_vTyped[Index], ClientId))
+		if(Index < 0)
 			return;
-
-		Scenario()->SetVariable(m_vOptions[Index].m_Variable, m_vOptions[Index].m_Value);
-		FinishBranch(m_vOptions[Index].m_StepId);
+		if(m_Voting)
+		{
+			if(!BranchTimeoutElapsed() && Scenario()->IsParticipantActive(ClientId))
+				m_Ballot.Cast(ClientId, Index, Scenario()->ParticipantRevision(ClientId));
+		}
+		else if(RecordReply(m_vTyped[Index], ClientId))
+			Choose(Index);
 	}
 };
 
@@ -799,15 +891,22 @@ private:
 		{
 			const auto Objective = Scenario()->ExpandCurrentObjective();
 			const int SecondsLeft = BranchSecondsLeft();
-			ForEachScenarioPlayer([this, &Objective, SecondsLeft](CPlayer* pPlayer)
-			{
-				const auto* pItem = pPlayer->GetItem(m_ItemID);
-				if(pItem)
+			if(m_EntireGroup)
+				BroadcastObjectiveProgress(SecondsLeft, "Players ready ({}).", ParticipantProgress(Participants, [this](CPlayer* pPlayer)
 				{
-					BroadcastObjectiveProgressTo(pPlayer, Objective, SecondsLeft, "Collect {} ({}/{}).",
-						pItem->Info()->GetName(), std::min(pItem->GetValue(), m_Required), m_Required);
-				}
-			});
+					const auto* pItem = pPlayer->GetItem(m_ItemID);
+					return pItem && pItem->GetValue() >= m_Required;
+				}));
+			else
+				ForEachScenarioPlayer([this, &Objective, SecondsLeft](CPlayer* pPlayer)
+				{
+					const auto* pItem = pPlayer->GetItem(m_ItemID);
+					if(pItem)
+					{
+						BroadcastObjectiveProgressTo(pPlayer, Objective, SecondsLeft, "Collect {} ({}/{}).",
+							pItem->Info()->GetName(), std::min(pItem->GetValue(), m_Required), m_Required);
+					}
+				});
 		}
 	}
 };
@@ -846,7 +945,11 @@ private:
 		if(m_CheckOnce)
 			TickBranch({});
 	}
-	void OnActiveImpl() override { TickBranch({}); }
+	void OnActiveImpl() override
+	{
+		if(!TickBranch({}) && m_EntireGroup && Scenario()->IsSecondBoundary())
+			BroadcastObjective("Waiting for the shared condition (0/{}).", GetParticipants().Count());
+	}
 };
 
 class ScenarioMobCondition final : public ConditionBranchComponent
@@ -952,7 +1055,11 @@ private:
 		}
 		return false;
 	}
-	void OnActiveImpl() override { TickBranch({}); }
+	void OnActiveImpl() override
+	{
+		if(!TickBranch({}) && m_EntireGroup && Scenario()->IsSecondBoundary())
+			BroadcastObjective("Waiting for the enemy group condition (0/{}).", GetParticipants().Count());
+	}
 };
 
 /**

@@ -50,9 +50,11 @@ bool GroupScenarioBase::AddParticipant(int ClientID)
 }
 bool GroupScenarioBase::RemoveParticipant(int ClientID)
 {
+	if(!m_vParticipantIDs.erase(ClientID))
+		return false;
 	ClearCinematic(ClientID);
 	ForgetDetachedClient(ClientID);
-	return m_vParticipantIDs.erase(ClientID) != 0;
+	return true;
 }
 
 bool GroupScenarioBase::SpendParticipantLife(int ClientID)

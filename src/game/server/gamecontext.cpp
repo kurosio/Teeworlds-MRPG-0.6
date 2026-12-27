@@ -899,14 +899,15 @@ void CGS::OnMessage(int MsgID, CUnpacker* pUnpacker, int ClientID)
 				return;
 
 			const std::string_view Message = pMsg->m_pMessage;
-			if(Message == "/skip" || Message == "/scene_interact")
+			if(Message == "/skip" || Message == "/skip no" || Message == "/scene_interact")
 			{
-				const bool Skip = Message == "/skip";
+				const bool Skip = Message != "/scene_interact";
+				const bool Support = Message != "/skip no";
 				const auto TryScene = [&](ScenarioBase* pScene)
 				{
-					return pScene && pScene->HandleCutsceneCommand(ClientID, Skip);
+					return pScene && pScene->HandleCutsceneCommand(ClientID, Skip, Support);
 				};
-				if(!ScenarioPlayerManager()->HandleCutsceneCommand(ClientID, Skip) &&
+				if(!ScenarioPlayerManager()->HandleCutsceneCommand(ClientID, Skip, Support) &&
 					!TryScene(ScenarioGroupManager()->GetActiveScenarioByPlayer(ClientID).get()) &&
 					!TryScene(ScenarioWorldManager()->GetActiveScenarioByPlayer(ClientID).get()))
 					Chat(ClientID, "No available cutscene action.");

@@ -1026,7 +1026,10 @@ void ScenarioBase::SetupCutscenes(const nlohmann::json& Blueprint)
 		Group.m_ID = Json.at("id").get<std::string>();
 		Group.m_Invoke = Json.value("invoke", "immediately");
 		const auto Awards = Json.value("awards", "none");
-		if(Group.m_ID.empty() || !IDs.insert(Group.m_ID).second || Json.value("skip_mode", "personal") != "personal" ||
+		const auto SkipMode = Json.value("skip_mode", "personal");
+		Group.m_Vote = SkipMode == "vote";
+		if(Group.m_ID.empty() || !IDs.insert(Group.m_ID).second || (SkipMode != "personal" && !Group.m_Vote) ||
+			(Group.m_Vote && !Json.contains("skip_after")) ||
 			(Awards != "none" && Awards != "grant"))
 			throw std::invalid_argument("invalid id, skip_mode or awards");
 		const int Speed = Server()->TickSpeed();
@@ -1077,8 +1080,16 @@ void ScenarioBase::SetupCutscenes(const nlohmann::json& Blueprint)
 				const auto Ticks = Component.find("execution_time");
 				int64_t Duration = Ticks != Component.end() && Ticks->is_number_integer() ?
 					std::max(0, Ticks->get<int>()) : ScenarioSecondsToTicks(ParseScenarioSeconds(Component, "execution_time_s"), Speed);
-				if(Component.value("type", "") == "wait" && Component.contains("duration") && Component["duration"].is_number_integer())
+				const auto Type = Component.value("type", "");
+				if(Type == "wait" && Component.contains("duration") && Component["duration"].is_number_integer())
 					Duration = std::max(Duration, int64_t(Component["duration"].get<int>()) * Speed);
+				if(Type == "camera" && Component.contains("keys"))
+				{
+					const auto& Keys = Component.at("keys");
+					Duration = std::max(Duration, int64_t(ScenarioSecondsToTicks(ParseScenarioSeconds(Keys.back(), "t"), Speed)));
+				}
+				if(Type == "choice" && Component.value("mode", "") == "vote" && GetParticipantCount() > 1)
+					Duration = std::max(Duration, int64_t(Component.at("timeout").get<int>()) * Speed);
 				const int64_t At = ScenarioSecondsToTicks(ParseScenarioSeconds(Component, "at"), Speed);
 				if(Logic == "sequential")
 					Length = std::max(Length, At) + std::max<int64_t>(1, Duration);
@@ -1159,6 +1170,7 @@ bool ScenarioBase::TryStartStep()
 		if(!Ready)
 			return false;
 		m_ActiveCutscene = It->second;
+		m_SkipBallot.Clear();
 		m_CutsceneTick = Server()->Tick();
 		dbg_msg("cutscene", "scenario=%d group=%s event=start tick=%d planned_ticks=%lld", m_ScenarioID,
 			Group.m_ID.c_str(), Server()->Tick(), static_cast<long long>(Group.m_PlannedTicks));
@@ -1186,7 +1198,61 @@ void ScenarioBase::EndCutscene(const char* pEvent)
 	ClearCinematic();
 }
 
-bool ScenarioBase::HandleCutsceneCommand(int ClientID, bool Skip)
+unsigned ScenarioBase::ParticipantRevision(int ClientID) const
+{
+	const auto It = m_ParticipantRevisions.find(ClientID);
+	return It == m_ParticipantRevisions.end() ? 0 : It->second;
+}
+
+bool ScenarioBase::IsVoteEligible(int ClientID, unsigned Revision) const
+{
+	return ParticipantRevision(ClientID) == Revision && IsParticipantActive(ClientID);
+}
+
+void ScenarioBase::SkipCutsceneGroup()
+{
+	const size_t Index = *m_ActiveCutscene;
+	const auto& Group = m_vCutscenes[Index];
+	ForEachClientID([&](int ClientID)
+	{
+		dbg_msg("cutscene", "scenario=%d group=%s event=skipped client=%d tick=%d elapsed_ticks=%lld",
+			m_ScenarioID, Group.m_ID.c_str(), ClientID, Server()->Tick(), static_cast<long long>(Server()->Tick() - m_CutsceneTick));
+		if(Group.m_Grant)
+			if(auto* pPlayer = GS()->GetPlayer(ClientID))
+				GrantCompletionRewards(pPlayer);
+	});
+	m_SkippedCutscenes.insert(Index);
+	m_QueuedStep.reset();
+	EndCutscene("ended");
+	AdvanceStep(Group.m_SkipTo);
+}
+
+bool ScenarioBase::TickCutsceneVote(bool Announce)
+{
+	if(!m_ActiveCutscene || m_CompleteRequested || !m_vCutscenes[*m_ActiveCutscene].m_Vote ||
+		Server()->Tick() - m_CutsceneTick < m_vCutscenes[*m_ActiveCutscene].m_SkipAfter)
+		return false;
+
+	const auto Counts = m_SkipBallot.Count([this](int ID, unsigned Revision) { return IsVoteEligible(ID, Revision); });
+	int Active = 0;
+	ForEachClientID([&](int ID) { Active += IsParticipantActive(ID); });
+	if(Counts[0] > Active / 2)
+	{
+		dbg_msg("cutscene", "scenario=%d group=%s event=majority yes=%d no=%d active=%d tick=%d",
+			m_ScenarioID, m_vCutscenes[*m_ActiveCutscene].m_ID.c_str(), Counts[0], Counts[1], Active, Server()->Tick());
+		SkipCutsceneGroup();
+		return true;
+	}
+	if(Announce && IsSecondBoundary())
+		ForEachClientID([&](int ID)
+		{
+			GS()->Broadcast(ID, BroadcastPriority::GameAlert, Server()->TickSpeed(),
+				"Skip cutscene: {} / {}. /skip or /skip no", Counts[0], Active);
+		});
+	return false;
+}
+
+bool ScenarioBase::HandleCutsceneCommand(int ClientID, bool Skip, bool Support)
 {
 	if(!m_Running || m_CompleteRequested || !IsParticipantActive(ClientID))
 		return false;
@@ -1209,6 +1275,17 @@ bool ScenarioBase::HandleCutsceneCommand(int ClientID, bool Skip)
 		GS()->Chat(ClientID, "This cutscene cannot be skipped yet.");
 		return true;
 	}
+
+	if(Group.m_Vote)
+	{
+		m_SkipBallot.Cast(ClientID, Support ? 0 : 1, ParticipantRevision(ClientID));
+		dbg_msg("cutscene", "scenario=%d group=%s event=vote client=%d support=%d tick=%d",
+			m_ScenarioID, Group.m_ID.c_str(), ClientID, Support, Server()->Tick());
+		TickCutsceneVote(false);
+		return true;
+	}
+	if(!Support)
+		return false;
 
 	const bool Shared = GetParticipantCount() > 1;
 	if(Shared && Group.m_SkipTo != END_SCENARIO_STEP_ID)
@@ -1346,6 +1423,9 @@ void ScenarioBase::Tick()
 		Stop();
 		return;
 	}
+
+	if(TickCutsceneVote())
+		return;
 
 	constexpr size_t MAX_IMMEDIATE_TRANSITIONS = 64;
 	std::array<std::string_view, 8> aRecentSteps {};

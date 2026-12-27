@@ -384,12 +384,13 @@ private:
 			if(!Done && Scenario()->IsSecondBoundary())
 			{
 				const int Percent = static_cast<int>(100 * m_ProgressTicks / m_GoalTicks);
+				const auto Ready = ParticipantProgress(GetParticipants(), [&](CPlayer* pPlayer) { return IsCharacterNear(pPlayer, Pos, m_Radius); });
 				if(m_Mode == EMode::Escort)
 				{
 					if(!Near)
 					{
 						if(m_EntireGroup)
-							BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "ESCORT PAUSED: bring every player within {} units of the cargo. Route progress: {}%.", m_Radius, Percent);
+							BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "ESCORT PAUSED: bring every player within {} units of the cargo ({}). Route progress: {}%.", m_Radius, Ready, Percent);
 						else
 							BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "ESCORT PAUSED: bring at least one player within {} units of the cargo. Route progress: {}%.", m_Radius, Percent);
 					}
@@ -401,7 +402,7 @@ private:
 				else if(!Near)
 				{
 					if(m_EntireGroup)
-						BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "DEFEND: every player must enter the marked circle. Progress: {}%.", Percent);
+						BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "DEFEND: every player must enter the marked circle ({}). Progress: {}%.", Ready, Percent);
 					else
 						BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "DEFEND: at least one player must enter the marked circle. Progress: {}%.", Percent);
 				}
@@ -740,7 +741,8 @@ private:
 		if(Scenario()->IsHalfSecondBoundary())
 			GS()->CreateHammerHit(m_Position, Scenario()->GetClientsMask());
 
-		if(!IsConditionMet(GetParticipants()))
+		const auto Participants = GetParticipants();
+		if(!IsConditionMet(Participants))
 		{
 			// losing the point cancels the capture, the group has to start over
 			if (m_ActivationTick >= 0)
@@ -749,7 +751,8 @@ private:
 				BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "Capture interrupted. Return to the marked point.");
 			}
 			else if(Scenario()->IsSecondBoundary())
-				BroadcastObjectiveProgress(ObjectiveSecondsLeft(), m_EntireGroup ? "Gather at the marked point." : "Reach the marked point.");
+				BroadcastObjectiveProgress(ObjectiveSecondsLeft(), "Reach the marked point ({}).",
+					ParticipantProgress(Participants, [this](CPlayer* pPlayer) { return IsCharacterNear(pPlayer, m_Position, CAPTURE_RADIUS); }));
 
 			return;
 		}

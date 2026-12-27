@@ -260,8 +260,9 @@ private:
  * @class ScenarioFollowCameraComponent
  * @brief A component that locks the camera of all participating players onto a specific world position.
  */
-class ScenarioFollowCameraComponent final : public PlayerAwareComponent
+class ScenarioFollowCameraComponent : public PlayerAwareComponent
 {
+protected:
 	vec2 m_Pos {};
 	bool m_Smooth {};
 
@@ -276,7 +277,7 @@ public:
 	//! JSON `type` of this component in a scenario blueprint.
 	static constexpr std::string_view Name = "follow_camera";
 
-private:
+protected:
 	void OnActiveImpl() override
 	{
 		if(GetExecutionTimeTick() <= 0)
@@ -303,6 +304,127 @@ private:
 // -------------------------------------------------------
 // Player actions
 // -------------------------------------------------------
+
+class ScenarioCameraComponent final : public ScenarioFollowCameraComponent
+{
+	enum class EEase { Linear, In, Out, InOut };
+	struct Key
+	{
+		vec2 m_Pos;
+		double m_Time;
+		EEase m_Ease;
+	};
+	std::vector<Key> m_Keys;
+	std::string m_FollowTag;
+	std::optional<vec2> m_Anchor;
+	double m_RestoreSeconds;
+	int m_StartTick {};
+	bool m_Legacy;
+
+	static EEase ParseEase(const std::string& Ease)
+	{
+		if(Ease == "linear") return EEase::Linear;
+		if(Ease == "ease_in") return EEase::In;
+		if(Ease == "ease_out") return EEase::Out;
+		if(Ease == "ease_in_out") return EEase::InOut;
+		throw std::invalid_argument("invalid camera ease");
+	}
+
+	vec2 PositionAt(double Time) const
+	{
+		const auto Next = std::ranges::upper_bound(m_Keys, Time, {}, &Key::m_Time);
+		if(Next == m_Keys.begin())
+			return Next->m_Pos;
+		const auto& Previous = *std::prev(Next);
+		if(Next == m_Keys.end())
+			return Previous.m_Pos;
+		const float t = (Time - Previous.m_Time) / (Next->m_Time - Previous.m_Time);
+		float Amount = t;
+		switch(Next->m_Ease)
+		{
+		case EEase::Linear: break;
+		case EEase::In: Amount = t * t; break;
+		case EEase::Out: Amount = t * (2.f - t); break;
+		case EEase::InOut: Amount = t * t * (3.f - 2.f * t); break;
+		}
+		return lerp(Previous.m_Pos, Next->m_Pos, Amount);
+	}
+
+	void Apply(double Time)
+	{
+		if(!m_FollowTag.empty())
+			if(const auto Position = Scenario()->ActorPosition(m_FollowTag))
+				m_Anchor = Position;
+
+		const vec2 Position = PositionAt(Time) + m_Anchor.value_or(vec2 {});
+		const int Restore = ScenarioSecondsToTicks(m_RestoreSeconds, Server()->TickSpeed());
+		ForEachScenarioPlayer([&](CPlayer* pPlayer)
+		{
+			if(pPlayer->GetCharacter())
+				pPlayer->LockedView().Track(Position, Restore, this);
+		});
+	}
+
+public:
+	static constexpr std::string_view Name = "camera";
+	explicit ScenarioCameraComponent(const nlohmann::json& j)
+		: ScenarioFollowCameraComponent(j), m_FollowTag(j.value("follow_tag", "")),
+		  m_RestoreSeconds(ParseScenarioSeconds(j, "restore_seconds", 0.5)), m_Legacy(j.value("mode", "track") == "legacy")
+	{
+		if(const auto Mode = j.value("mode", "track"); Mode != "legacy" && Mode != "track")
+			throw std::invalid_argument("invalid camera mode");
+		if(m_Legacy && !j.contains("keys"))
+			return;
+		const auto& Keys = j.at("keys");
+		if(!Keys.is_array() || Keys.empty() || Keys.size() > 128)
+			throw std::invalid_argument("camera needs 1..128 keys");
+		for(const auto& Json : Keys)
+		{
+			const auto Pos = Json.at("pos");
+			const vec2 Position(Pos.at("x").get<float>(), Pos.at("y").get<float>());
+			const double Time = ParseScenarioSeconds(Json, "t");
+			if(!Json.contains("t") || !std::isfinite(Position.x) || !std::isfinite(Position.y) ||
+				(!m_Keys.empty() && Time <= m_Keys.back().m_Time))
+				throw std::invalid_argument("invalid camera position or key time");
+			m_Keys.push_back({Position, Time, ParseEase(Json.value("ease", "linear"))});
+		}
+		m_Pos = m_Keys.front().m_Pos;
+	}
+
+private:
+	void OnStartImpl() override
+	{
+		m_StartTick = Server()->Tick();
+		if(m_Legacy)
+			return;
+		m_Anchor.reset();
+		Apply(0);
+	}
+
+	void OnActiveImpl() override
+	{
+		const double Elapsed = (int64_t(Server()->Tick()) - m_StartTick) / double(Server()->TickSpeed());
+		if(m_Legacy)
+		{
+			if(!m_Keys.empty() && Elapsed < m_Keys.back().m_Time)
+				ForEachScenarioPlayer([this](CPlayer* pPlayer) { pPlayer->LockedView().ViewLock(m_Pos, m_Smooth); });
+			else
+				ScenarioFollowCameraComponent::OnActiveImpl();
+			return;
+		}
+		Apply(Elapsed);
+		if(Elapsed >= m_Keys.back().m_Time && GetExecutionTimeTick() <= 0)
+			Finish();
+	}
+
+	void OnEndImpl() override
+	{
+		if(m_Legacy)
+			ScenarioFollowCameraComponent::OnEndImpl();
+		else
+			ForEachScenarioPlayer([this](CPlayer* pPlayer) { pPlayer->LockedView().Reset(this); });
+	}
+};
 
 /**
  * @class ScenarioTeleportComponent
