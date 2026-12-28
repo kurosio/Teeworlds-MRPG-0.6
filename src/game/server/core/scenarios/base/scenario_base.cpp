@@ -1,8 +1,5 @@
 #include "scenario_base.h"
 #include "scenario_events.h"
-#include "scenario_base_player.h"
-
-#include <scenarios/managers/scenario_player_manager.h>
 
 #include <game/server/gamecontext.h>
 
@@ -18,25 +15,6 @@
 
 namespace
 {
-	class CutsceneContinuation final : public PlayerScenarioBase
-	{
-		int m_Kind;
-		std::function<void(CutsceneContinuation&)> m_Setup;
-
-		bool OnStopConditions() override { return !GS()->GetPlayerChar(m_ClientID); }
-		void OnSetupScenario() override
-		{
-			PlayerScenarioBase::OnSetupScenario();
-			m_Setup(*this);
-			m_Setup = {};
-		}
-
-	public:
-		CutsceneContinuation(int Kind, const nlohmann::json& Blueprint, std::function<void(CutsceneContinuation&)> Setup)
-			: m_Kind(Kind), m_Setup(std::move(Setup)) { SetBlueprint(Blueprint); }
-		int GetSceneKind() const override { return m_Kind; }
-		bool IsGroupScenario() const override { return true; }
-	};
 	//! Guard for the timing helpers: a broken tick speed must not turn into a division by zero.
 	int GetSafeInterval(int TickSpeed, int Rate)
 	{
@@ -555,8 +533,6 @@ void ScenarioBase::Start()
 
 	m_InvalidBlueprint = false;
 	m_PlayedSounds.clear();
-	m_DetachedClients.clear();
-	m_SkippedCutscenes.clear();
 	m_Variables.clear();
 	m_SpawnedTags.clear();
 	m_pEvents.reset();
@@ -1019,55 +995,30 @@ void ScenarioBase::SetupCutscenes(const nlohmann::json& Blueprint)
 	std::set<std::string> IDs;
 	for(const auto& Json : Groups)
 	{
-		if(!Json.value("skippable", false))
+		if(!Json.value("cutscene", false))
 			continue;
 
 		CutsceneGroup Group;
 		Group.m_ID = Json.at("id").get<std::string>();
-		Group.m_Invoke = Json.value("invoke", "immediately");
-		const auto Awards = Json.value("awards", "none");
-		const auto SkipMode = Json.value("skip_mode", "personal");
-		Group.m_Vote = SkipMode == "vote";
-		if(Group.m_ID.empty() || !IDs.insert(Group.m_ID).second || (SkipMode != "personal" && !Group.m_Vote) ||
-			(Group.m_Vote && !Json.contains("skip_after")) ||
-			(Awards != "none" && Awards != "grant"))
-			throw std::invalid_argument("invalid id, skip_mode or awards");
+		if(Group.m_ID.empty() || !IDs.insert(Group.m_ID).second)
+			throw std::invalid_argument("cutscene needs a unique id");
 		const int Speed = Server()->TickSpeed();
-		Group.m_SkipAfter = ScenarioSecondsToTicks(ParseScenarioSeconds(Json, "skip_after", 3), Speed);
-		Group.m_InvokeAfter = ScenarioSecondsToTicks(ParseScenarioSeconds(Json, "invoke_after", 3), Speed);
 		const auto& Steps = Json.at("steps");
 		if(!Steps.is_array() || Steps.empty())
 			throw std::invalid_argument("group needs steps");
-		size_t Last = 0;
+		size_t First = m_vStepOrder.size(), Last = 0;
 		for(const auto& Value : Steps)
 		{
 			const auto ID = Value.get<StepId>();
 			const auto It = m_mSteps.find(ID);
 			if(It == m_mSteps.end() || !m_CutsceneSteps.emplace(ID, m_vCutscenes.size()).second)
 				throw std::invalid_argument("unknown or shared group step");
+			First = std::min(First, It->second.m_OrderIndex);
 			Last = std::max(Last, It->second.m_OrderIndex);
 		}
-		Group.m_SkipTo = Json.value("skip_to", Last + 1 < m_vStepOrder.size() ? m_vStepOrder[Last + 1] : END_SCENARIO_STEP_ID);
-		if((Group.m_SkipTo != END_SCENARIO_STEP_ID && !m_mSteps.contains(Group.m_SkipTo)) ||
-			std::find(Steps.begin(), Steps.end(), nlohmann::json(Group.m_SkipTo)) != Steps.end())
-			throw std::invalid_argument("invalid skip_to");
-		if(Group.m_Invoke == "enter_area")
-		{
-			const auto& Area = Json.at("area");
-			Group.m_Center = vec2(Area.at("x").get<float>(), Area.at("y").get<float>());
-			Group.m_Radius = Area.at("radius").get<float>();
-			if(!std::isfinite(Group.m_Center->x) || !std::isfinite(Group.m_Center->y) ||
-				!(Group.m_Radius > 0 && Group.m_Radius <= 32768))
-				throw std::invalid_argument("invalid invocation area");
-		}
-		else if(Group.m_Invoke == "interact")
-		{
-			Group.m_Tag = Json.at("tag").get<std::string>();
-			if(Group.m_Tag.empty())
-				throw std::invalid_argument("interact needs an actor tag");
-		}
-		else if(Group.m_Invoke != "immediately" && Group.m_Invoke != "timer" && Group.m_Invoke != "event")
-			throw std::invalid_argument("unknown invoke mode");
+		if(Last - First + 1 != Steps.size())
+			throw std::invalid_argument("cutscene steps must be consecutive");
+		Group.m_SkipTo = Last + 1 < m_vStepOrder.size() ? m_vStepOrder[Last + 1] : END_SCENARIO_STEP_ID;
 		for(const auto& Step : Blueprint.at("steps"))
 		{
 			if(std::find(Steps.begin(), Steps.end(), Step.at("id")) == Steps.end())
@@ -1097,7 +1048,6 @@ void ScenarioBase::SetupCutscenes(const nlohmann::json& Blueprint)
 					Length = std::min(Length, At + Duration);
 				else
 					Length = std::max(Length, At + Duration);
-				Group.m_Grant |= Awards == "grant" && Component.value("type", "") == "scenario_complete" && Component.value("successful", true);
 			}
 			Group.m_PlannedTicks += std::max<int64_t>(std::max<int64_t>(1, Length), m_mSteps.at(Step.at("id").get<StepId>()).m_DelayTicks);
 		}
@@ -1127,63 +1077,27 @@ void ScenarioBase::GrantCompletionRewards(CPlayer* pPlayer) const
 	}
 }
 
-StepId ScenarioBase::ResolveCutsceneTarget(StepId Target) const
-{
-	for(size_t Count = 0; Count <= m_vCutscenes.size(); ++Count)
-	{
-		const auto It = m_CutsceneSteps.find(Target);
-		if(It == m_CutsceneSteps.end() || !m_SkippedCutscenes.contains(It->second))
-			return Target;
-		Target = m_vCutscenes[It->second].m_SkipTo;
-	}
-	return END_SCENARIO_STEP_ID;
-}
-
-void ScenarioBase::EnterStep(const StepId& ID, bool Invoked)
+void ScenarioBase::EnterStep(const StepId& ID)
 {
 	const auto It = m_CutsceneSteps.find(ID);
 	if(m_ActiveCutscene && (It == m_CutsceneSteps.end() || It->second != *m_ActiveCutscene))
 		EndCutscene("ended");
 	m_CurrentStepId = ID;
-	m_StepArrivalTick = Server() ? Server()->Tick() : 0;
-	m_CutsceneInvoked = Invoked;
-	m_StepStarted = false;
-	TryStartStep();
-}
-
-bool ScenarioBase::TryStartStep()
-{
-	if(m_StepStarted)
-		return true;
-	if(const auto It = m_CutsceneSteps.find(m_CurrentStepId); It != m_CutsceneSteps.end() && !m_ActiveCutscene)
+	if(It != m_CutsceneSteps.end() && !m_ActiveCutscene)
 	{
 		const auto& Group = m_vCutscenes[It->second];
-		bool Ready = Group.m_Invoke == "immediately" ||
-			(Group.m_Invoke == "timer" && Server()->Tick() - m_StepArrivalTick >= Group.m_InvokeAfter) ||
-			((Group.m_Invoke == "event" || Group.m_Invoke == "interact") && m_CutsceneInvoked);
-		if(Group.m_Center)
-			ForEachClientID([&](int ClientID)
-			{
-				if(const auto* pCharacter = GS()->GetPlayerChar(ClientID))
-					Ready |= distance(pCharacter->GetPos(), *Group.m_Center) <= Group.m_Radius;
-			});
-		if(!Ready)
-			return false;
 		m_ActiveCutscene = It->second;
 		m_SkipBallot.Clear();
 		m_CutsceneTick = Server()->Tick();
 		dbg_msg("cutscene", "scenario=%d group=%s event=start tick=%d planned_ticks=%lld", m_ScenarioID,
 			Group.m_ID.c_str(), Server()->Tick(), static_cast<long long>(Group.m_PlannedTicks));
-		ForEachClientID([this, &Group](int ClientID)
-		{
-			GS()->Chat(ClientID, "Use /skip to skip this cutscene after {} seconds.",
-				double(Group.m_SkipAfter) / Server()->TickSpeed());
-		});
+		int Active = 0;
+		ForEachClientID([&](int ClientID) { Active += IsParticipantActive(ClientID); });
+		UpdateCutsceneVotePanel(0, Active);
 	}
 	m_StepStarted = true;
 	if(auto* pStep = GetCurrentStep())
 		pStep->Start();
-	return true;
 }
 
 void ScenarioBase::EndCutscene(const char* pEvent)
@@ -1194,6 +1108,10 @@ void ScenarioBase::EndCutscene(const char* pEvent)
 	dbg_msg("cutscene", "scenario=%d group=%s event=%s tick=%d elapsed_ticks=%lld planned_ticks=%lld", m_ScenarioID,
 		Group.m_ID.c_str(), pEvent, Server()->Tick(), static_cast<long long>(Server()->Tick() - m_CutsceneTick),
 		static_cast<long long>(Group.m_PlannedTicks));
+	for(const int ID : m_CutsceneVoteClients)
+		if(auto* pPlayer = GS()->GetPlayer(ID))
+			pPlayer->ClearCutsceneVote(this);
+	m_CutsceneVoteClients.clear();
 	m_ActiveCutscene.reset();
 	ClearCinematic();
 }
@@ -1211,26 +1129,52 @@ bool ScenarioBase::IsVoteEligible(int ClientID, unsigned Revision) const
 
 void ScenarioBase::SkipCutsceneGroup()
 {
-	const size_t Index = *m_ActiveCutscene;
-	const auto& Group = m_vCutscenes[Index];
-	ForEachClientID([&](int ClientID)
-	{
-		dbg_msg("cutscene", "scenario=%d group=%s event=skipped client=%d tick=%d elapsed_ticks=%lld",
-			m_ScenarioID, Group.m_ID.c_str(), ClientID, Server()->Tick(), static_cast<long long>(Server()->Tick() - m_CutsceneTick));
-		if(Group.m_Grant)
-			if(auto* pPlayer = GS()->GetPlayer(ClientID))
-				GrantCompletionRewards(pPlayer);
-	});
-	m_SkippedCutscenes.insert(Index);
+	const auto& Group = m_vCutscenes[*m_ActiveCutscene];
+	dbg_msg("cutscene", "scenario=%d group=%s event=skipped tick=%d", m_ScenarioID,
+		Group.m_ID.c_str(), Server()->Tick());
 	m_QueuedStep.reset();
-	EndCutscene("ended");
 	AdvanceStep(Group.m_SkipTo);
 }
 
-bool ScenarioBase::TickCutsceneVote(bool Announce)
+void ScenarioBase::InvalidateParticipantVote(int ClientID)
 {
-	if(!m_ActiveCutscene || m_CompleteRequested || !m_vCutscenes[*m_ActiveCutscene].m_Vote ||
-		Server()->Tick() - m_CutsceneTick < m_vCutscenes[*m_ActiveCutscene].m_SkipAfter)
+	++m_ParticipantRevisions[ClientID];
+	if(m_CutsceneVoteClients.erase(ClientID))
+		if(auto* pPlayer = GS()->GetPlayer(ClientID))
+			pPlayer->ClearCutsceneVote(this);
+}
+
+void ScenarioBase::UpdateCutsceneVotePanel(int Yes, int Active)
+{
+	std::erase_if(m_CutsceneVoteClients, [this](int ID)
+	{
+		if(auto* pPlayer = GS()->GetPlayer(ID))
+		{
+			if(IsParticipant(ID))
+				return false;
+			pPlayer->ClearCutsceneVote(this);
+		}
+		return true;
+	});
+	ForEachClientID([&](int ID)
+	{
+		if(auto* pPlayer = GS()->GetPlayer(ID); pPlayer && pPlayer->ShowCutsceneVote(this, Yes, Active))
+			m_CutsceneVoteClients.insert(ID);
+	});
+}
+
+void ScenarioBase::HandleCutsceneVote(int ClientID)
+{
+	if(!m_ActiveCutscene || m_CompleteRequested || !IsParticipantActive(ClientID))
+		return;
+
+	m_SkipBallot.Cast(ClientID, 0, ParticipantRevision(ClientID));
+	TickCutsceneVote();
+}
+
+bool ScenarioBase::TickCutsceneVote()
+{
+	if(!m_ActiveCutscene || m_CompleteRequested)
 		return false;
 
 	const auto Counts = m_SkipBallot.Count([this](int ID, unsigned Revision) { return IsVoteEligible(ID, Revision); });
@@ -1238,96 +1182,11 @@ bool ScenarioBase::TickCutsceneVote(bool Announce)
 	ForEachClientID([&](int ID) { Active += IsParticipantActive(ID); });
 	if(Counts[0] > Active / 2)
 	{
-		dbg_msg("cutscene", "scenario=%d group=%s event=majority yes=%d no=%d active=%d tick=%d",
-			m_ScenarioID, m_vCutscenes[*m_ActiveCutscene].m_ID.c_str(), Counts[0], Counts[1], Active, Server()->Tick());
 		SkipCutsceneGroup();
 		return true;
 	}
-	if(Announce && IsSecondBoundary())
-		ForEachClientID([&](int ID)
-		{
-			GS()->Broadcast(ID, BroadcastPriority::GameAlert, Server()->TickSpeed(),
-				"Skip cutscene: {} / {}. /skip or /skip no", Counts[0], Active);
-		});
+	UpdateCutsceneVotePanel(Counts[0], Active);
 	return false;
-}
-
-bool ScenarioBase::HandleCutsceneCommand(int ClientID, bool Skip, bool Support)
-{
-	if(!m_Running || m_CompleteRequested || !IsParticipantActive(ClientID))
-		return false;
-	if(!Skip)
-	{
-		const auto It = m_CutsceneSteps.find(m_CurrentStepId);
-		if(m_StepStarted || It == m_CutsceneSteps.end() || m_vCutscenes[It->second].m_Invoke != "interact")
-			return false;
-		const auto Position = ActorPosition(m_vCutscenes[It->second].m_Tag);
-		m_CutsceneInvoked = Position && distance(GS()->GetPlayerChar(ClientID)->GetPos(), *Position) <= 96;
-		return m_CutsceneInvoked;
-	}
-	if(!m_ActiveCutscene)
-		return false;
-
-	const size_t Index = *m_ActiveCutscene;
-	const auto& Group = m_vCutscenes[Index];
-	if(Server()->Tick() - m_CutsceneTick < Group.m_SkipAfter)
-	{
-		GS()->Chat(ClientID, "This cutscene cannot be skipped yet.");
-		return true;
-	}
-
-	if(Group.m_Vote)
-	{
-		m_SkipBallot.Cast(ClientID, Support ? 0 : 1, ParticipantRevision(ClientID));
-		dbg_msg("cutscene", "scenario=%d group=%s event=vote client=%d support=%d tick=%d",
-			m_ScenarioID, Group.m_ID.c_str(), ClientID, Support, Server()->Tick());
-		TickCutsceneVote(false);
-		return true;
-	}
-	if(!Support)
-		return false;
-
-	const bool Shared = GetParticipantCount() > 1;
-	if(Shared && Group.m_SkipTo != END_SCENARIO_STEP_ID)
-	{
-		m_DetachedClients.insert(ClientID);
-		const int ID = GS()->ScenarioPlayerManager()->RegisterScenario<CutsceneContinuation>(ClientID, GetSceneKind(), m_Blueprint,
-			[&](CutsceneContinuation& Run)
-			{
-				Run.m_SkippedCutscenes = m_SkippedCutscenes;
-				Run.m_SkippedCutscenes.insert(Index);
-				Run.m_StartStepId = Run.ResolveCutsceneTarget(Group.m_SkipTo);
-				Run.m_Variables = m_Variables;
-				Run.m_PlayedSounds = m_PlayedSounds;
-				Run.m_Lives = m_Lives;
-				Run.m_ScenarioFlags = m_ScenarioFlags;
-				Run.m_SpawnPos = m_SpawnPos;
-				Run.m_vRewards = m_vRewards;
-			});
-		if(ID < 0)
-		{
-			m_DetachedClients.erase(ClientID);
-			GS()->Chat(ClientID, "The cutscene continuation could not start.");
-			return true;
-		}
-	}
-	else if(Shared)
-		m_DetachedClients.insert(ClientID);
-
-	dbg_msg("cutscene", "scenario=%d group=%s event=skipped client=%d tick=%d elapsed_ticks=%lld",
-		m_ScenarioID, Group.m_ID.c_str(), ClientID, Server()->Tick(),
-		static_cast<long long>(Server()->Tick() - m_CutsceneTick));
-	if(Group.m_Grant)
-		GrantCompletionRewards(GS()->GetPlayer(ClientID));
-	ClearCinematic(ClientID);
-	if(!Shared)
-	{
-		m_SkippedCutscenes.insert(Index);
-		m_QueuedStep.reset();
-		EndCutscene("ended");
-		AdvanceStep(Group.m_SkipTo);
-	}
-	return true;
 }
 
 void ScenarioBase::SetCinematic(bool On)
@@ -1439,13 +1298,11 @@ void ScenarioBase::Tick()
 	{
 		if(const auto* pStep = GetCurrentStep())
 			RecordTransition(pStep->GetID());
-		AdvanceStep(std::exchange(m_QueuedStep, std::nullopt), true);
+		AdvanceStep(std::exchange(m_QueuedStep, std::nullopt));
 		if(!m_Running)
 			return;
 	}
 
-	if(!TryStartStep())
-		return;
 
 	if(auto* pStep = GetCurrentStep(); pStep && pStep->m_TimeoutTick && Server()->Tick() >= pStep->m_TimeoutTick)
 	{
@@ -1465,8 +1322,6 @@ void ScenarioBase::Tick()
 			return;
 		}
 
-		if(!TryStartStep())
-			return;
 		pStep->Tick();
 		if(m_CompleteRequested)
 		{
@@ -1503,7 +1358,7 @@ void ScenarioBase::Tick()
 	}
 }
 
-void ScenarioBase::AdvanceStep(std::optional<StepId> Target, bool EventInvocation)
+void ScenarioBase::AdvanceStep(std::optional<StepId> Target)
 {
 	if(IsFinished())
 		return;
@@ -1541,8 +1396,6 @@ void ScenarioBase::AdvanceStep(std::optional<StepId> Target, bool EventInvocatio
 		NextStepId = CalledStepId;
 	}
 
-	if(NextStepId)
-		NextStepId = ResolveCutsceneTarget(std::move(*NextStepId));
 	if(!NextStepId || *NextStepId == END_SCENARIO_STEP_ID || !m_mSteps.contains(*NextStepId))
 	{
 		// The current step has already ended above.
@@ -1553,5 +1406,5 @@ void ScenarioBase::AdvanceStep(std::optional<StepId> Target, bool EventInvocatio
 		return;
 	}
 
-	EnterStep(*NextStepId, EventInvocation);
+	EnterStep(*NextStepId);
 }

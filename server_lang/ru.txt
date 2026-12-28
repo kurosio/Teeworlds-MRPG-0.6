@@ -10469,3 +10469,6 @@ Gather at the marked point.
 Reach the marked point.
 == Доберитесь до отмеченной точки.
 
+
+F3: Skip cutscene
+== F3: Пропустить кат-сцену
