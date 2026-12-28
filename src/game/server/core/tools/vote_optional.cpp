@@ -33,32 +33,42 @@ bool CVoteOptional::ExecuteVote(bool voteState)
     return false;
 }
 
-void CVoteOptional::HandleVoteOptionals(int clientID)
+void CVoteOptional::HandleVoteOptionals(int clientID, bool suspended)
 {
-    if(Data()[clientID].empty())
+    const auto It = Data().find(clientID);
+    if(It == Data().end() || It->second.empty())
         return;
 
-    CVoteOptional* pOptional = &Data()[clientID].front();
-
-    if(!pOptional->m_Active)
+    auto& Queue = It->second;
+    if(suspended)
     {
-        CNetMsg_Sv_VoteSet msg;
-        msg.m_Timeout = (pOptional->m_CloseTime - time_get()) / time_freq();
-        msg.m_pDescription = pOptional->m_Description.c_str();
-        msg.m_pReason = "\0";
-        Instance::Server()->SendPackMsg(&msg, MSGFLAG_VITAL, clientID);
-
-        pOptional->m_Active = true;
+        Queue.front().m_Active = false;
+        return;
     }
 
-    if((pOptional->m_CloseCondition && pOptional->m_CloseCondition(pOptional->GetPlayer())) || pOptional->m_CloseTime < time_get())
+    auto& Option = Queue.front();
+    const auto Remaining = Option.m_CloseTime - time_get();
+    if(Remaining <= 0 || (Option.m_CloseCondition && Option.m_CloseCondition(Option.GetPlayer())))
     {
-        CNetMsg_Sv_VoteSet msg;
-        msg.m_Timeout = 0;
-        msg.m_pDescription = "";
-        msg.m_pReason = "";
-        Instance::Server()->SendPackMsg(&msg, MSGFLAG_VITAL, clientID);
+        if(Option.m_Active)
+        {
+            CNetMsg_Sv_VoteSet Msg;
+            Msg.m_Timeout = 0;
+            Msg.m_pDescription = "";
+            Msg.m_pReason = "";
+            Instance::Server()->SendPackMsg(&Msg, MSGFLAG_VITAL, clientID);
+        }
+        Queue.pop();
+        return;
+    }
 
-        Data()[clientID].pop();
+    if(!Option.m_Active)
+    {
+        CNetMsg_Sv_VoteSet Msg;
+        Msg.m_Timeout = 1 + (Remaining - 1) / time_freq();
+        Msg.m_pDescription = Option.m_Description.c_str();
+        Msg.m_pReason = "";
+        Instance::Server()->SendPackMsg(&Msg, MSGFLAG_VITAL, clientID);
+        Option.m_Active = true;
     }
 }

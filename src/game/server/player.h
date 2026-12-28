@@ -15,6 +15,7 @@
 #include "core/tools/vote_wrapper.h"
 
 class CPlayerBot;
+class ScenarioBase;
 class CPlayer
 {
 	MACRO_ALLOC_POOL_ID()
@@ -36,6 +37,10 @@ class CPlayer
 	};
 
 	int m_ShowHealthNicknameTick;
+	ScenarioBase* m_pCutsceneVote {};
+	int64_t m_CutsceneVoteRefreshTick {};
+	int m_CutsceneVoteYes {}, m_CutsceneVoteActive {};
+
 	std::optional<int> m_PendingChangeWorldID;
 	std::optional<vec2> m_PendingChangeWorldPosition;
 
@@ -185,6 +190,9 @@ public:
 	const char* GetLanguage() const;
 	bool IsAuthed() const;
 	bool ParseVoteOptionResult(int Vote);
+	bool HandleCutsceneVote(int Vote);
+	bool ShowCutsceneVote(ScenarioBase* pScenario, int Yes, int Active);
+	void ClearCutsceneVote(const ScenarioBase* pScenario);
 
 	CPlayerItem* GetItem(const CItem& Item) { return GetItem(Item.GetID()); }
 	virtual CPlayerItem* GetItem(ItemIdentifier ID);

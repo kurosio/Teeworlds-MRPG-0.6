@@ -191,7 +191,7 @@ void CPlayer::PostTick()
 
 		// handlers
 		HandleTuningParams();
-		CVoteOptional::HandleVoteOptionals(m_ClientID);
+		CVoteOptional::HandleVoteOptionals(m_ClientID, m_pCutsceneVote != nullptr);
 		Account()->GetBonusManager().PostTick();
 		Account()->GetPrisonManager().PostTick();
 		m_Effects.PostTick();
@@ -853,6 +853,60 @@ void CPlayer::FormatBroadcastBasicStats(char* pBuffer, int Size, const char* pAp
 /* #########################################################################
 	FUNCTIONS PLAYER PARSING
 ######################################################################### */
+bool CPlayer::ShowCutsceneVote(ScenarioBase* pScenario, int Yes, int Active)
+{
+	if(m_pCutsceneVote && m_pCutsceneVote != pScenario)
+		return false;
+
+	const bool Refresh = !m_pCutsceneVote || Server()->Tick() >= m_CutsceneVoteRefreshTick;
+	if(Refresh)
+	{
+		m_pCutsceneVote = pScenario;
+		// The protocol requires a finite timeout. Refresh before the client closes it.
+		m_CutsceneVoteRefreshTick = int64_t(Server()->Tick()) + 30LL * Server()->TickSpeed();
+		CVoteOptional::HandleVoteOptionals(m_ClientID, true);
+		const auto Description = fmt_localize(m_ClientID, "F3: Skip cutscene");
+		CNetMsg_Sv_VoteSet Msg;
+		Msg.m_Timeout = 60;
+		Msg.m_pDescription = Description.c_str();
+		Msg.m_pReason = "";
+		Server()->SendPackMsg(&Msg, MSGFLAG_VITAL, m_ClientID);
+	}
+	if(Refresh || Yes != m_CutsceneVoteYes || Active != m_CutsceneVoteActive)
+	{
+		m_CutsceneVoteYes = Yes;
+		m_CutsceneVoteActive = Active;
+		CNetMsg_Sv_VoteStatus Msg;
+		Msg.m_Total = Active;
+		Msg.m_Yes = Yes;
+		Msg.m_No = 0;
+		Msg.m_Pass = Active - Yes;
+		Server()->SendPackMsg(&Msg, MSGFLAG_VITAL, m_ClientID);
+	}
+	return true;
+}
+
+void CPlayer::ClearCutsceneVote(const ScenarioBase* pScenario)
+{
+	if(m_pCutsceneVote != pScenario)
+		return;
+	m_pCutsceneVote = nullptr;
+	CNetMsg_Sv_VoteSet Msg;
+	Msg.m_Timeout = 0;
+	Msg.m_pDescription = "";
+	Msg.m_pReason = "";
+	Server()->SendPackMsg(&Msg, MSGFLAG_VITAL, m_ClientID);
+}
+
+bool CPlayer::HandleCutsceneVote(int Vote)
+{
+	if(!m_pCutsceneVote)
+		return false;
+	if(Vote == 1)
+		m_pCutsceneVote->HandleCutsceneVote(m_ClientID);
+	return true;
+}
+
 bool CPlayer::ParseVoteOptionResult(int Vote)
 {
 	// votes are handled only after account data is fully loaded.

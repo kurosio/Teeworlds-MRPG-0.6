@@ -1082,7 +1082,7 @@ static void TestCutsceneTiming()
 	Run.SetParticipants(1);
 	Run.SetParticipantActive(0, true);
 	Run.SetBlueprint(nlohmann::json::parse(R"({
-		"groups": [{"id":"intro","steps":["intro"],"skippable":true,"skip_after":1.5,"skip_to":"after"}],
+		"groups": [{"id":"intro","steps":["intro"],"cutscene":true}],
 		"steps": [
 			{"id":"intro","delay_s":3,"components":[
 				{"type":"cinematic","on":true},
@@ -1098,7 +1098,7 @@ static void TestCutsceneTiming()
 	pCharacter->SetScenarioMovementDisabled(true);
 	Run.Start();
 	assert(pCharacter->IsCinematic() && Run.GetVariable("beat") == 1);
-	assert(Run.HandleCutsceneCommand(0, true));
+	assert(pPlayer->HandleCutsceneVote(-1));
 	assert(Run.GetCurrentStep()->GetID() == "intro");
 
 	const int Half = Arena.m_pServer->TickSpeed() * 3 / 2;
@@ -1108,7 +1108,7 @@ static void TestCutsceneTiming()
 	Arena.m_pServer->AdvanceTicks(1);
 	Run.Tick();
 	assert(Run.GetVariable("beat") == 2 && pCharacter->IsCinematic());
-	assert(Run.HandleCutsceneCommand(0, true));
+	assert(pPlayer->HandleCutsceneVote(1));
 	assert(Run.GetCurrentStep()->GetID() == "after" && Run.GetVariable("after") == 1);
 	assert(!pCharacter->IsCinematic() && pCharacter->IsScenarioMovementDisabled());
 	Run.Stop();
@@ -1192,17 +1192,31 @@ static void TestCutsceneVotesAndCamera()
 	Run.Stop();
 
 	Run.SetParticipants(4);
-	Run.SetBlueprint(nlohmann::json::parse(R"({
-		"groups":[{"id":"intro","steps":["intro"],"skippable":true,"skip_mode":"vote","skip_after":1,"skip_to":"next"}],
-		"steps":[{"id":"intro","delay_s":20},{"id":"next","delay_s":1}]
-	})"));
+	const auto F3Cutscene = nlohmann::json::parse(R"({
+		"groups":[{"id":"intro","steps":["intro","tour"],"cutscene":true}],
+		"steps":[{"id":"intro","delay_s":1},{"id":"tour","delay_s":120},{"id":"next","delay_s":1}]
+	})");
+	Run.SetBlueprint(F3Cutscene);
 	Run.Start();
-	Run.HandleCutsceneCommand(0, true);
-	Arena.m_pServer->Advance(1);
-	Run.HandleCutsceneCommand(1, true);
-	Run.HandleCutsceneCommand(2, true);
-	assert(Run.GetCurrentStep()->GetID() == "intro");
-	Run.HandleCutsceneCommand(0, true);
+	assert(Arena.m_Game.GetPlayer(0)->HandleCutsceneVote(-1));
+	assert(Arena.m_Game.GetPlayer(0)->HandleCutsceneVote(1));
+	assert(Arena.m_Game.GetPlayer(0)->HandleCutsceneVote(1));
+	Arena.m_pServer->Advance(31);
+	Run.Tick();
+	Arena.m_pServer->Advance(30);
+	Run.Tick();
+	assert(Run.GetCurrentStep()->GetID() == "tour");
+	assert(Arena.m_Game.GetPlayer(1)->HandleCutsceneVote(1));
+	assert(Run.GetCurrentStep()->GetID() == "tour");
+	assert(Arena.m_Game.GetPlayer(2)->HandleCutsceneVote(1));
+	assert(Run.GetCurrentStep()->GetID() == "next");
+	assert(!Arena.m_Game.GetPlayer(0)->HandleCutsceneVote(-1));
+	Run.Stop();
+
+	Run.SetParticipants(1);
+	Run.SetBlueprint(F3Cutscene);
+	Run.Start();
+	assert(Arena.m_Game.GetPlayer(0)->HandleCutsceneVote(1));
 	assert(Run.GetCurrentStep()->GetID() == "next");
 	Run.Stop();
 

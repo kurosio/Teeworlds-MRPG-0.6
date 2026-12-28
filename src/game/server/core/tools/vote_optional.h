@@ -36,7 +36,7 @@ public:
     bool ExecuteVote(bool voteState);
 
     // Handle optional voting options for a player
-    static void HandleVoteOptionals(int clientID);
+    static void HandleVoteOptionals(int clientID, bool suspended = false);
 
 private:
     int m_ClientID {};

@@ -142,32 +142,25 @@ private:
 	int64_t m_ScenarioStartTick {};
 	struct CutsceneGroup
 	{
-		std::string m_ID, m_Invoke, m_Tag;
+		std::string m_ID;
 		StepId m_SkipTo;
-		std::optional<vec2> m_Center;
-		float m_Radius {};
-		int m_SkipAfter {}, m_InvokeAfter {};
 		int64_t m_PlannedTicks {};
-		bool m_Vote {};
-		bool m_Grant {};
 	};
 	std::vector<CutsceneGroup> m_vCutscenes;
 	std::map<StepId, size_t, std::less<>> m_CutsceneSteps;
-	std::set<size_t> m_SkippedCutscenes;
-	std::set<int> m_DetachedClients;
 	std::set<std::pair<StepId, size_t>> m_PlayedSounds;
 	std::optional<size_t> m_ActiveCutscene;
 	ScenarioBallot m_SkipBallot;
+	std::set<int> m_CutsceneVoteClients;
+	void UpdateCutsceneVotePanel(int Yes, int Active);
 	std::map<int, unsigned> m_ParticipantRevisions;
-	bool TickCutsceneVote(bool Announce = true);
+	bool TickCutsceneVote();
 	void SkipCutsceneGroup();
-	int64_t m_CutsceneTick {}, m_StepArrivalTick {};
-	bool m_StepStarted {}, m_CutsceneInvoked {};
+	int64_t m_CutsceneTick {};
+	bool m_StepStarted {};
 	void SetupCutscenes(const nlohmann::json& Blueprint);
-	void EnterStep(const StepId& ID, bool Invoked = false);
-	bool TryStartStep();
+	void EnterStep(const StepId& ID);
 	void EndCutscene(const char* pEvent);
-	StepId ResolveCutsceneTarget(StepId Target) const;
 	std::set<int> m_CinematicClients;
 	void ClearCinematic();
 
@@ -217,7 +210,7 @@ protected:
 
 	ScenarioStep* GetCurrentStep();
 	const ScenarioStep* GetCurrentStep() const;
-	void AdvanceStep(std::optional<StepId> Target = std::nullopt, bool EventInvocation = false);
+	void AdvanceStep(std::optional<StepId> Target = std::nullopt);
 	bool IsFinished() const noexcept { return m_CurrentStepId == END_SCENARIO_STEP_ID; }
 
 	//! Registers a step; the first registered step becomes the start step.
@@ -433,11 +426,10 @@ public:
 	bool IsHalfSecondBoundary() const { return IsTickOf(2); }
 
 	bool ClaimSound(const IStepComponent* pComponent);
-	bool HandleCutsceneCommand(int ClientID, bool Skip, bool Support = true);
+	void HandleCutsceneVote(int ClientID);
 	unsigned ParticipantRevision(int ClientID) const;
 	bool IsVoteEligible(int ClientID, unsigned Revision) const;
-	bool IsDetached(int ClientID) const { return m_DetachedClients.contains(ClientID); }
-	void ForgetDetachedClient(int ClientID) { m_DetachedClients.erase(ClientID); ++m_ParticipantRevisions[ClientID]; }
+	void InvalidateParticipantVote(int ClientID);
 	void GrantCompletionRewards(CPlayer* pPlayer) const;
 	void SetCinematic(bool On);
 	void ClearCinematic(int ClientID);
