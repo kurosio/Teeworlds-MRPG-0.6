@@ -1182,9 +1182,15 @@ bool CCharacter::TakeDamage(vec2 Force, int Damage, int FromCID, int Weapon, int
 	const int MaxHealth = m_pPlayer->GetMaxHealth();
 
 	// damage calculation
-	if(WeaponHit)
+	if(MonsterHit)
 	{
-		const int AttributeDamage = MonsterHit ? pMob->DamageAgainst(MaxHealth) : pFrom->GetTotalAttributeValue(AttributeIdentifier::DMG);
+		// The encounter already priced the weapon hit. Do not stack Power-derived weapon stats on top.
+		const int Hit = pMob->DamageAgainst(MaxHealth);
+		Damage = WeaponHit ? Hit : std::min(Damage, Hit);
+	}
+	else if(WeaponHit)
+	{
+		const int AttributeDamage = pFrom->GetTotalAttributeValue(AttributeIdentifier::DMG);
 		const int64_t Total = static_cast<int64_t>(Damage) + AttributeDamage;
 		Damage = static_cast<int>(std::clamp<int64_t>(FromCID == m_ClientID ? Total / 2 : Total, 1, std::numeric_limits<int>::max()));
 	}
@@ -1234,11 +1240,14 @@ bool CCharacter::TakeDamage(vec2 Force, int Damage, int FromCID, int Weapon, int
 		}
 	}
 
-	Damage = static_cast<int>(std::min<int64_t>(static_cast<int64_t>(Damage) + CritDamage, std::numeric_limits<int>::max()));
 	if(MonsterHit)
+		CritDamage = MobScaling::CriticalBonus(Damage, CritDamage, BossHit);
+	Damage = static_cast<int>(std::min<int64_t>(static_cast<int64_t>(Damage) + CritDamage, std::numeric_limits<int>::max()));
+	const bool MobEffect = (ForceFlag & DAMAGE_FLAG_MOB_EFFECT) && !m_pPlayer->IsBot();
+	if(MonsterHit || MobEffect)
 	{
-		if(BossHit && WeaponHit)
-			Damage = std::min(Damage, pMob->DamageAgainst(MaxHealth));
+		if(MobEffect)
+			Damage = std::min(Damage, std::max(1, MaxHealth / 100));
 		Damage = m_MobDamageBudget.Consume(Damage, MaxHealth, Server()->Tick(), Server()->TickSpeed(), BossHit);
 		if(Damage <= 0)
 			return false;
@@ -1842,14 +1851,16 @@ void CCharacter::HandleBuff(CTuningParams* TuningParams)
 		if(m_pPlayer->m_Effects.IsActive(EFFECT_NAME_FIRE))
 		{
 			const int ExplDmg = translate_to_percent_rest(m_pPlayer->GetMaxHealth(), 3);
-			GS()->CreateExplosion(m_Core.m_Pos, -1, WEAPON_GAME, ExplDmg);
+			GS()->CreateExplosion(m_Core.m_Pos, -1, WEAPON_GAME, ExplDmg,
+				m_pPlayer->m_Effects.IsFromMob(EFFECT_NAME_FIRE) ? DAMAGE_FLAG_MOB_EFFECT : 0);
 		}
 
 		// poison
 		if(m_pPlayer->m_Effects.IsActive(EFFECT_NAME_POISON))
 		{
 			const int PoisonDmg = translate_to_percent_rest(m_pPlayer->GetMaxHealth(), 3);
-			TakeDamage({}, PoisonDmg, -1, WEAPON_GAME);
+			TakeDamage({}, PoisonDmg, -1, WEAPON_GAME,
+				m_pPlayer->m_Effects.IsFromMob(EFFECT_NAME_POISON) ? DAMAGE_FLAG_MOB_EFFECT : 0);
 		}
 
 		// handle potions

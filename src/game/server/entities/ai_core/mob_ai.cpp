@@ -53,7 +53,7 @@ void CMobAI::OnGiveRandomEffect(int ClientID)
 
 	if(const auto* pBuff = m_pMobInfo->GetRandomDebuff())
 	{
-		pPlayer->m_Effects.Add(pBuff->getEffect(), pBuff->getTime(), pBuff->getChance());
+		pPlayer->m_Effects.Add(pBuff->getEffect(), pBuff->getTime(), pBuff->getChance(), true);
 	}
 }
 
@@ -352,7 +352,7 @@ void CMobAI::HandleBehaviors(bool* pbAsleep)
 				auto* pTarget = dynamic_cast<CCharacter*>(pEnt);
 				if(pTarget && pTarget->IsAllowedPVP(m_ClientID))
 				{
-					pTarget->GetPlayer()->m_Effects.Add(EFFECT_NAME_POISON, Server()->TickSpeed() * 5);
+					pTarget->GetPlayer()->m_Effects.Add(EFFECT_NAME_POISON, Server()->TickSpeed() * 5, 100.f, true);
 				}
 			}
 			GS()->CreateDeath(RandomPosition, m_ClientID);

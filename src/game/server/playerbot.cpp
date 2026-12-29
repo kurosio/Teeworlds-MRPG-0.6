@@ -323,7 +323,7 @@ int CPlayerBot::DamageAgainst(int TargetMaxHealth) const
 {
 	if(m_BossHitFraction > 0.)
 		return std::max(1, static_cast<int>(std::ceil(TargetMaxHealth * m_BossHitFraction)));
-	return GetTotalAttributeValue(AttributeIdentifier::DMG);
+	return m_TargetDamage;
 }
 
 int CPlayerBot::GetTotalRawAttributeValue(AttributeIdentifier ID) const

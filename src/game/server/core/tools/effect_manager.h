@@ -1,6 +1,11 @@
 #ifndef GAME_SERVER_CORE_TOOLS_EFFECT_MANAGER_H
 #define GAME_SERVER_CORE_TOOLS_EFFECT_MANAGER_H
 
+#include <base/big_int.h>
+#include <base/math.h>
+#include <string>
+#include <unordered_map>
+
 // effect typename
 using EffectName = std::string;
 
@@ -14,10 +19,16 @@ inline const EffectName EFFECT_NAME_FIRE { "Fire" };
 // effect manager
 class CEffectManager
 {
-	std::unordered_map<EffectName, int> m_vmEffects;
+	struct ActiveEffect
+	{
+		int Ticks;
+		bool FromMob;
+	};
+
+	std::unordered_map<EffectName, ActiveEffect> m_vmEffects;
 
 public:
-	bool Add(const EffectName& Effect, const int Ticks, const float Chance = 100.f)
+	bool Add(const EffectName& Effect, const int Ticks, const float Chance = 100.f, bool FromMob = false)
 	{
 		if(Effect.empty())
 			return false;
@@ -25,8 +36,14 @@ public:
 		if(Chance < 100.0f && random_float(100.0f) >= Chance)
 			return false;
 
-		m_vmEffects[Effect] = Ticks;
+		m_vmEffects[Effect] = {Ticks, FromMob};
 		return true;
+	}
+
+	bool IsFromMob(const EffectName& Effect) const
+	{
+		const auto It = m_vmEffects.find(Effect);
+		return It != m_vmEffects.end() && It->second.FromMob;
 	}
 
 	bool Remove(const EffectName& Effect)
@@ -52,7 +69,7 @@ public:
 	{
 		for(auto it = m_vmEffects.begin(); it != m_vmEffects.end();)
 		{
-			if(--it->second <= 0)
+			if(--it->second.Ticks <= 0)
 				it = m_vmEffects.erase(it);
 			else
 				++it;

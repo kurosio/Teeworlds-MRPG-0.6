@@ -138,7 +138,8 @@ void CAttackTeleport::Tick()
 					const auto EffectTime = 8;
 					if(pSkill->GetMod(SkillMod::AttackTeleportFire))
 					{
-						pNextPlayer->m_Effects.Add(EFFECT_NAME_FIRE, EffectTime * Server()->TickSpeed());
+						const auto* pBot = dynamic_cast<const CPlayerBot*>(m_pPlayer);
+						pNextPlayer->m_Effects.Add(EFFECT_NAME_FIRE, EffectTime * Server()->TickSpeed(), 100.f, pBot && pBot->IsCombatMob());
 						GS()->CreateExplosion(SearchPos, ClientID, WEAPON_GAME, maxDmgSize);
 					}
 					else if(pSkill->GetMod(SkillMod::AttackTeleportStun))

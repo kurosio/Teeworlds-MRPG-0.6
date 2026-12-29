@@ -147,6 +147,7 @@ bool Reload(std::string &Error)
 		return false;
 	}
 	Snapshot Next;
+	Next.Source = "combat-v2:";
 	try
 	{
 		while(Rows.Next())

@@ -22,10 +22,17 @@ struct Roster
 	Player Average() const { return {TotalDps / Count, TotalEhp / Count, TotalReadiness / Count}; }
 };
 
-inline constexpr double BossSurvivalSeconds = 10.;
+inline constexpr double FightPace = 1.5;
+inline constexpr double BossSurvivalSeconds = 30.;
+inline constexpr double DamageRefillPerSecond = .03;
 inline constexpr double BossFightSeconds = 60.;
 inline constexpr double ReferenceDpsPerPower = 1.5;
 inline constexpr int NeutralMobPower = 100;
+
+inline int CriticalBonus(int Damage, int Bonus, bool Boss)
+{
+	return Boss ? 0 : std::min(Bonus, Damage / 4);
+}
 
 class DamageBudget
 {
@@ -35,8 +42,8 @@ class DamageBudget
 public:
 	int Consume(int Damage, int MaxHealth, int Tick, int TickSpeed, bool Boss)
 	{
-		const double Burst = std::max(1., MaxHealth * (Boss ? .10 : .18));
-		const double Refill = MaxHealth / BossSurvivalSeconds;
+		const double Burst = std::max(1., MaxHealth * (Boss ? .04 : .03));
+		const double Refill = MaxHealth * DamageRefillPerSecond;
 		m_Available = m_LastHitTick < 0 ? Burst : std::min(Burst,
 			m_Available + std::max(0, Tick - m_LastHitTick) * Refill / TickSpeed);
 		m_LastHitTick = Tick;
@@ -85,9 +92,9 @@ Fight Model(Player Stats, const std::string &Context, const std::string &Profile
 	const double Size = std::max(Party, 1);
 	const double HealthSeconds = Ttk * Factor * HealthFactor * std::pow(Size, Cell("party_q", Map || Quest ? 0 : 85) / 100);
 	const double Hp = Map ? Power : Stats.Dps * (Boss ? std::max(BossFightSeconds * Size, HealthSeconds) * (1.2 + .2 * Bias) :
-		HealthSeconds * (1. + .25 * Bias));
+		HealthSeconds * FightPace * (1. + .25 * Bias));
 	const double Damage = Boss ? Stats.Ehp / BossSurvivalSeconds * (Map ? 1. : .90 + .10 * Bias) :
-		Stats.Ehp / Ttd * Factor * DamageFactor * (1. + .15 * Bias) / std::sqrt(DepthFactor);
+		Stats.Ehp / (Ttd * FightPace) * Factor * DamageFactor * (1. + .15 * Bias) / std::sqrt(DepthFactor);
 	const double Threat = std::sqrt(Hp * Damage);
 	const double Reward = Dungeon ? Curve("dungeon.tier_reward", Tier, 100) / 100 : 1;
 	// One reference unit is a 10 HP, 10 DPS opponent. Keep raw threat for gold-band checks.
