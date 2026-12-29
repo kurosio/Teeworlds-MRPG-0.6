@@ -845,11 +845,11 @@ void CCharacter::TickDeferred()
 
 bool CCharacter::IncreaseHealth(int Amount)
 {
-	if(m_Health >= m_pPlayer->GetMaxHealth())
+	const int MaxHealth = m_pPlayer->GetMaxHealth();
+	if(m_Health >= MaxHealth)
 		return false;
 
-	Amount = maximum(Amount, 1);
-	m_Health = clamp(m_Health + Amount, 0, m_pPlayer->GetMaxHealth());
+	m_Health = static_cast<int>(std::clamp<int64_t>(static_cast<int64_t>(m_Health) + maximum(Amount, 1), 0, MaxHealth));
 	GS()->MarkUpdatedBroadcast(m_pPlayer->GetCID());
 	m_pPlayer->ShowHealthNickname(2);
 	return true;

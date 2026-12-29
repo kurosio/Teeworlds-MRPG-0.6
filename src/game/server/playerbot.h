@@ -31,7 +31,7 @@ class CPlayerBot : public CPlayer
 	int m_MobID {};
 	int m_TargetHp = 0;
 	int m_TargetDamage = 0;
-	double m_BossHitFraction = 1. / MobScaling::BossSurvivalSeconds;
+	double m_BossHitFraction = 0.;
 	int m_DungeonRunID = 0;
 	std::optional<MobScaling::Roster> m_ScenarioRoster;
 	int m_TargetGold = 0;

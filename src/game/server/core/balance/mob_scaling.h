@@ -84,7 +84,7 @@ Fight Model(Player Stats, const std::string &Context, const std::string &Profile
 	const double DamageFactor = Number(Prefix + ".1", Profile == "elite" ? 130 : Profile == "quest" ? 85 : 100) / 100;
 	const double Size = std::max(Party, 1);
 	const double HealthSeconds = Ttk * Factor * HealthFactor * std::pow(Size, Cell("party_q", Map || Quest ? 0 : 85) / 100);
-	const double Hp = Stats.Dps * (Boss ? std::max(BossFightSeconds * Size, HealthSeconds) * (Map ? 1. : 1.2 + .2 * Bias) :
+	const double Hp = Map ? Power : Stats.Dps * (Boss ? std::max(BossFightSeconds * Size, HealthSeconds) * (1.2 + .2 * Bias) :
 		HealthSeconds * (1. + .25 * Bias));
 	const double Damage = Boss ? Stats.Ehp / BossSurvivalSeconds * (Map ? 1. : .90 + .10 * Bias) :
 		Stats.Ehp / Ttd * Factor * DamageFactor * (1. + .15 * Bias) / std::sqrt(DepthFactor);
