@@ -93,15 +93,21 @@ class Tuning(unittest.TestCase):
         self.assertGreater(cells[0]['ttk'], cells[-1]['ttk'])
         self.assertLess(cells[0]['ttd'], cells[8]['ttd'])
 
-    def test_map_boss_keeps_hp_and_normalizes_pressure(self):
-        cells = simulate(self.settings, context='map', level=60, mob_power=800, boss=True)
-        self.assertEqual(len({row['hp'] for row in cells}), 1)
-        self.assertAlmostEqual(cells[0]['hp'], 54000)
-        reference = simulate(self.settings, context='map', level=60, mob_power=800, mob_level=30, boss=True)[6]
-        self.assertAlmostEqual(reference['hp'], 27000)
-        self.assertEqual(len({row['gold'] for row in cells}), 1)
-        for row in cells:
-            self.assertAlmostEqual(row['ttd'], 10)
+    def test_fixed_boss_hp_matches_authored_power(self):
+        for power in (1, 800, 25000, 2147483647):
+            for level in (1, 60):
+                rows = simulate(self.settings, context='map', level=level, mob_level=30,
+                                mob_power=power, profile='boss', party=24, scale=350, tier=3, depth=100)
+                self.assertEqual({row['hp'] for row in rows}, {power})
+                self.assertEqual({row['dps'] for row in rows}, {max(1, power // 40) * 3.5})
+                self.assertLess(rows[0]['ttd'], rows[8]['ttd'])
+
+    def test_fixed_hp_ignores_context_targets_and_elite_profile(self):
+        self.settings['ctx.ttk']['map'] = 250
+        for power in (250, 15000):
+            rows = simulate(self.settings, context='map', level=100, mob_power=power,
+                            profile='elite', scale=275, party=4)
+            self.assertEqual({row['hp'] for row in rows}, {power})
 
     def test_adaptive_power_tunes_every_build(self):
         for context in ('scenario', 'dungeon', 'quest'):
@@ -122,7 +128,7 @@ class Tuning(unittest.TestCase):
     def test_power_respects_catalog_bounds(self):
         self.settings['mobs.min_power'] = 25
         self.settings['mobs.max_power'] = 400
-        for context in ('map', 'scenario', 'dungeon', 'quest'):
+        for context in ('scenario', 'dungeon', 'quest'):
             request = dict(level=30, context=context)
             self.assertEqual(simulate(self.settings, **request, mob_power=1),
                              simulate(self.settings, **request, mob_power=25))

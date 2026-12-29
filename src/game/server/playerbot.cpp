@@ -269,18 +269,13 @@ bool CPlayerBot::PrepareTargetFight()
 	const std::string Context = Quest ? "quest" : Dungeon ? "dungeon" : m_ScenarioRoster ? "scenario" : "map";
 	const bool Boss = IsMobBoss();
 	const std::string Profile = Quest ? "quest" : m_MobInfo.m_Profile.empty() ? (Boss ? "boss" : "trash") : m_MobInfo.m_Profile;
-	const int Base = std::clamp(Quest ? m_QuestMobInfo.m_AttributePower : m_MobInfo.m_Power,
+	const bool Fixed = Context == "map";
+	const int AuthoredPower = Quest ? m_QuestMobInfo.m_AttributePower : m_MobInfo.m_Power;
+	const int Base = Fixed ? std::max(1, AuthoredPower) : std::clamp(AuthoredPower,
 		TuningStore::Int("mobs.min_power", 1), TuningStore::Int("mobs.max_power", 10000));
 	using A = AttributeIdentifier;
-	const double PresetHp = CalculateAttribute(A::HP, Base, false);
-	const double PresetDamage = CalculateAttribute(A::DMG, Base, false);
-	auto Preset = MobScaling::PowerReference(PresetHp, PresetDamage);
-	if(Boss && Context == "map")
-	{
-		const int Level = std::max(1, m_MobInfo.m_Level);
-		const double LevelPower = TuningStore::Curve("targets.player_power_curve", Level, Level * 10.);
-		Preset.Dps = std::max(Preset.Dps, LevelPower * MobScaling::ReferenceDpsPerPower);
-	}
+	const auto Preset = MobScaling::PowerReference(Fixed ? Base : CalculateAttribute(A::HP, Base, false),
+		CalculateAttribute(A::DMG, Base, false));
 
 	auto Roster = m_ScenarioRoster.value_or(MobScaling::Roster{});
 	if(Quest)
@@ -299,16 +294,15 @@ bool CPlayerBot::PrepareTargetFight()
 			for(auto* pPlayer : pRun->GetPlayers())
 				Roster.Add(pPlayer);
 	}
-	if(Context != "map" && Roster.Count == 0)
+	if(!Fixed && Roster.Count == 0)
 		return false;
 
 	const auto Reference = Roster.Count ? Roster.Average() : Preset;
 	const auto Fight = MobScaling::Calculate(Reference, Context, Profile,
 		m_MobInfo.m_Scale, std::max(1, Roster.Count), m_MobInfo.m_Tier, m_MobInfo.m_Depth, Boss, Base);
-	if(Boss)
-		m_BossHitFraction = Fight.Damage / Reference.Ehp;
+	m_BossHitFraction = Boss && !Fixed ? Fight.Damage / Reference.Ehp : 0.;
 	const auto Stat = [](double Value) { return static_cast<int>(std::round(std::clamp(Value, 1., 100000000.))); };
-	m_TargetHp = Stat(Fight.Hp);
+	m_TargetHp = Fixed ? Base : Stat(Fight.Hp);
 	m_TargetDamage = Stat(Fight.Damage);
 	m_TargetGold = 0;
 	m_TargetXpFactor = 1.;
@@ -327,7 +321,7 @@ bool CPlayerBot::PrepareTargetFight()
 
 int CPlayerBot::DamageAgainst(int TargetMaxHealth) const
 {
-	if(IsMobBoss())
+	if(m_BossHitFraction > 0.)
 		return std::max(1, static_cast<int>(std::ceil(TargetMaxHealth * m_BossHitFraction)));
 	return GetTotalAttributeValue(AttributeIdentifier::DMG);
 }

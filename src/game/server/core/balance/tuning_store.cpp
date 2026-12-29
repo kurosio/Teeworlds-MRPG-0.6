@@ -366,7 +366,7 @@ static void ContentDump(IConsole::IResult *pResult, void *pData)
 				const int MobLevel = std::max(1, Rows.GetInt("Level"));
 				const auto Cells = MobScaling::Simulate(Number, Curve, Json{{"profile", Profile},
 					{"scale", Rows.GetInt("Scale")}, {"context", "map"},
-					{"mob_power", std::clamp(Rows.GetInt("Power"), Int("mobs.min_power", 1), Int("mobs.max_power", 10000))},
+					{"mob_power", std::max(1, Rows.GetInt("Power"))},
 					{"boss", Rows.GetBoolean("Boss")}, {"mob_level", std::min(MobLevel, 10000)}});
 				for(const auto &Cell : Cells)
 				{
