@@ -173,7 +173,11 @@ public:
 		auto* pGS = Scenario.GS();
 		if(!pGS || !Scenario.Server())
 			return;
-		const auto Players = Scenario.GetPlayers();
+		MobScaling::Roster Roster;
+		for(auto* pPlayer : Scenario.GetPlayers())
+			Roster.Add(pPlayer);
+		if(!Roster.Count)
+			return;
 		for(const auto& Entry : m_vMobs)
 		{
 			auto Info = Entry.m_Info;
@@ -182,10 +186,8 @@ public:
 
 			const int SpawnMobID = ms_NextReservedMobID.fetch_sub(1);
 			Info.m_Level = EvalScenarioNumberField(Entry.m_Level, Scenario);
-			Info.m_Power = Balance::Get().CalculateScenarioMobPower(Players,
-				EvalScenarioNumberField(Entry.m_Power, Scenario), Scenario.IsGroupScenario());
+			Info.m_Power = EvalScenarioNumberField(Entry.m_Power, Scenario);
 			Info.m_WorldID = pGS->GetWorldID();
-			Info.m_PartySize = Scenario.IsGroupScenario() ? std::max(1, static_cast<int>(Players.size())) : 1;
 
 			for(int Index = 0, Count = EvalScenarioNumberField(Entry.m_Count, Scenario); Index < Count; ++Index)
 			{
@@ -193,7 +195,7 @@ public:
 				// no free slot for this entry: the next entries may still fit
 				if(!pBot)
 					break;
-				pBot->InitBotMobInfo(Info);
+				pBot->InitBotMobInfo(Info, Roster);
 				// the character is created on a later tick and reads these fields from the info
 				if(m_OnSpawnInvulnerable)
 					pBot->GetMobInfo().m_Invulnerable = *m_OnSpawnInvulnerable;

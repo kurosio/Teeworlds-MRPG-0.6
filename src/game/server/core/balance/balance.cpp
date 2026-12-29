@@ -94,7 +94,7 @@ float Balance::GetBotBossDownscaleDivider() const
 // -------------------------------------------------------
 // Attribute relevance filter
 // -------------------------------------------------------
-bool Balance::IsAttributeRelevantForMobPower(AttributeIdentifier ID) const
+bool Balance::IsAttributeRelevantForActorPower(AttributeIdentifier ID) const
 {
 	switch (ID)
 	{
@@ -114,22 +114,22 @@ bool Balance::IsAttributeRelevantForMobPower(AttributeIdentifier ID) const
 // Relevant-attribute cache (lazy initialization)
 // -------------------------------------------------------
 // Called from Initialize() as a placeholder.
-// The actual population happens lazily in CalculateScenarioMobPower
+// The actual population happens lazily in CalculateScenarioActorPower
 // because we need a valid GameServer context to query attribute metadata.
 void Balance::BuildRelevantAttrCache()
 {
-	m_RelevantMobPowerAttrs.clear();
+	m_RelevantActorPowerAttrs.clear();
 }
 
 // -------------------------------------------------------
-// Scenario mob power calculation
+// Scenario actor power calculation
 // -------------------------------------------------------
-int Balance::CalculateScenarioMobPower(
+int Balance::CalculateScenarioActorPower(
 	const std::vector<CPlayer*>& vpPlayers,
 	int BasePower,
 	bool IsGroupScenario) const
 {
-	auto Cfg = m_ScenarioMobPowerScaling;
+	auto Cfg = m_ScenarioActorPowerScaling;
 	Cfg.MinPower = TuningStore::Int("mobs.min_power", Cfg.MinPower);
 	Cfg.MaxPower = TuningStore::Int("mobs.max_power", Cfg.MaxPower);
 	Cfg.DiminishingKnee = TuningStore::Number("mobs.knee", Cfg.DiminishingKnee);
@@ -146,7 +146,7 @@ int Balance::CalculateScenarioMobPower(
 	// const_cast is acceptable here: the cache is logically immutable
 	// data (memoization), not observable state.
 	// -------------------------------------------------------
-	auto& RelevantAttrs = const_cast<Balance*>(this)->m_RelevantMobPowerAttrs;
+	auto& RelevantAttrs = const_cast<Balance*>(this)->m_RelevantActorPowerAttrs;
 
 	if (RelevantAttrs.empty())
 	{
@@ -165,7 +165,7 @@ int Balance::CalculateScenarioMobPower(
 				++i)
 			{
 				const auto AttrID = static_cast<AttributeIdentifier>(i);
-				if (!IsAttributeRelevantForMobPower(AttrID))
+				if (!IsAttributeRelevantForActorPower(AttrID))
 					continue;
 
 				const auto* pInfo = pFirst->GS()->GetAttributeInfo(AttrID);
@@ -263,8 +263,8 @@ void Balance::Initialize()
 		/*.BossDownscaleDivider=*/30.0f,
 	};
 
-	// --- Scenario mob power scaling ---
-	m_ScenarioMobPowerScaling = {
+	// --- Scenario actor power scaling ---
+	m_ScenarioActorPowerScaling = {
 		/*.MinPower=*/             1,
 		/*.MaxPower=*/         10000,
 		/*.SoloStatBaseWeight=*/   0.35f,

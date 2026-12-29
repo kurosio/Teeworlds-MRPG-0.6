@@ -2,6 +2,8 @@
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #ifndef GAME_SERVER_ENTITIES_CHARACTER_H
 #define GAME_SERVER_ENTITIES_CHARACTER_H
+
+#include <game/server/core/balance/mob_scaling.h>
 #include <map>
 
 #include <game/server/entity.h>
@@ -75,6 +77,7 @@ class CCharacter : public CEntity
 protected:
 	CTileHandler* m_pTilesHandler {};
 	int m_LastDamageByClient {};
+	MobScaling::DamageBudget m_MobDamageBudget;
 	bool m_Alive {};
 	int m_Health {};
 	int m_Mana {};

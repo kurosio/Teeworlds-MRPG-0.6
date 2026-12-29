@@ -2,9 +2,33 @@
 #include <game/server/core/balance/simulation.h>
 #include <iostream>
 
-int main()
+int main(int argc, char **argv)
 {
 	using namespace MobScaling;
+	if(argc == 2 && std::string(argv[1]) == "--check-damage-budget")
+	{
+		for(const int Health : {10, 11, 99, 5000, 100000000})
+		{
+			for(const bool Boss : {false, true})
+			{
+				DamageBudget Budget;
+				int64_t Damage = 0;
+				const int MaxBurst = std::max(1, static_cast<int>(Health * (Boss ? .10 : .18)));
+				for(int Tick = 0; Tick < 500; ++Tick)
+				{
+					const int Hit = Budget.Consume(100000000, Health, Tick, 50, Boss);
+					if(Hit < 0 || Hit > MaxBurst || Budget.Consume(100000000, Health, Tick, 50, Boss) != 0)
+						return 1;
+					Damage += Hit;
+					if(Tick < 400 && Damage >= Health)
+						return 1;
+				}
+				if(Damage < Health)
+					return 1;
+			}
+		}
+		return 0;
+	}
 	try
 	{
 		Json Input;
