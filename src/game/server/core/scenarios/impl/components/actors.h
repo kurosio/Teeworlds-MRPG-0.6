@@ -173,7 +173,7 @@ protected:
 	//! Strength of a fighter: `power` (a formula like the mob power) scaled to the participants.
 	int EvalPower(const ScenarioNumberField& Power) const
 	{
-		return Balance::Get().CalculateScenarioMobPower(Scenario()->GetPlayers(),
+		return Balance::Get().CalculateScenarioActorPower(Scenario()->GetPlayers(),
 			EvalScenarioNumberField(Power, *Scenario()), Scenario()->IsGroupScenario());
 	}
 

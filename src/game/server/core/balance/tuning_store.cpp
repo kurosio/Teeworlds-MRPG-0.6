@@ -33,7 +33,7 @@ struct Snapshot
 	std::map<std::string, double, std::less<>> Numbers;
 	std::map<std::string, Json, std::less<>> Values;
 	std::string Source;
-	bool Enabled = false;
+	bool MobTargetRewardsEnabled = false;
 };
 Snapshot Current;
 std::shared_mutex Lock;
@@ -71,7 +71,7 @@ void Validate(Snapshot &Next, const Spec &Rule, const Json &Value, const Json &S
 	{
 		if(Value != "off" && Value != "targets")
 			throw std::runtime_error(Path);
-		Next.Enabled = Value == "targets";
+		Next.MobTargetRewardsEnabled = Value == "targets";
 	}
 	else
 	{
@@ -221,10 +221,10 @@ uint64_t Experience(unsigned Level)
 	return Override > 0 ? static_cast<uint64_t>(Override) : computeExperience(Level);
 }
 
-bool Targets()
+bool MobTargetRewards()
 {
 	std::shared_lock Guard(Lock);
-	return Current.Enabled;
+	return Current.MobTargetRewardsEnabled;
 }
 
 double Curve(std::string_view Name, int Level, double Fallback)
@@ -285,7 +285,7 @@ static void ContentDump(IConsole::IResult *pResult, void *pData)
 	const std::string ItemSql = "SELECT i.ID,i.InitialPrice,COALESCE(a.Price*i.ATValue1,0)+COALESCE(b.Price*i.ATValue2,0) AS ECU "
 		"FROM tw_items_list i LEFT JOIN tw_attributes a ON a.ID=i.AT1 LEFT JOIN tw_attributes b ON b.ID=i.AT2";
 	const std::string Sql = Type == "item" ? ItemSql + " WHERE i.ID IN (" :
-		Type == "mob" ? "SELECT ID,Level,Profile,Scale,Boss,it_drop_count,it_drop_chance,it_drop_0,it_drop_1,it_drop_2,it_drop_3,it_drop_4 FROM tw_bots_mobs WHERE ID IN (" :
+		Type == "mob" ? "SELECT ID,Level,Power,Profile,Scale,Boss,it_drop_count,it_drop_chance,it_drop_0,it_drop_1,it_drop_2,it_drop_3,it_drop_4 FROM tw_bots_mobs WHERE ID IN (" :
 		Type == "quest" ? "SELECT ID,Money,Exp,EstimatedMinutes,RecommendedLevel FROM tw_quests_list WHERE ID IN (" :
 		Type == "craft" ? "SELECT ID,Price,RequiredItems FROM tw_crafts_list WHERE ID IN (" : "";
 	try
@@ -365,7 +365,9 @@ static void ContentDump(IConsole::IResult *pResult, void *pData)
 					Expected += ItemValues[Rows.GetInt("it_drop_" + std::to_string(i))] * Count * Chance / 100;
 				const int MobLevel = std::max(1, Rows.GetInt("Level"));
 				const auto Cells = MobScaling::Simulate(Number, Curve, Json{{"profile", Profile},
-					{"scale", Rows.GetInt("Scale")}, {"context", "map"}});
+					{"scale", Rows.GetInt("Scale")}, {"context", "map"},
+					{"mob_power", std::clamp(Rows.GetInt("Power"), Int("mobs.min_power", 1), Int("mobs.max_power", 10000))},
+					{"boss", Rows.GetBoolean("Boss")}, {"mob_level", std::min(MobLevel, 10000)}});
 				for(const auto &Cell : Cells)
 				{
 					const int Level = Cell["level"].get<int>();

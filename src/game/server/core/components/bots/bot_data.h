@@ -205,7 +205,6 @@ public:
 	int m_Scale {100};
 	int m_Tier {1};
 	int m_Depth {};
-	int m_PartySize {1};
 	vec2 m_Position;
 	int m_Level {};
 	int m_RespawnTick {};

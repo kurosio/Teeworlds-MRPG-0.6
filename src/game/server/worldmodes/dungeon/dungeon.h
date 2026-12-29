@@ -33,6 +33,7 @@ public:
 	bool OnCharacterSpawn(class CCharacter* pChr) override;
 
 	CDungeonData* GetDungeon() const { return m_pDungeon; }
+	int GetScenarioID() const { return m_ScenarioID; }
 	void FinishDungeon();
 
 private:

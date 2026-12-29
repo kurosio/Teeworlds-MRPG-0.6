@@ -16,9 +16,15 @@ Json Simulate(Read Number, Interpolate Curve, const Json &Request)
 	const int Party = Request.value("party", 1);
 	const int Tier = Request.value("tier", 1);
 	const int Depth = Request.value("depth", 0);
-	if(Scale < 1 || Scale > 1000 || Party < 1 || Party > 64 || Tier < 1 || Tier > 3 || Depth < 0 || Depth > 100 ||
+	const bool Boss = Request.value("boss", false) || Profile == "boss";
+	const int MobPower = Request.value("mob_power", 0);
+	const int MobLevel = Request.value("mob_level", 0);
+	if((Request.contains("mob_level") && (MobLevel < 1 || MobLevel > 10000)) ||
+		(Request.contains("mob_power") && (MobPower < 1 || MobPower > 1000000)) || Scale < 1 || Scale > 1000 || Party < 1 || Party > 64 || Tier < 1 || Tier > 3 || Depth < 0 || Depth > 100 ||
 		Number("mobs.profiles." + Profile + ".0", 0) <= 0)
 		throw std::invalid_argument("Invalid profile, scale, party, tier or depth");
+	const int EffectivePower = MobPower ? static_cast<int>(std::clamp<double>(MobPower,
+		Number("mobs.min_power", 1), Number("mobs.max_power", 10000))) : NeutralMobPower;
 	Json Rows = Json::array();
 	std::vector<int> Levels{1, 5, 10, 20, 30, 45, 60, 80, 100};
 	if(Request.contains("level"))
@@ -31,6 +37,7 @@ Json Simulate(Read Number, Interpolate Curve, const Json &Request)
 	for(int Level : Levels)
 	{
 		const double Power = Curve("targets.player_power_curve", Level, 1);
+		const double MobLevelPower = MobLevel ? Curve("targets.player_power_curve", MobLevel, 1) : Power;
 		for(double Gear : {0.75, 1., 1.3})
 			for(const std::string Context : {"map", "scenario", "dungeon", "quest"})
 			{
@@ -39,18 +46,28 @@ Json Simulate(Read Number, Interpolate Curve, const Json &Request)
 				for(double Build : {0.7, 0.9, 1., 1.3})
 				{
 					// Level 60, readiness 1, neutral build: 900 DPS and 26000 EHP.
-					const Player Stats{Power * Gear * Build * 1.5, Power * Gear * (26000. / 600.) / Build, Gear};
-					const Fight F = Model(Stats, Context, Profile, Scale, Party, Tier, Depth, Number, Curve);
-					const double Hour = F.Gold * Number("ctx.adds." + Context, 1) * 3600 / F.Ttk;
+					const Player Stats{Power * Gear * Build * ReferenceDpsPerPower, Power * Gear * (26000. / 600.) / Build, Gear};
+					const bool Map = Context == "map";
+					const int Size = Map ? 1 : Party;
+					Player Reference = !Map ? Stats : MobPower ? PowerReference(EffectivePower, std::max(1, EffectivePower / 40)) :
+						Player{MobLevelPower * ReferenceDpsPerPower, MobLevelPower * (26000. / 600.), 1.};
+					if(Map && Boss)
+						Reference.Dps = std::max(Reference.Dps, MobLevelPower * ReferenceDpsPerPower);
+					const Fight F = Model(Reference, Context, Profile, Scale, Size, Tier, Depth, Number, Curve, Boss, EffectivePower);
+					const double Adds = Boss ? 1. : Number("ctx.adds." + Context, 1);
+					const double KillTime = F.Hp * Adds / (Stats.Dps * Size);
+					const double Damage = Boss ? Stats.Ehp * (F.Damage / Reference.Ehp) : F.Damage;
+					const double DeathTime = Stats.Ehp / (Damage * Adds);
+					const double Hour = F.Gold * Adds * 3600 / KillTime;
 					const double Target = Curve("targets.gold_per_hour_curve", Level, 1);
-					const double Ttk = Number("ctx.ttk." + Context, 1);
-					const double Ttd = Number("ctx.ttd." + Context, 1);
+					const double Ttk = Boss ? BossFightSeconds * (Map ? 1. : 1.2) : Number("ctx.ttk." + Context, 1);
+					const double Ttd = Boss ? BossSurvivalSeconds / (Map ? 1. : .90) : Number("ctx.ttd." + Context, 1);
 					const double Limit = Number("targets.tolerance", 35) / 100;
 					Rows.push_back({{"level", Level}, {"gear", Gear}, {"context", Context}, {"build", Build},
-						{"hp", F.Hp}, {"dps", F.Damage}, {"threat", F.Threat}, {"gold", F.Gold},
+						{"hp", F.Hp}, {"dps", Damage}, {"threat", F.Threat}, {"gold", F.Gold},
 						{"gold_per_hour", Hour}, {"target", Target}, {"deviation", Hour / Target - 1},
-						{"ttk", F.Ttk}, {"ttd", F.Ttd}, {"manual_override", Scale != 100},
-						{"outside", std::abs(F.Ttk / Ttk - 1) > Limit || std::abs(F.Ttd / Ttd - 1) > Limit}});
+						{"ttk", KillTime}, {"ttd", DeathTime}, {"manual_override", Scale != 100 || (!Map && EffectivePower != NeutralMobPower)},
+						{"outside", std::abs(KillTime / Ttk - 1) > Limit || std::abs(DeathTime / Ttd - 1) > Limit}});
 				}
 			}
 	}

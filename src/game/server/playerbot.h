@@ -4,6 +4,7 @@
 #define GAME_SERVER_PLAYER_BOT_H
 
 #include "player.h"
+#include "core/balance/mob_scaling.h"
 
 // forward declarations
 struct PathResult;
@@ -28,11 +29,14 @@ class CPlayerBot : public CPlayer
 	int m_BotType {};
 	int m_BotID {};
 	int m_MobID {};
-	int m_TargetHpPower = 0;
-	int m_TargetDamagePower = 0;
+	int m_TargetHp = 0;
+	int m_TargetDamage = 0;
+	double m_BossHitFraction = 1. / MobScaling::BossSurvivalSeconds;
+	int m_DungeonRunID = 0;
+	std::optional<MobScaling::Roster> m_ScenarioRoster;
 	int m_TargetGold = 0;
 	double m_TargetXpFactor = 1.;
-	void PrepareTargetFight(vec2 Spawn);
+	bool PrepareTargetFight();
 	int m_MaxHealth{};
 	int m_Health{};
 	int m_MaxMana{};
@@ -52,7 +56,7 @@ public:
 	CPlayerBot(CGS* pGS, int ClientID, int BotID, int MobID, int SpawnPoint);
 	~CPlayerBot() override;
 
-	void InitBotMobInfo(const MobBotInfo& elem);
+	void InitBotMobInfo(const MobBotInfo& elem, std::optional<MobScaling::Roster> Roster = std::nullopt);
 	void InitQuestBotMobInfo(const CQuestBotMobInfo& elem);
 	CQuestBotMobInfo& GetQuestBotMobInfo() { return m_QuestMobInfo; }
 	MobBotInfo& GetMobInfo() { return m_MobInfo; }
@@ -68,6 +72,9 @@ public:
 	bool IsBot() const override { return true; }
 	int GetBotID() const { return m_BotID; }
 	int GetBotType() const { return m_BotType; }
+	int DamageAgainst(int TargetMaxHealth) const;
+	bool IsCombatMob() const { return m_BotType == TYPE_BOT_MOB || m_BotType == TYPE_BOT_QUEST_MOB; }
+	bool IsMobBoss() const { return m_BotType == TYPE_BOT_MOB && (m_MobInfo.m_Boss || m_MobInfo.m_Profile == "boss"); }
 	double TargetXpFactor() const { return m_TargetXpFactor; }
 	int TargetGold() const { return m_TargetGold; }
 	int GetBotMobID() const { return m_MobID; }

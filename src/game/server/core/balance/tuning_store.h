@@ -15,7 +15,7 @@ inline int Int(std::string_view Name, int Fallback)
 {
 	return static_cast<int>(Number(Name, Fallback));
 }
-bool Targets();
+bool MobTargetRewards();
 double Curve(std::string_view Name, int Level, double Fallback);
 uint64_t Experience(unsigned Level);
 }

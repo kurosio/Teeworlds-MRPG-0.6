@@ -65,6 +65,7 @@ CCharacter::~CCharacter()
 
 bool CCharacter::Spawn(CPlayer* pPlayer, vec2 Pos)
 {
+	m_MobDamageBudget = {};
 	m_pPlayer = pPlayer;
 	m_ClientID = pPlayer->GetCID();
 	m_pPlayer->m_aPlayerTick[LastDamage] = 0;
@@ -1174,16 +1175,35 @@ bool CCharacter::TakeDamage(vec2 Force, int Damage, int FromCID, int Weapon, int
 	if(pAttacker && pAttacker->m_ScenarioOutgoingDamageDisabled)
 		return false;
 
+	const auto* pMob = !m_pPlayer->IsBot() && pFrom && pFrom->IsBot() ? static_cast<const CPlayerBot*>(pFrom) : nullptr;
+	const bool MonsterHit = pMob && pMob->IsCombatMob();
+	const bool BossHit = MonsterHit && pMob->IsMobBoss();
+	const bool WeaponHit = pAttacker && Weapon != WEAPON_GAME && Weapon != WEAPON_WORLD;
+	const int MaxHealth = m_pPlayer->GetMaxHealth();
+
 	// damage calculation
-	if(pAttacker && Weapon != WEAPON_GAME && Weapon != WEAPON_WORLD)
+	if(WeaponHit)
 	{
-		Damage += pFrom->GetTotalAttributeValue(AttributeIdentifier::DMG);
-		Damage = (FromCID == m_pPlayer->GetCID() ? maximum(1, Damage / 2) : maximum(1, Damage));
+		const int AttributeDamage = MonsterHit ? pMob->DamageAgainst(MaxHealth) : pFrom->GetTotalAttributeValue(AttributeIdentifier::DMG);
+		const int64_t Total = static_cast<int64_t>(Damage) + AttributeDamage;
+		Damage = static_cast<int>(std::clamp<int64_t>(FromCID == m_ClientID ? Total / 2 : Total, 1, std::numeric_limits<int>::max()));
 	}
 
 	// skip empty damage
 	if(!Damage)
 		return false;
+
+	const int BaseDamage = Damage;
+	const auto TryVampirism = [&](int InflictedDamage) {
+		const auto Chance = pFrom->GetTotalAttributeChance(AttributeIdentifier::Vampirism).value_or(0.f);
+		if(Chance > random_float(100.0f))
+		{
+			const int Recovery = maximum(1, InflictedDamage / 2);
+			pAttacker->IncreaseHealth(Recovery);
+			GS()->SendEmoticon(FromCID, EMOTICON_DROP);
+			GS()->Chat(FromCID, ":: Vampirism stolen: {}HP.", Recovery);
+		}
+	};
 
 	// chances of effects
 	int CritDamage = 0;
@@ -1191,17 +1211,9 @@ bool CCharacter::TakeDamage(vec2 Force, int Damage, int FromCID, int Weapon, int
 	{
 		// try activate ring lightning
 		TryActivateChainLightning(itRingReturnLightning, Damage);
-		pFrom->GetCharacter()->TryActivateChainLightning(itRingGivingLightning, Damage);
-
-		// high-vampirism players heal incoming attackers
-		const auto ChanceVampirism = pFrom->GetTotalAttributeChance(AttributeIdentifier::Vampirism).value_or(0.f);
-		if(ChanceVampirism > random_float(100.0f))
-		{
-			const auto Recovery = maximum(1, Damage / 2);
-			pFrom->GetCharacter()->IncreaseHealth(Recovery);
-			GS()->SendEmoticon(FromCID, EMOTICON_DROP);
-			GS()->Chat(FromCID, ":: Vampirism stolen: {}HP.", Recovery);
-		}
+		pAttacker->TryActivateChainLightning(itRingGivingLightning, Damage);
+		if(!MonsterHit)
+			TryVampirism(Damage);
 
 		// miss out on damage
 		const auto ChanceLucky = m_pPlayer->GetTotalAttributeChance(AttributeIdentifier::Lucky).value_or(0.f);
@@ -1216,21 +1228,33 @@ bool CCharacter::TakeDamage(vec2 Force, int Damage, int FromCID, int Weapon, int
 		if(ChanceCrit > random_float(100.0f))
 		{
 			const int CritAttributeDMG = maximum(pFrom->GetTotalAttributeValue(AttributeIdentifier::CritDMG), 1);
-			CritDamage = (CritAttributeDMG / 2) + rand() % CritAttributeDMG;
+			CritDamage = static_cast<int>(std::min<int64_t>(CritAttributeDMG / 2 + static_cast<int64_t>(rand() % CritAttributeDMG),
+				std::numeric_limits<int>::max()));
 			pFrom->GetCharacter()->SetEmote(EMOTE_ANGRY, 2, true);
 		}
-
-		// give effects from player or bot to who got damage
-		pFrom->GetCharacter()->GiveRandomEffects(m_pPlayer->GetCID());
 	}
 
-	// update health & send effects
-	const bool IsCriticalDamage = (CritDamage > 0);
-	const auto MaxHealth = m_pPlayer->GetMaxHealth();
+	Damage = static_cast<int>(std::min<int64_t>(static_cast<int64_t>(Damage) + CritDamage, std::numeric_limits<int>::max()));
+	if(MonsterHit)
+	{
+		if(BossHit && WeaponHit)
+			Damage = std::min(Damage, pMob->DamageAgainst(MaxHealth));
+		Damage = m_MobDamageBudget.Consume(Damage, MaxHealth, Server()->Tick(), Server()->TickSpeed(), BossHit);
+		if(Damage <= 0)
+			return false;
+	}
+
+	if(pAttacker && FromCID != m_pPlayer->GetCID())
+	{
+		if(MonsterHit)
+			TryVampirism(std::min(BaseDamage, Damage));
+		pAttacker->GiveRandomEffects(m_pPlayer->GetCID());
+	}
+
+	const bool IsCriticalDamage = CritDamage > 0;
 	const auto StarNum = maximum(1, round_to_int(translate_to_percent(MaxHealth, Damage) * 0.1f));
 	const auto DamageSoundId = IsCriticalDamage ? (int)SOUND_PLAYER_PAIN_LONG : (int)SOUND_PLAYER_PAIN_SHORT;
 
-	Damage += CritDamage;
 	m_Health -= Damage;
 	m_EmoteType = EMOTE_PAIN;
 	m_EmoteStop = Server()->Tick() + 500 * Server()->TickSpeed() / 1000;

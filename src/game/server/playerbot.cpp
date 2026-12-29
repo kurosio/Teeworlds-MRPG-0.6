@@ -13,6 +13,7 @@
 #include "core/components/bots/bot_manager.h"
 #include "core/scenarios/base/scenario_actors.h"
 #include "core/scenarios/managers/scenario_player_manager.h"
+#include "core/scenarios/managers/scenario_group_manager.h"
 #include "core/tools/path_finder.h"
 
 CPlayerBot::CPlayerBot(CGS* pGS, int ClientID, int BotID, int MobID, int SpawnPoint)
@@ -41,10 +42,13 @@ void CPlayerBot::InitQuestBotMobInfo(const CQuestBotMobInfo& elem)
 	}
 }
 
-void CPlayerBot::InitBotMobInfo(const MobBotInfo& elem)
+void CPlayerBot::InitBotMobInfo(const MobBotInfo& elem, std::optional<MobScaling::Roster> Roster)
 {
 	if(m_BotType == TYPE_BOT_MOB)
+	{
 		m_MobInfo = elem;
+		m_ScenarioRoster = Roster;
+	}
 }
 
 void CPlayerBot::InitActorState(std::shared_ptr<ScenarioActorState> pState)
@@ -80,6 +84,13 @@ void CPlayerBot::InitBasicStats(int StartHP, int StartMP, int MaxHP, int MaxMP)
 
 void CPlayerBot::Tick()
 {
+	if(m_pCharacter && m_DungeonRunID > 0 &&
+		m_DungeonRunID != static_cast<const CGameControllerDungeon*>(GS()->m_pController)->GetScenarioID())
+	{
+		delete m_pCharacter;
+		m_pCharacter = nullptr;
+		PrepareRespawnTick();
+	}
 	if(m_pCharacter)
 	{
 		if(m_pCharacter->IsAlive())
@@ -244,92 +255,89 @@ int CPlayerBot::CalculateAttribute(AttributeIdentifier ID, int PowerLevel, bool 
 			Percent /= Divider;
 	}
 
-	const int SyncPercentSize = maximum(1, translate_to_percent_rest(AttributeValue + PowerLevel, Percent));
-	return SyncPercentSize;
+	return static_cast<int>(std::clamp((static_cast<double>(AttributeValue) + PowerLevel) * Percent / 100.,
+		1., 100000000.));
 }
 
-// Fix the reference player at spawn. Changing equipment or moving away mid-fight
-// must not heal the mob or reroll its reward.
-void CPlayerBot::PrepareTargetFight(vec2 Spawn)
+bool CPlayerBot::PrepareTargetFight()
 {
-	m_TargetHpPower = m_TargetDamagePower = m_TargetGold = 0;
-	m_TargetXpFactor = 1.;
+	if(!IsCombatMob())
+		return true;
+
 	const bool Quest = m_BotType == TYPE_BOT_QUEST_MOB;
-	if((!Quest && m_BotType != TYPE_BOT_MOB) || !TuningStore::Targets())
-		return;
-
-	CPlayer *pNearest = nullptr;
-	float Best = std::numeric_limits<float>::max();
-	for(int i = 0; i < MAX_PLAYERS; ++i)
-	{
-		auto *p = GS()->GetPlayer(i, true, true);
-		if(!p || !p->GetCharacter() || (Quest && !m_QuestMobInfo.m_ActiveForClient[i]))
-			continue;
-		const float Distance = distance(Spawn, p->GetCharacter()->GetPos());
-		if(Distance < Best)
-		{
-			Best = Distance;
-			pNearest = p;
-		}
-	}
-	if(!pNearest)
-		return;
-
-	using A = AttributeIdentifier;
-	const auto Chance = [&](A Id) { return pNearest->GetTotalAttributeChance(Id).value_or(0) / 100.; };
-	double Equipment = 0;
-	for(int i = 0; i < static_cast<int>(ItemType::NUM_EQUIPPED); ++i)
-	{
-		const auto Item = pNearest->GetEquippedSlotItemID(static_cast<ItemType>(i));
-		if(!Item)
-			continue;
-		auto *pItem = pNearest->GetItem(*Item);
-		if(!pItem || pItem->GetDurability() <= 0)
-			continue;
-		for(const auto &Attr : pItem->Info()->GetAttributes())
-			Equipment += double(pItem->GetEnchantAttributeValue(Attr.GetID())) * Attr.Info()->GetUpgradePrice();
-	}
-	const int Level = std::max(pNearest->Account()->GetLevel(), TuningStore::Int("mobs.level_floor", 15));
-	const double Dps = std::max(1, pNearest->GetTotalAttributeValue(A::DMG)) * std::max(1., Chance(A::AttackSPD)) *
-		(1 + Chance(A::Crit) * pNearest->GetTotalAttributeValue(A::CritDMG) / 100.);
-	const double Ehp = std::max(1, pNearest->GetMaxHealth()) * (1 + Chance(A::Vampirism));
 	const bool Dungeon = GS()->IsWorldType(WorldType::Dungeon);
-	const auto Fight = MobScaling::Calculate({Dps, Ehp, Equipment / TuningStore::Curve("targets.player_power_curve", Level, 1)},
-		Quest ? "quest" : Dungeon ? "dungeon" : m_MobID < 0 ? "scenario" : "map",
-		Quest ? "quest" : m_MobInfo.m_Profile.empty() ? (m_MobInfo.m_Boss ? "boss" : "trash") : m_MobInfo.m_Profile,
-		Quest ? 100 : m_MobInfo.m_Scale, Quest ? 1 : m_MobInfo.m_PartySize, m_MobInfo.m_Tier, m_MobInfo.m_Depth);
-	const int Base = Quest ? m_QuestMobInfo.m_AttributePower : m_MobInfo.m_Power;
-	const int Min = TuningStore::Int("mobs.min_power", 1);
-	const int Cap = static_cast<int>(std::clamp(Base * TuningStore::Number("mobs.power_cap", 300) / 100,
-		double(Min), TuningStore::Number("mobs.max_power", 10000)));
-	const auto Inverse = [&](A Id, double Value) {
-		int Low = Min, High = Cap;
-		while(Low < High)
+	const std::string Context = Quest ? "quest" : Dungeon ? "dungeon" : m_ScenarioRoster ? "scenario" : "map";
+	const bool Boss = IsMobBoss();
+	const std::string Profile = Quest ? "quest" : m_MobInfo.m_Profile.empty() ? (Boss ? "boss" : "trash") : m_MobInfo.m_Profile;
+	const int Base = std::clamp(Quest ? m_QuestMobInfo.m_AttributePower : m_MobInfo.m_Power,
+		TuningStore::Int("mobs.min_power", 1), TuningStore::Int("mobs.max_power", 10000));
+	using A = AttributeIdentifier;
+	const double PresetHp = CalculateAttribute(A::HP, Base, false);
+	const double PresetDamage = CalculateAttribute(A::DMG, Base, false);
+	auto Preset = MobScaling::PowerReference(PresetHp, PresetDamage);
+	if(Boss && Context == "map")
+	{
+		const int Level = std::max(1, m_MobInfo.m_Level);
+		const double LevelPower = TuningStore::Curve("targets.player_power_curve", Level, Level * 10.);
+		Preset.Dps = std::max(Preset.Dps, LevelPower * MobScaling::ReferenceDpsPerPower);
+	}
+
+	auto Roster = m_ScenarioRoster.value_or(MobScaling::Roster{});
+	if(Quest)
+	{
+		for(int ClientID = 0; ClientID < MAX_PLAYERS; ++ClientID)
 		{
-			const int Mid = Low + (High - Low) / 2;
-			if(CalculateAttribute(Id, Mid, false) < Value)
-				Low = Mid + 1;
-			else
-				High = Mid;
+			if(m_QuestMobInfo.m_ActiveForClient[ClientID])
+				Roster.Add(GS()->GetPlayer(ClientID, true));
 		}
-		return Low;
-	};
-	m_TargetHpPower = Inverse(A::HP, Fight.Hp - Balance::Get().GetAttributeBase(A::HP));
-	m_TargetDamagePower = Inverse(A::DMG, Fight.Damage);
-	// Never pay for power that did not fit below the actor cap.
-	const double Hp = CalculateAttribute(A::HP, m_TargetHpPower, false) + Balance::Get().GetAttributeBase(A::HP);
-	const double Damage = CalculateAttribute(A::DMG, m_TargetDamagePower, false);
-	const double ActualThreat = std::min(Fight.Threat, std::sqrt(Hp * Damage));
-	const double Paid = Fight.Gold * std::pow(ActualThreat / Fight.Threat, TuningStore::Number("rewards.reward_exponent", 85) / 100);
-	m_TargetGold = static_cast<int>(std::clamp(std::round(Paid), 1., 1000000.));
-	const double Expected = TuningStore::Curve("targets.player_power_curve", m_MobInfo.m_Level, 1);
-	m_TargetXpFactor = std::sqrt(ActualThreat / Expected);
+	}
+	else if(Dungeon && !m_ScenarioRoster)
+	{
+		const auto* pDungeon = static_cast<const CGameControllerDungeon*>(GS()->m_pController);
+		m_DungeonRunID = pDungeon->GetScenarioID();
+		if(const auto pRun = GS()->ScenarioGroupManager()->GetScenario(m_DungeonRunID))
+			for(auto* pPlayer : pRun->GetPlayers())
+				Roster.Add(pPlayer);
+	}
+	if(Context != "map" && Roster.Count == 0)
+		return false;
+
+	const auto Reference = Roster.Count ? Roster.Average() : Preset;
+	const auto Fight = MobScaling::Calculate(Reference, Context, Profile,
+		m_MobInfo.m_Scale, std::max(1, Roster.Count), m_MobInfo.m_Tier, m_MobInfo.m_Depth, Boss, Base);
+	if(Boss)
+		m_BossHitFraction = Fight.Damage / Reference.Ehp;
+	const auto Stat = [](double Value) { return static_cast<int>(std::round(std::clamp(Value, 1., 100000000.))); };
+	m_TargetHp = Stat(Fight.Hp);
+	m_TargetDamage = Stat(Fight.Damage);
+	m_TargetGold = 0;
+	m_TargetXpFactor = 1.;
+	if(TuningStore::MobTargetRewards() && !Quest)
+	{
+		const auto Reward = MobScaling::Calculate(Preset, Context, Profile,
+			m_MobInfo.m_Scale, std::max(1, Roster.Count), m_MobInfo.m_Tier, m_MobInfo.m_Depth, Boss, Base);
+		const double Threat = std::min({Reward.Threat, Fight.Threat, std::sqrt(double(m_TargetHp) * m_TargetDamage)});
+		const double Paid = Reward.Gold * std::pow(Threat / Reward.Threat, TuningStore::Number("rewards.reward_exponent", 85) / 100);
+		m_TargetGold = static_cast<int>(std::clamp(std::round(Paid), 1., 1000000.));
+		const double Expected = TuningStore::Curve("targets.player_power_curve", m_MobInfo.m_Level, 1);
+		m_TargetXpFactor = std::sqrt(Threat / Expected);
+	}
+	return true;
+}
+
+int CPlayerBot::DamageAgainst(int TargetMaxHealth) const
+{
+	if(IsMobBoss())
+		return std::max(1, static_cast<int>(std::ceil(TargetMaxHealth * m_BossHitFraction)));
+	return GetTotalAttributeValue(AttributeIdentifier::DMG);
 }
 
 int CPlayerBot::GetTotalRawAttributeValue(AttributeIdentifier ID) const
 {
-	if(m_TargetHpPower && (ID == AttributeIdentifier::HP || ID == AttributeIdentifier::DMG))
-		return CalculateAttribute(ID, ID == AttributeIdentifier::HP ? m_TargetHpPower : m_TargetDamagePower, false);
+	if(m_TargetHp > 0 && ID == AttributeIdentifier::HP)
+		return m_TargetHp;
+	if(m_TargetDamage > 0 && ID == AttributeIdentifier::DMG)
+		return m_TargetDamage;
 	int AttributeValue = 10;
 
 	if(m_BotType == TYPE_BOT_EIDOLON)
@@ -340,7 +348,7 @@ int CPlayerBot::GetTotalRawAttributeValue(AttributeIdentifier ID) const
 	else if(m_BotType == TYPE_BOT_MOB)
 	{
 		const int PowerMob = m_MobInfo.m_Power;
-		const bool IsBoss = m_MobInfo.m_Boss;
+		const bool IsBoss = IsMobBoss();
 		AttributeValue = CalculateAttribute(ID, PowerMob, IsBoss);
 	}
 	else if(m_BotType == TYPE_BOT_QUEST_MOB)
@@ -408,21 +416,21 @@ void CPlayerBot::TryRespawn()
 	}
 
 	// create character
-	if(FinalSpawnPos.has_value())
+	if(!FinalSpawnPos.has_value())
+		return;
+	if(!PrepareTargetFight())
 	{
-		PrepareTargetFight(*FinalSpawnPos);
-		const int AllocMemoryCell = m_ClientID + GS()->GetWorldID() * MAX_CLIENTS;
-		m_pCharacter = new(AllocMemoryCell) CCharacterBotAI(&GS()->m_World);
-		const bool Spawned = m_pCharacter->Spawn(this, *FinalSpawnPos);
-		if(Spawned)
-		{
-			GS()->CreatePlayerSpawn(*FinalSpawnPos, GetMaskVisibleForClients());
-		}
-		else
-		{
-			delete m_pCharacter;
-			m_pCharacter = nullptr;
-		}
+		m_aPlayerTick[Respawn] = Server()->Tick() + Server()->TickSpeed();
+		return;
+	}
+	const int AllocMemoryCell = m_ClientID + GS()->GetWorldID() * MAX_CLIENTS;
+	m_pCharacter = new(AllocMemoryCell) CCharacterBotAI(&GS()->m_World);
+	if(m_pCharacter->Spawn(this, *FinalSpawnPos))
+		GS()->CreatePlayerSpawn(*FinalSpawnPos, GetMaskVisibleForClients());
+	else
+	{
+		delete m_pCharacter;
+		m_pCharacter = nullptr;
 	}
 }
 

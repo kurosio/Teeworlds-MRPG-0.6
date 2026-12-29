@@ -15,7 +15,7 @@ public:
 	float GetBotGroupPercent(AttributeGroup Group) const;
 	float GetBotBossDownscaleDivider() const;
 
-	int CalculateScenarioMobPower(const std::vector<CPlayer*>& vpPlayers, int BasePower, bool IsGroupScenario) const;
+	int CalculateScenarioActorPower(const std::vector<CPlayer*>& vpPlayers, int BasePower, bool IsGroupScenario) const;
 
 private:
 	static constexpr size_t kAttributeCount = static_cast<size_t>(AttributeIdentifier::ATTRIBUTES_NUM);
@@ -31,7 +31,7 @@ private:
 		float BossDownscaleDivider{};
 	};
 
-	struct ScenarioMobPowerScaling
+	struct ScenarioActorPowerScaling
 	{
 		int   MinPower{};
 		int   MaxPower{};
@@ -46,10 +46,10 @@ private:
 	std::array<float, kAttributeCount> m_AttributeCaps{};
 	std::array<int, kAttributeCount>   m_AttributeBase{};
 	BotGroupScaling                    m_BotGroupScaling{};
-	ScenarioMobPowerScaling            m_ScenarioMobPowerScaling{};
+	ScenarioActorPowerScaling            m_ScenarioActorPowerScaling{};
 
-	// Cached list of attributes that contribute to mob power calculation
-	std::vector<AttributeIdentifier>   m_RelevantMobPowerAttrs{};
+	// Cached list of attributes that contribute to allied actor power calculation
+	std::vector<AttributeIdentifier>   m_RelevantActorPowerAttrs{};
 
 	// -------------------------------------------------------
 	// Private methods
@@ -57,7 +57,7 @@ private:
 	void Initialize();
 	void BuildRelevantAttrCache();
 
-	bool IsAttributeRelevantForMobPower(AttributeIdentifier ID) const;
+	bool IsAttributeRelevantForActorPower(AttributeIdentifier ID) const;
 	static size_t ToIndex(AttributeIdentifier ID);
 };
 
