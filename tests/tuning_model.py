@@ -53,11 +53,11 @@ class Tuning(unittest.TestCase):
     def test_reference(self):
         cells = simulate(self.settings, level=60, context='dungeon')
         self.assertEqual(len(cells), 12)
-        self.assertAlmostEqual(cells[6]['hp'], 2400)
-        self.assertAlmostEqual(cells[6]['dps'], 26000 / 75)
-        self.assertAlmostEqual(cells[6]['ttd'], 25)
-        for index, seconds in [(2,9.6),(6,8),(10,6.7)]:
-            self.assertAlmostEqual(cells[index]['ttk'], seconds, delta=.05)
+        self.assertAlmostEqual(cells[6]['hp'], 3600)
+        self.assertAlmostEqual(cells[6]['dps'], 26000 / 112.5)
+        self.assertAlmostEqual(cells[6]['ttd'], 37.5)
+        for index, gear in [(2, .75), (6, 1.), (10, 1.3)]:
+            self.assertAlmostEqual(cells[index]['ttk'], 12 * gear**(-.65))
 
     def test_dimensions(self):
         cells = simulate(self.settings)
@@ -74,13 +74,13 @@ class Tuning(unittest.TestCase):
         self.assertAlmostEqual(fight(scale=150)['hp']/base['hp'], 1.5)
         self.assertTrue(fight(scale=150)['manual_override'])
         self.assertAlmostEqual(fight(profile='boss')['ttk'], 72)
-        self.assertAlmostEqual(fight(profile='boss')['ttd'], 10 / .9)
+        self.assertAlmostEqual(fight(profile='boss')['ttd'], 30 / .9)
         self.settings['mobs.profiles']['miniboss'] = [300,125]
-        self.assertAlmostEqual(fight(profile='miniboss')['ttk'], 24)
+        self.assertAlmostEqual(fight(profile='miniboss')['ttk'], 36)
         self.assertAlmostEqual(fight(tier=3)['threat']/base['threat'], 1.8)
         self.assertAlmostEqual(fight(tier=3)['gold']/base['gold'], 2.2 * 1.8**.85)
         self.settings['ctx.ttk']['dungeon'] = 9
-        self.assertAlmostEqual(fight()['ttk'], 9)
+        self.assertAlmostEqual(fight()['ttk'], 13.5)
         with self.assertRaises(subprocess.CalledProcessError):
             fight(profile='unknown')
 
@@ -89,7 +89,7 @@ class Tuning(unittest.TestCase):
 
     def test_map_stats_are_fixed(self):
         cells = simulate(self.settings, context='map', level=60, mob_power=800, party=4)
-        self.assertEqual({(row['hp'], row['dps']) for row in cells}, {(800, 20)})
+        self.assertEqual({(row['hp'], row['dps']) for row in cells}, {(800, 20 / 1.5)})
         self.assertGreater(cells[0]['ttk'], cells[-1]['ttk'])
         self.assertLess(cells[0]['ttd'], cells[8]['ttd'])
 
@@ -99,7 +99,8 @@ class Tuning(unittest.TestCase):
                 rows = simulate(self.settings, context='map', level=level, mob_level=30,
                                 mob_power=power, profile='boss', party=24, scale=350, tier=3, depth=100)
                 self.assertEqual({row['hp'] for row in rows}, {power})
-                self.assertEqual({row['dps'] for row in rows}, {max(1, power // 40) * 3.5})
+                for row in rows:
+                    self.assertAlmostEqual(row['dps'], max(1, power // 40) * 35 / 30)
                 self.assertLess(rows[0]['ttd'], rows[8]['ttd'])
 
     def test_fixed_hp_ignores_context_targets_and_elite_profile(self):
@@ -121,7 +122,7 @@ class Tuning(unittest.TestCase):
                         self.assertLess(harder['ttd'], easier['ttd'])
                         if boss:
                             self.assertGreaterEqual(easier['ttk'], 60)
-                            self.assertGreaterEqual(harder['ttd'], 10)
+                            self.assertGreaterEqual(harder['ttd'], 30)
                 self.assertFalse(any(row['manual_override'] for row in fights[2]))
                 self.assertTrue(all(row['manual_override'] for row in fights[3]))
 
@@ -150,7 +151,7 @@ class Tuning(unittest.TestCase):
                                      profile='elite', boss=True, tier=3, depth=100, scale=1)
                     for row in cells:
                         self.assertGreaterEqual(row['ttk'] + 1e-8, 60)
-                        self.assertAlmostEqual(row['ttd'], 10 / .9)
+                        self.assertAlmostEqual(row['ttd'], 30 / .9)
 
 
 if __name__ == '__main__':

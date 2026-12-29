@@ -62,8 +62,8 @@ Json Simulate(Read Number, Interpolate Curve, const Json &Request)
 					const double DeathTime = Stats.Ehp / (Damage * Adds);
 					const double Hour = F.Gold * Adds * 3600 / KillTime;
 					const double Target = Curve("targets.gold_per_hour_curve", Level, 1);
-					const double Ttk = Boss && !Map ? BossFightSeconds * 1.2 : Number("ctx.ttk." + Context, 1);
-					const double Ttd = Boss && !Map ? BossSurvivalSeconds / .90 : Number("ctx.ttd." + Context, 1);
+					const double Ttk = Boss && !Map ? BossFightSeconds * 1.2 : Number("ctx.ttk." + Context, 1) * (Map ? 1. : FightPace);
+					const double Ttd = Boss && !Map ? BossSurvivalSeconds / .90 : Number("ctx.ttd." + Context, 1) * FightPace;
 					const double Limit = Number("targets.tolerance", 35) / 100;
 					Rows.push_back({{"level", Level}, {"gear", Gear}, {"context", Context}, {"build", Build},
 						{"hp", F.Hp}, {"dps", Damage}, {"threat", F.Threat}, {"gold", F.Gold},

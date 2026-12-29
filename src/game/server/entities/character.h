@@ -22,6 +22,7 @@ enum
 {
 	FORCE_FLAG_CANT_SELF = 1 << 0,
 	FORCE_FLAG_CANT_ALL = 1 << 1,
+	DAMAGE_FLAG_MOB_EFFECT = 1 << 2,
 };
 
 class CPlayerBot;
