@@ -243,7 +243,7 @@ bool ScenarioBase::ConsumeLife()
 
 void ScenarioBase::CompleteScenario()
 {
-	if(!m_Running)
+	if(!m_Running || m_Stopping)
 		return;
 
 	m_CompleteRequested = true;
@@ -286,6 +286,40 @@ int64_t ScenarioBase::CurrentStepStartTick() const
 {
 	const auto* pStep = GetCurrentStep();
 	return pStep ? pStep->m_StartTick : 0;
+}
+
+void ScenarioBase::ValidateStepTargets(const nlohmann::json& StepJson, const StepId& StepID)
+{
+	std::vector<const nlohmann::json*> Pending {&StepJson};
+	while(!Pending.empty())
+	{
+		const auto* pValue = Pending.back();
+		Pending.pop_back();
+		if(pValue->is_array())
+		{
+			for(const auto& Entry : *pValue)
+				Pending.push_back(&Entry);
+		}
+		else if(pValue->is_object())
+		{
+			for(auto It = pValue->begin(); It != pValue->end(); ++It)
+			{
+				const auto& Key = It.key();
+				if((Key == "step_id" || Key.ends_with("_step_id")) && It.value().is_string())
+				{
+					const auto& Target = It.value().get_ref<const std::string&>();
+					if(!Target.empty() && (Target != END_SCENARIO_STEP_ID || Key == "call_step_id") && !m_mSteps.contains(Target))
+					{
+						m_InvalidBlueprint = true;
+						dbg_msg("scenario", "scenario %d step '%s' has unknown %s '%s'", m_ScenarioID,
+							StepID.c_str(), Key.c_str(), Target.c_str());
+					}
+				}
+				else if(It.value().is_object() || It.value().is_array())
+					Pending.push_back(&It.value());
+			}
+		}
+	}
 }
 
 void ScenarioBase::SetupFromBlueprint(const nlohmann::json& Blueprint)
@@ -405,6 +439,15 @@ void ScenarioBase::SetupFromBlueprint(const nlohmann::json& Blueprint)
 		}
 	}
 
+	for(const auto& StepJson : Steps)
+	{
+		if(!StepJson.is_object())
+			continue;
+		const auto ID = StepJson.find("id");
+		if(ID != StepJson.end() && ID->is_string())
+			ValidateStepTargets(StepJson, ID->get_ref<const std::string&>());
+	}
+
 	// call_step_id is a subroutine edge, not an ordinary branch. Reject recursive
 	// call graphs before any component OnStart side effects can run. Ordinary scenario
 	// loops remain valid because only the explicit call_step_id edges are traversed.
@@ -455,8 +498,16 @@ void ScenarioBase::SetupFromBlueprint(const nlohmann::json& Blueprint)
 		dbg_msg("cutscene", "scenario=%d invalid groups: %s", m_ScenarioID, Error.what());
 	}
 	const auto Triggers = Blueprint.find("triggers");
-	if(Triggers != Blueprint.end() && Triggers->is_array() && !Triggers->empty())
-		m_pEvents = std::make_unique<ScenarioEvents>(*this, *Triggers);
+	if(Triggers != Blueprint.end())
+	{
+		if(!Triggers->is_array())
+		{
+			m_InvalidBlueprint = true;
+			dbg_msg("scenario", "scenario %d triggers must be an array", m_ScenarioID);
+		}
+		else if(!Triggers->empty())
+			m_pEvents = std::make_unique<ScenarioEvents>(*this, *Triggers);
+	}
 }
 
 bool ScenarioBase::IsParticipantActive(int ClientID) const
@@ -562,8 +613,8 @@ void ScenarioBase::Start()
 	if(m_pEvents)
 		m_pEvents->Start();
 	OnScenarioStart();
-
-	EnterStep(m_StartStepId);
+	if(m_Running)
+		EnterStep(m_StartStepId);
 }
 
 CPlayerBot* ScenarioBase::FindScenarioMob(int ClientID, int MobID) const
@@ -1223,19 +1274,20 @@ void ScenarioBase::ClearCinematic()
 
 void ScenarioBase::Stop()
 {
-	if(!m_Running)
+	if(!m_Running || m_Stopping)
 		return;
+	m_Stopping = true;
 
 	m_pEvents.reset();
 	m_QueuedStep.reset();
 	m_PhaseReturnStepId.reset();
 
-	if(m_StepStarted && !IsFinished())
+	const bool StepStarted = std::exchange(m_StepStarted, false);
+	if(StepStarted && !IsFinished())
 	{
 		if(ScenarioStep* pStep = GetCurrentStep())
 			pStep->End();
 	}
-	m_StepStarted = false;
 	EndCutscene("stopped");
 	m_MobAttackPreviewTicks.clear();
 	// an attack that never ended (finished scenario, stopped run) must not keep a mob pinned
@@ -1252,12 +1304,13 @@ void ScenarioBase::Stop()
 	m_CurrentStepId = END_SCENARIO_STEP_ID;
 	m_GroupPolicy.reset();
 	m_ScenarioStartTick = 0;
+	m_Stopping = false;
 	OnScenarioEnd();
 }
 
 void ScenarioBase::Tick()
 {
-	if(!m_Running || IsFinished())
+	if(!m_Running || m_Stopping || IsFinished())
 		return;
 
 	// participants can join or leave while the scenario runs; the doors and the actors follow
@@ -1277,11 +1330,11 @@ void ScenarioBase::Tick()
 	if(!m_MobPins.empty())
 		PruneMobPins();
 
-	if(OnStopConditions())
-	{
+	const bool ShouldStop = OnStopConditions();
+	if(ShouldStop)
 		Stop();
+	if(!m_Running)
 		return;
-	}
 
 	if(TickCutsceneVote())
 		return;
@@ -1323,6 +1376,8 @@ void ScenarioBase::Tick()
 		}
 
 		pStep->Tick();
+		if(!m_Running)
+			return;
 		if(m_CompleteRequested)
 		{
 			m_CompleteRequested = false;
@@ -1360,7 +1415,7 @@ void ScenarioBase::Tick()
 
 void ScenarioBase::AdvanceStep(std::optional<StepId> Target)
 {
-	if(IsFinished())
+	if(!m_Running || m_Stopping || IsFinished())
 		return;
 
 	ScenarioStep* pStep = GetCurrentStep();
@@ -1370,14 +1425,17 @@ void ScenarioBase::AdvanceStep(std::optional<StepId> Target)
 		return;
 	}
 
-	if(m_StepStarted)
+	const bool StepStarted = std::exchange(m_StepStarted, false);
+	if(StepStarted)
 		pStep->End();
+	if(!m_Running)
+		return;
 	ClearTagged(true);
 
 	// An explicit transition (a component link, the step timeout target, a trigger goto) wins
 	// over the return address of a phase and leaves it.
 	const bool Redirected = Target.has_value();
-	std::optional<StepId> NextStepId = Redirected ? std::move(Target) : m_StepStarted ? pStep->GetBranchTarget() : std::nullopt;
+	std::optional<StepId> NextStepId = Redirected ? std::move(Target) : StepStarted ? pStep->GetBranchTarget() : std::nullopt;
 	std::optional<StepId> ReturnStepId = std::exchange(m_PhaseReturnStepId, std::nullopt);
 	if(!NextStepId)
 	{

@@ -288,15 +288,15 @@ protected:
 
 		ForEachScenarioPlayer([this](CPlayer* pPlayer)
 		{
-			pPlayer->LockedView().ViewLock(m_Pos, m_Smooth);
+			pPlayer->LockedView().ViewLock(m_Pos, m_Smooth, this);
 		});
 	}
 
 	void OnEndImpl() override
 	{
-		ForEachScenarioPlayer([](CPlayer* pPlayer)
+		ForEachScenarioPlayer([this](CPlayer* pPlayer)
 		{
-			pPlayer->LockedView().Reset();
+			pPlayer->LockedView().Reset(this);
 		});
 	}
 };
@@ -350,19 +350,34 @@ class ScenarioCameraComponent final : public ScenarioFollowCameraComponent
 		return lerp(Previous.m_Pos, Next->m_Pos, Amount);
 	}
 
-	void Apply(double Time)
+	bool Apply(double Time)
 	{
 		if(!m_FollowTag.empty())
+		{
 			if(const auto Position = Scenario()->ActorPosition(m_FollowTag))
+			{
+				if(!m_Anchor)
+				{
+					m_StartTick = Server()->Tick();
+					Time = 0;
+				}
 				m_Anchor = Position;
+			}
+			else if(!m_Anchor)
+				return false;
+		}
 
 		const vec2 Position = PositionAt(Time) + m_Anchor.value_or(vec2 {});
 		const int Restore = ScenarioSecondsToTicks(m_RestoreSeconds, Server()->TickSpeed());
 		ForEachScenarioPlayer([&](CPlayer* pPlayer)
 		{
 			if(pPlayer->GetCharacter())
+			{
 				pPlayer->LockedView().Track(Position, Restore, this);
+				pPlayer->m_ViewPos = Position;
+			}
 		});
+		return true;
 	}
 
 public:
@@ -403,16 +418,17 @@ private:
 
 	void OnActiveImpl() override
 	{
-		const double Elapsed = (int64_t(Server()->Tick()) - m_StartTick) / double(Server()->TickSpeed());
+		double Elapsed = (int64_t(Server()->Tick()) - m_StartTick) / double(Server()->TickSpeed());
 		if(m_Legacy)
 		{
 			if(!m_Keys.empty() && Elapsed < m_Keys.back().m_Time)
-				ForEachScenarioPlayer([this](CPlayer* pPlayer) { pPlayer->LockedView().ViewLock(m_Pos, m_Smooth); });
+				ForEachScenarioPlayer([this](CPlayer* pPlayer) { pPlayer->LockedView().ViewLock(m_Pos, m_Smooth, this); });
 			else
 				ScenarioFollowCameraComponent::OnActiveImpl();
 			return;
 		}
-		Apply(Elapsed);
+		if(Apply(Elapsed))
+			Elapsed = (int64_t(Server()->Tick()) - m_StartTick) / double(Server()->TickSpeed());
 		if(Elapsed >= m_Keys.back().m_Time && GetExecutionTimeTick() <= 0)
 			Finish();
 	}

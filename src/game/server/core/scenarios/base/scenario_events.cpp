@@ -118,7 +118,8 @@ ScenarioEvents::ScenarioEvents(ScenarioBase& Scenario, const nlohmann::json& Tri
 		}
 		catch(const std::exception& Error)
 		{
-			dbg_msg("scenario", "scenario %d ignores trigger: %s", m_Scenario.GetScenarioID(), Error.what());
+			m_Scenario.m_InvalidBlueprint = true;
+			dbg_msg("scenario", "scenario %d has invalid trigger: %s", m_Scenario.GetScenarioID(), Error.what());
 		}
 	}
 	m_Listener.Init(this, vEvents);

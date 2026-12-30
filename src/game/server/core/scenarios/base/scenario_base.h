@@ -79,6 +79,7 @@ private:
 	StepId m_StartStepId {};
 	StepId m_CurrentStepId {};
 	bool m_Running {};
+	bool m_Stopping {};
 	//! Invalid component/step data aborts setup instead of silently running an incomplete script.
 	bool m_InvalidBlueprint {};
 	//! While a step called through `call_step_id` runs: where the scenario continues when it
@@ -159,6 +160,7 @@ private:
 	int64_t m_CutsceneTick {};
 	bool m_StepStarted {};
 	void SetupCutscenes(const nlohmann::json& Blueprint);
+	void ValidateStepTargets(const nlohmann::json& StepJson, const StepId& StepID);
 	void EnterStep(const StepId& ID);
 	void EndCutscene(const char* pEvent);
 	std::set<int> m_CinematicClients;

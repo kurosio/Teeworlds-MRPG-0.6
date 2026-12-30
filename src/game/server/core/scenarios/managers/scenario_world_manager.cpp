@@ -16,7 +16,6 @@ void CScenarioWorldManager::PrunePlayersOutsideScenarioWorld()
 		return;
 
 	std::erase_if(m_PendingStart.m_JoinedPlayers, [this](int ClientID) { return !IsClientInScenarioWorld(ClientID); });
-	std::erase_if(m_PendingStart.m_DeclinedPlayers, [this](int ClientID) { return !IsClientInScenarioWorld(ClientID); });
 
 	const auto Participants = m_pScenario->GetParticipants();
 	for(const int ClientID : Participants)
@@ -66,7 +65,6 @@ void CScenarioWorldManager::RemoveClient(int ClientID)
 	if(m_PendingStart.m_Active)
 	{
 		m_PendingStart.m_JoinedPlayers.erase(ClientID);
-		m_PendingStart.m_DeclinedPlayers.erase(ClientID);
 	}
 
 	// remove from scenario
@@ -105,6 +103,7 @@ void CScenarioWorldManager::TryFinalizePendingStart()
 		if(m_pScenario->AddParticipant(joinedClientID))
 			++ParticipantsAdded;
 	}
+	m_PendingStart.m_JoinedPlayers.clear();
 
 	// cancel is empty
 	if(m_pScenario->GetParticipants().empty())
@@ -146,27 +145,27 @@ void CScenarioWorldManager::AttachVoteForPlayer(int ClientID)
 	// register callback options vote
 	const int remainingSeconds = std::max(1, (int)((m_PendingStart.m_StartAt - time_get()) / time_freq()));
 	auto* pOption = CVoteOptional::Create(ClientID, remainingSeconds, "Join the scenario.");
-	pOption->RegisterCallback([this](CPlayer* pVotePlayer, bool isJoined)
+	const std::weak_ptr<int> Lifetime = m_pVoteLifetime;
+	const std::weak_ptr<WorldScenarioBase> PendingScenario = m_pScenario;
+	pOption->RegisterCallback([this, Lifetime, PendingScenario](CPlayer* pVotePlayer, bool isJoined)
 	{
-		if(!m_PendingStart.m_Active || !pVotePlayer)
+		if(Lifetime.expired() || !pVotePlayer)
+			return;
+		if(!m_PendingStart.m_Active || m_pScenario != PendingScenario.lock())
 			return;
 
 		const int playerCID = pVotePlayer->GetCID();
 		m_PendingStart.m_JoinedPlayers.erase(playerCID);
-		m_PendingStart.m_DeclinedPlayers.erase(playerCID);
 
-		if(!m_pScenario || pVotePlayer->GetCurrentWorldID() != m_pScenario->GetWorldID())
-			return;
-
-		if(isJoined)
+		if(isJoined && m_pScenario && pVotePlayer->GetCurrentWorldID() == m_pScenario->GetWorldID())
 			m_PendingStart.m_JoinedPlayers.insert(playerCID);
-		else
-			m_PendingStart.m_DeclinedPlayers.insert(playerCID);
 	});
 
-	pOption->RegisterCloseCondition([this](CPlayer* pVotePlayer)
+	pOption->RegisterCloseCondition([this, Lifetime, PendingScenario](CPlayer* pVotePlayer)
 	{
-		if(!m_PendingStart.m_Active || !pVotePlayer)
+		if(Lifetime.expired() || !pVotePlayer)
+			return true;
+		if(!m_PendingStart.m_Active || m_pScenario != PendingScenario.lock())
 			return true;
 
 		if(time_get() >= m_PendingStart.m_StartAt)

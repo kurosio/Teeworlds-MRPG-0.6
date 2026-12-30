@@ -2,17 +2,33 @@
 
 void CScenarioGroupManager::UpdateScenarios()
 {
-	std::erase_if(m_vScenarios, [](const auto& item)
+	// Callbacks during Tick can register another run and rehash the map. Keep each
+	// visited run alive and do not tick newly registered runs until the next update.
+	const auto Update = [this](int ID)
 	{
-		const auto& [id, pScenario] = item;
+		auto It = m_vScenarios.find(ID);
+		if(It == m_vScenarios.end())
+			return;
+		auto pScenario = It->second;
 		if(pScenario)
-		{
 			pScenario->Tick();
-			return !pScenario->IsRunning();
-		}
-
-		return true;
-	});
+		if(!pScenario || !pScenario->IsRunning())
+			m_vScenarios.erase(ID);
+	};
+	if(m_vScenarios.size() == 1)
+	{
+		const int ID = m_vScenarios.begin()->first;
+		Update(ID);
+	}
+	else
+	{
+		std::vector<int> IDs;
+		IDs.reserve(m_vScenarios.size());
+		for(const auto& [ID, pScenario] : m_vScenarios)
+			IDs.push_back(ID);
+		for(int ID : IDs)
+			Update(ID);
+	}
 }
 
 void CScenarioGroupManager::RemoveClient(int ClientID)

@@ -14,12 +14,13 @@ class CScenarioWorldManager
 		bool m_Active = false;
 		time_t m_StartAt {};
 		std::set<int> m_JoinedPlayers {};
-		std::set<int> m_DeclinedPlayers {};
 	};
 
 	CGS* m_pGS {};
 	std::shared_ptr<WorldScenarioBase> m_pScenario {};
 	PendingScenarioStart m_PendingStart {};
+	// Votes can outlive a world manager (or a cancelled run) in the global vote queue.
+	std::shared_ptr<int> m_pVoteLifetime = std::make_shared<int>(0);
 	//! The limit counts from the start of the run, not from the join vote before it.
 	int m_DurationSeconds {};
 	int64_t m_ScenarioDeadlineTick { 0 };
