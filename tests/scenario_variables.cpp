@@ -19,6 +19,8 @@
 #include <scenarios/base/scenario_target_expr.h>
 #include <scenarios/managers/scenario_group_manager.h>
 #include <scenarios/managers/scenario_player_manager.h>
+#include <scenarios/managers/scenario_world_manager.h>
+#include <scenarios/impl/scenario_world.h>
 
 class TestScenario final : public ScenarioBase
 {
@@ -74,6 +76,54 @@ public:
 	}
 };
 
+class NestedStopScenario final : public PlayerScenarioBase
+{
+	CScenarioPlayerManager* m_pManager;
+	bool m_StopNested;
+	bool m_StopDuringTick;
+
+public:
+	NestedStopScenario(CScenarioPlayerManager* pManager, bool StopNested, bool StopDuringTick = false)
+		: m_pManager(pManager), m_StopNested(StopNested), m_StopDuringTick(StopDuringTick)
+	{
+		SetBlueprint(nlohmann::json::parse(R"({"steps":[{"id":"only"}]})"));
+	}
+	int GetSceneKind() const override { return SCENEKIND_UNIVERSAL; }
+	bool OnStopConditions() override
+	{
+		if(m_StopDuringTick)
+			m_pManager->StopAll(GetClientID());
+		return false;
+	}
+	void OnScenarioEnd() override
+	{
+		if(m_StopNested)
+		{
+			assert(m_pManager->RegisterScenario<NestedStopScenario>(GetClientID(), m_pManager, false) > 0);
+			m_pManager->StopAll(GetClientID());
+		}
+	}
+};
+
+class ReentrantEndScenario final : public ScenarioBase
+{
+	struct StopOnEnd final : IStepComponent
+	{
+		ReentrantEndScenario& m_Run;
+		explicit StopOnEnd(ReentrantEndScenario& Run) : m_Run(Run) { }
+		void OnEnd() override { ++m_Run.m_Ends; m_Run.Stop(); }
+	};
+
+public:
+	int m_Ends {};
+	int m_Completions {};
+	int GetSceneKind() const override { return SCENEKIND_UNIVERSAL; }
+	bool IsParticipant(int) const override { return false; }
+	void ForEachClientID(const std::function<void(int)>&) const override { }
+	void OnSetupScenario() override { AddStep("only").AddComponent(std::make_unique<StopOnEnd>(*this)); }
+	void OnScenarioEnd() override { ++m_Completions; }
+};
+
 class TestGroupScenario final : public GroupScenarioBase
 {
 public:
@@ -82,6 +132,36 @@ public:
 	explicit TestGroupScenario(const nlohmann::json& Blueprint) { SetBlueprint(Blueprint); }
 	int GetSceneKind() const override { return SCENEKIND_DUNGEON; }
 	void OnScenarioStart() override { ForEachClientID([this](int) { ++m_StartedWith; }); }
+};
+
+class ReentrantGroupScenario final : public GroupScenarioBase
+{
+	CScenarioGroupManager* m_pManager;
+	bool m_SpawnChild;
+	bool m_StartChild;
+
+public:
+	int m_ChildID {};
+	ReentrantGroupScenario(CScenarioGroupManager* pManager, bool SpawnChild, bool StartChild = false)
+		: m_pManager(pManager), m_SpawnChild(SpawnChild), m_StartChild(StartChild)
+	{
+		SetBlueprint(nlohmann::json::parse(R"({"steps":[{"id":"only","components":[{"type":"wait","duration":100}]}]})"));
+	}
+	int GetSceneKind() const override { return SCENEKIND_DUNGEON; }
+	void OnScenarioStart() override
+	{
+		if(m_StartChild)
+			m_ChildID = m_pManager->RegisterScenario<ReentrantGroupScenario>({}, m_pManager, false);
+	}
+	bool OnStopConditions() override
+	{
+		if(m_SpawnChild)
+		{
+			m_SpawnChild = false;
+			assert(m_pManager->RegisterScenario<ReentrantGroupScenario>({}, m_pManager, false) > 0);
+		}
+		return true;
+	}
 };
 
 class TestClockServer final : public CServer
@@ -1303,6 +1383,32 @@ int main(int argc, const char** argv)
 		assert(!Manager.HasActiveScenarios(0));
 	}
 
+	{
+		CScenarioPlayerManager Manager(nullptr);
+		const int Parent = Manager.RegisterScenario<NestedStopScenario>(0, &Manager, true);
+		assert(Parent > 0);
+		Manager.Stop(0, Parent);
+		assert(!Manager.HasActiveScenarios(0) && !Manager.IsActive(0, Parent));
+	}
+	{
+		CScenarioPlayerManager Manager(nullptr);
+		const int Parent = Manager.RegisterScenario<NestedStopScenario>(0, &Manager, true, true);
+		assert(Parent > 0);
+		Manager.UpdateClientScenarios(0);
+		assert(!Manager.HasActiveScenarios(0) && !Manager.IsActive(0, Parent));
+	}
+
+	for(bool StopExplicitly : {true, false})
+	{
+		ReentrantEndScenario Run;
+		Run.Start();
+		if(StopExplicitly)
+			Run.Stop();
+		else
+			Run.Tick();
+		assert(!Run.IsRunning() && Run.m_Ends == 1 && Run.m_Completions == 1);
+	}
+
 	for(int Count : {1, 2})
 	{
 		CScenarioPlayerManager Manager(nullptr);
@@ -1313,6 +1419,42 @@ int main(int argc, const char** argv)
 			assert(Manager.IsActive(0, ID) == (ID > Count));
 		Manager.UpdateClientScenarios(0);
 		assert(!Manager.HasActiveScenarios(0));
+	}
+
+	{
+		TestArena GroupArena;
+		CScenarioGroupManager Manager(&GroupArena.m_Game);
+		const int Parent = Manager.RegisterScenario<ReentrantGroupScenario>({}, &Manager, true);
+		assert(Parent > 0);
+		Manager.UpdateScenarios();
+		assert(!Manager.IsActive(Parent) && Manager.IsActive(Parent + 1));
+		Manager.UpdateScenarios();
+		assert(!Manager.IsActive(Parent + 1));
+	}
+	{
+		TestArena GroupArena;
+		CScenarioGroupManager Manager(&GroupArena.m_Game);
+		const int Parent = Manager.RegisterScenario<ReentrantGroupScenario>({}, &Manager, false, true);
+		const auto pParent = Manager.GetScenario<ReentrantGroupScenario>(Parent);
+		assert(pParent && pParent->m_ChildID > 0 && pParent->m_ChildID != Parent);
+		assert(Manager.IsActive(pParent->m_ChildID));
+	}
+
+	{
+		TestArena VoteArena;
+		VoteArena.m_Game.OnClientConnected(0);
+		VoteArena.m_pServer->m_MapClients = true;
+		CVoteOptional::Data().erase(0);
+		{
+			CScenarioWorldManager Manager(&VoteArena.m_Game);
+			const auto Blueprint = nlohmann::json::parse(R"({"steps":[{"id":"only"}]})");
+			assert(Manager.RegisterScenario<CWorldScenario>(0, VoteArena.m_Game.GetWorldID(), false, 60, Blueprint) > 0);
+			assert(!CVoteOptional::Data()[0].empty());
+		}
+		CVoteOptional::HandleVoteOptionals(0);
+		assert(CVoteOptional::Data()[0].empty());
+		CVoteOptional::Data().erase(0);
+		VoteArena.m_Game.DestroyPlayer(0);
 	}
 
 	// Phase calls must reject direct and indirect recursion.
@@ -1344,6 +1486,38 @@ int main(int argc, const char** argv)
 		})"));
 		Indirect.Start();
 		assert(!Indirect.IsRunning());
+	}
+	{
+		TestArena InvalidArena;
+		for(const char* pBlueprint : {
+			R"({"steps":[{"id":"only","call_step_id":"missing"}]})",
+			R"({"steps":[{"id":"only","call_step_id":"::end"}]})",
+			R"({"steps":[{"id":"only","timeout":1,"timeout_step_id":"missing"}]})",
+			R"({"steps":[{"id":"only","components":[{"type":"wait","duration":1,"next_step_id":"missing"}]}]})",
+			R"({"steps":[{"id":"only","components":[{"type":"rank_ending","ranks":[{"min_score":0,"step_id":"missing"}]}]}]})",
+			R"({"steps":[{"id":"only"}],"triggers":{}})",
+			R"({"steps":[{"id":"only"}],"triggers":[{"event":"Unknown","goto":"only"}]})",
+			R"({"steps":[{"id":"only"}],"triggers":[{"event":"CharacterDeath","goto":"missing"}]})"
+		})
+		{
+			TestScenario Invalid(SCENEKIND_DUNGEON);
+			Invalid.Bind(&InvalidArena.m_Game, 96);
+			Invalid.SetBlueprint(nlohmann::json::parse(pBlueprint));
+			Invalid.Start();
+			assert(!Invalid.IsRunning());
+		}
+		for(const char* pBlueprint : {
+			R"({"steps":[{"id":"only","timeout_step_id":"::end"}]})",
+			R"({"steps":[{"id":"only","components":[{"type":"wait","duration":1,"next_step_id":"::end"}]}]})"
+		})
+		{
+			TestScenario Valid(SCENEKIND_DUNGEON);
+			Valid.Bind(&InvalidArena.m_Game, 97);
+			Valid.SetBlueprint(nlohmann::json::parse(pBlueprint));
+			Valid.Start();
+			assert(Valid.IsRunning());
+			Valid.Stop();
+		}
 	}
 	{
 		TestArena GroupArena;

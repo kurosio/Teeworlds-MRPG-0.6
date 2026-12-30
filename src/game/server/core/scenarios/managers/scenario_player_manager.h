@@ -22,7 +22,7 @@ struct PairIntHash
 class CScenarioPlayerManager
 {
 	using ScenarioKey = std::pair<int, int>;
-	using ScenarioMap = std::unordered_map<ScenarioKey, std::unique_ptr<ScenarioBase>, PairIntHash>;
+	using ScenarioMap = std::unordered_map<ScenarioKey, std::shared_ptr<ScenarioBase>, PairIntHash>;
 	using ClientScenarioMap = std::unordered_map<int, std::unordered_set<int>>;
 
 	CGS* m_pGS {};
@@ -46,7 +46,7 @@ public:
 
 		// OnStart can register another scenario for this player.
 		const int scenarioID = m_NextScenarioID++;
-		auto pScenario = std::make_unique<T>(std::forward<Args>(args)...);
+		auto pScenario = std::make_shared<T>(std::forward<Args>(args)...);
 		pScenario->BindToClient(m_pGS, ClientID, scenarioID);
 		pScenario->Start();
 

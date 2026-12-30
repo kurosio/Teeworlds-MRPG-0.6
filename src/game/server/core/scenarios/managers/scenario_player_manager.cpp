@@ -9,9 +9,11 @@ void CScenarioPlayerManager::UpdateClientScenarios(int ClientID)
 	// An item or quest callback can register scenarios and rehash both maps during Tick().
 	const auto Update = [this, ClientID](int ScenarioID)
 	{
-		auto* pScenario = GetScenario(ClientID, ScenarioID);
-		if(pScenario)
+		auto ScenarioIt = m_vScenarios.find({ ClientID, ScenarioID });
+		if(ScenarioIt != m_vScenarios.end() && ScenarioIt->second)
 		{
+			// A callback may StopAll during Tick; retain the run until Tick returns.
+			auto pScenario = ScenarioIt->second;
 			pScenario->Tick();
 			if(pScenario->IsRunning())
 				return;
@@ -27,12 +29,15 @@ void CScenarioPlayerManager::UpdateClientScenarios(int ClientID)
 		}
 	};
 
-	const auto& IDs = clientIt->second;
-	if(IDs.size() == 1)
-		Update(*IDs.begin());
+	// Copy the ID before Tick: even the single-run path can register children and rehash.
+	if(clientIt->second.size() == 1)
+	{
+		const int ScenarioID = *clientIt->second.begin();
+		Update(ScenarioID);
+	}
 	else
 	{
-		const std::vector<int> Snapshot(IDs.begin(), IDs.end());
+		const std::vector<int> Snapshot(clientIt->second.begin(), clientIt->second.end());
 		for(int ScenarioID : Snapshot)
 			Update(ScenarioID);
 	}
@@ -84,18 +89,18 @@ bool CScenarioPlayerManager::RemoveScenarioInternal(int ClientID, int ScenarioID
 	if(scenarioIt == m_vScenarios.end())
 		return false;
 
-	if(scenarioIt->second && scenarioIt->second->IsRunning())
-		scenarioIt->second->Stop();
+	// Detach before Stop: OnEnd/OnScenarioEnd may register a child (rehashing the
+	// map) or call StopAll recursively. Keep the run alive until its hooks return.
+	auto pScenario = std::move(scenarioIt->second);
 	m_vScenarios.erase(scenarioIt);
-
 	auto clientIt = m_ClientScenarios.find(ClientID);
 	if(clientIt != m_ClientScenarios.end())
 	{
-		auto& scenarioIDs = clientIt->second;
-		scenarioIDs.erase(ScenarioID);
-		if(scenarioIDs.empty())
+		clientIt->second.erase(ScenarioID);
+		if(clientIt->second.empty())
 			m_ClientScenarios.erase(clientIt);
-		return true;
 	}
-	return false;
+	if(pScenario && pScenario->IsRunning())
+		pScenario->Stop();
+	return true;
 }

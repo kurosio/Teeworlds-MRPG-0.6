@@ -30,7 +30,8 @@ public:
 	template<typename T, typename... Args>
 	int RegisterScenario(const std::vector<int>& vClientIDs, Args&&... args) requires std::derived_from<T, GroupScenarioBase>
 	{
-		const int ScenarioID = m_NextScenarioID;
+		// OnScenarioStart may register another group run before this one is inserted.
+		const int ScenarioID = m_NextScenarioID++;
 		auto pScenario = std::make_shared<T>(std::forward<Args>(args)...);
 		pScenario->Bind(m_pGS, ScenarioID);
 
@@ -45,7 +46,6 @@ public:
 		if(!inserted)
 			return -1;
 
-		++m_NextScenarioID;
 		return ScenarioID;
 	}
 
