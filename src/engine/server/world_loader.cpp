@@ -1,7 +1,6 @@
 #include <base/logger.h>
 #include "world_loader.h"
 #include "multi_worlds.h"
-#include <game/server/world_resources.h>
 
 std::unique_ptr<CWorldResources> CWorldLoader::Prepare(int WorldID, CMapDetail* pMap, IKernel* pKernel, IStorageEngine* pStorage)
 {

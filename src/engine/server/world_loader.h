@@ -1,6 +1,7 @@
 #ifndef ENGINE_SERVER_WORLD_LOADER_H
 #define ENGINE_SERVER_WORLD_LOADER_H
 
+#include <game/server/world_resources.h>
 #include "db/db_async.h"
 #include <optional>
 #include <future>
