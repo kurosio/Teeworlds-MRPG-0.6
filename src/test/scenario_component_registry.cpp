@@ -26,7 +26,7 @@ TEST(ScenarioComponentRegistry, CreatesARegisteredComponent)
 	Registry.Register<RegistryTestComponent>();
 
 	const auto Result = Registry.Create(RegistryTestComponent::Name, nlohmann::json {
-		{"value", 42}}, nullptr);
+		{"value", 42}});
 
 	EXPECT_EQ(Result.m_Status, ComponentCreateStatus::Created);
 	EXPECT_NE(Result.m_Component, nullptr);
@@ -38,11 +38,11 @@ TEST(ScenarioComponentRegistry, RejectsInvalidFieldsAndUnknownTypes)
 	Registry.Register<RegistryTestComponent>();
 
 	const auto InvalidFields = Registry.Create(RegistryTestComponent::Name, nlohmann::json {
-		{"value", "not a number"}}, nullptr);
+		{"value", "not a number"}});
 	EXPECT_EQ(InvalidFields.m_Status, ComponentCreateStatus::InvalidBlueprint);
 	EXPECT_EQ(InvalidFields.m_Component, nullptr);
 
-	const auto Unknown = Registry.Create("component_that_does_not_exist", nlohmann::json::object(), nullptr);
+	const auto Unknown = Registry.Create("component_that_does_not_exist", nlohmann::json::object());
 	EXPECT_EQ(Unknown.m_Status, ComponentCreateStatus::InvalidBlueprint);
 	EXPECT_EQ(Unknown.m_Component, nullptr);
 }

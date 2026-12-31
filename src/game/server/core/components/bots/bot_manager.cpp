@@ -226,7 +226,6 @@ void CBotManager::InitNPCBots(int WorldID)
 		NpcBot.m_aDialogs = ParseDialogues(BotID, NpcBots.GetString("DialogData")).Steps;
 
 		NpcBotInfo::ms_aNpcBot[MobID] = std::move(NpcBot);
-		GS()->CreateBot(TYPE_BOT_NPC, BotID, MobID);
 	}
 }
 
@@ -284,12 +283,29 @@ void CBotManager::InitMobsBots(int WorldID)
 		ParsePipedValues(MobBots.GetString("it_drop_count"), MobBot.m_aValueItem);
 		ParsePipedValues(MobBots.GetString("it_drop_chance"), MobBot.m_aRandomItem);
 
-		MobBotInfo::ms_aMobBot[MobID] = MobBot;
+		MobBot.m_SpawnCount = NumberOfMobs;
+		MobBotInfo::ms_aMobBot[MobID] = std::move(MobBot);
+	}
+}
+
+void CBotManager::SpawnWorldBots(int WorldID)
+{
+	for(auto& [ID, Npc] : NpcBotInfo::ms_aNpcBot)
+	{
+		if(Npc.m_WorldID != WorldID)
+			continue;
+		Npc.m_Position = GS()->Collision()->VerifyPoint(BOT_SPAWN_INVALID_MASK, Npc.m_Position, "NPC (ID: {})", ID);
+		GS()->CreateBot(TYPE_BOT_NPC, Npc.m_BotID, ID);
+	}
+	for(auto& [MobID, MobBot] : MobBotInfo::ms_aMobBot)
+	{
+		if(MobBot.m_WorldID != WorldID)
+			continue;
 
 		// spawn actual bot instances
-		for (int i = 0; i < NumberOfMobs; ++i)
+		for(int i = 0; i < MobBot.m_SpawnCount; ++i)
 		{
-			if (auto* pPlayerBot = GS()->CreateBot(TYPE_BOT_MOB, BotID, MobID))
+			if (auto* pPlayerBot = GS()->CreateBot(TYPE_BOT_MOB, MobBot.m_BotID, MobID))
 				pPlayerBot->InitBotMobInfo(MobBot);
 		}
 	}

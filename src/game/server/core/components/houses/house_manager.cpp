@@ -56,8 +56,10 @@ void CHouseManager::LoadHouses(int WorldID)
 	m_HouseLoadWorldID = WorldID;
 	m_HousesLoading = true;
 	m_HouseLoadRequest = HouseDb::ReadHouses(WorldID);
-	m_HouseLoadRequest.Then([this, WorldID](Db::CResultSet&& Houses)
+	m_HouseLoadRequest.Then([this, WorldID, Lifetime = std::weak_ptr<int>(m_pLifetime)](Db::CResultSet&& Houses)
 	{
+		if(Lifetime.expired())
+			return;
 		m_HousesLoading = false;
 		if(!Houses.Ok())
 		{

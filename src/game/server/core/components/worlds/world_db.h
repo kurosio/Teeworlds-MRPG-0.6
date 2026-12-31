@@ -5,7 +5,7 @@
 
 namespace WorldDb
 {
-	Db::CResultSet ListCollectingNodes(int WorldID);
+	Db::CRequest ListCollectingNodes(int WorldID);
 	Db::CResultSet ListSwappers(int WorldID);
 }
 

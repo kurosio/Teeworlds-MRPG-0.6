@@ -3,6 +3,8 @@
 #include "map.h"
 
 #include <base/log.h>
+#include <climits>
+#include <cstddef>
 
 #include <engine/storage.h>
 
@@ -97,20 +99,46 @@ bool CMap::Load(const char *pMapName)
 	NewDataFile.GetType(MAPITEMTYPE_LAYER, &LayersStart, &LayersNum);
 	for(int g = 0; g < GroupsNum; g++)
 	{
+		const int GroupSize = NewDataFile.GetItemSize(GroupsStart + g);
+		if(GroupSize < (int)sizeof(CMapItemGroup_v1))
+			return false;
 		const CMapItemGroup *pGroup = static_cast<CMapItemGroup *>(NewDataFile.GetItem(GroupsStart + g));
+		if(!pGroup || pGroup->m_StartLayer < 0 || pGroup->m_NumLayers < 0 ||
+			pGroup->m_StartLayer > LayersNum - pGroup->m_NumLayers ||
+			(pGroup->m_Version >= 2 && GroupSize < (int)sizeof(CMapItemGroup_v1) + 5 * (int)sizeof(int)))
+			return false;
 		for(int l = 0; l < pGroup->m_NumLayers; l++)
 		{
-			CMapItemLayer *pLayer = static_cast<CMapItemLayer *>(NewDataFile.GetItem(LayersStart + pGroup->m_StartLayer + l));
+			const int Index = LayersStart + pGroup->m_StartLayer + l;
+			const int LayerSize = NewDataFile.GetItemSize(Index);
+			if(LayerSize < (int)sizeof(CMapItemLayer))
+				return false;
+			CMapItemLayer *pLayer = static_cast<CMapItemLayer *>(NewDataFile.GetItem(Index));
+			if(!pLayer)
+				return false;
 			if(pLayer->m_Type == LAYERTYPE_TILES)
 			{
 				CMapItemLayerTilemap *pTilemap = reinterpret_cast<CMapItemLayerTilemap *>(pLayer);
+				if(LayerSize < (int)offsetof(CMapItemLayerTilemap, m_aName) ||
+					pTilemap->m_Width <= 0 || pTilemap->m_Height <= 0 ||
+					pTilemap->m_Width > INT_MAX / (int)sizeof(CTile) / pTilemap->m_Height ||
+					pTilemap->m_Data < 0 || pTilemap->m_Data >= NewDataFile.NumData())
+					return false;
+				const int DataSize = NewDataFile.GetDataSize(pTilemap->m_Data);
+				const auto *pSource = static_cast<const CTile *>(NewDataFile.GetData(pTilemap->m_Data));
+				if(!pSource || DataSize < (int)sizeof(CTile))
+					return false;
+				const size_t TilemapSize = (size_t)pTilemap->m_Width * pTilemap->m_Height * sizeof(CTile);
 				if(pTilemap->m_Version >= CMapItemLayerTilemap::TILE_SKIP_MIN_VERSION)
 				{
-					const size_t TilemapSize = (size_t)pTilemap->m_Width * pTilemap->m_Height * sizeof(CTile);
-					CTile *pTiles = static_cast<CTile *>(malloc(TilemapSize));
-					ExtractTiles(pTiles, (size_t)pTilemap->m_Width * pTilemap->m_Height, static_cast<CTile *>(NewDataFile.GetData(pTilemap->m_Data)), NewDataFile.GetDataSize(pTilemap->m_Data) / sizeof(CTile));
+					CTile *pTiles = static_cast<CTile *>(calloc(1, TilemapSize));
+					if(!pTiles)
+						return false;
+					ExtractTiles(pTiles, TilemapSize / sizeof(CTile), pSource, DataSize / sizeof(CTile));
 					NewDataFile.ReplaceData(pTilemap->m_Data, reinterpret_cast<char *>(pTiles), TilemapSize);
 				}
+				else if((size_t)DataSize < TilemapSize)
+					return false;
 			}
 		}
 	}

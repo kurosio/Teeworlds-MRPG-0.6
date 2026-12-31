@@ -115,6 +115,7 @@ public:
 		int m_WorldID;
 		int m_OldWorldID;
 		bool m_ChangeWorld;
+		bool m_WaitingForMap {};
 		int m_SpectatorID;
 
 		int m_NextMapChunk;
@@ -212,6 +213,7 @@ public:
 	void SetClientScore(int ClientID, int Score) override;
 
 	bool IsClientChangingWorld(int ClientID) override;
+	EWorldStatus PrepareWorld(int WorldID) override;
 	void ChangeWorld(int ClientID, int NewWorldID) override;
 	int GetClientWorldID(int ClientID) const override;
 
@@ -310,9 +312,10 @@ public:
 
 	void PumpNetwork(bool PacketWaiting);
 
-	bool LoadMap(int ID);
+	bool LoadInitialWorlds();
+	void UpdateWorlds();
 
-	int Run(ILogger* pLogger);
+	int Run(ILogger* pLogger, bool (*pInterrupted)());
 
 	static void ConKick(IConsole::IResult* pResult, void* pUser);
 	static void ConStatus(IConsole::IResult* pResult, void* pUser);

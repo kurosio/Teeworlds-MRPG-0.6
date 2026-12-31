@@ -43,15 +43,20 @@ jobs:
       if: contains(matrix.os, 'ubuntu')
       run: |
         sudo apt-get update -y
-        sudo apt-get install pkg-config cmake libssl-dev libmariadb-dev -y
+        sudo apt-get install pkg-config cmake libssl-dev libmariadb-dev libcurl4-openssl-dev libgtest-dev -y
     - name: Build
       env: ${{ matrix.env }}
       run: |
         mkdir release
         cd release
         ${{ matrix.cmake-path }}cmake ${{ matrix.cmake-args }} -DCMAKE_BUILD_TYPE=Release -Werror=dev -Wno-error=non-target-directive -DDOWNLOAD_GTEST=ON -DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE=. ..
-        ${{ matrix.cmake-path }}cmake --build . --config Release ${{ matrix.build-args }} --target package_default --parallel $(nproc)
-        ${{ matrix.cmake-path }}cmake --build . --config Release ${{ matrix.build-args }} --target mmoteeworlds_srv --parallel $(nproc)
+        ${{ matrix.cmake-path }}cmake --build . --config Release ${{ matrix.build-args }} --target package_default --parallel
+        ${{ matrix.cmake-path }}cmake --build . --config Release ${{ matrix.build-args }} --target mmoteeworlds_srv --parallel
+    - name: Test server (Linux and Windows x64)
+      working-directory: release
+      run: |
+        cmake --build . --config Release --target testrunner --parallel
+        ctest -C Release --output-on-failure --no-tests=error
     - name: Package(Linux)
       if: contains(matrix.os, 'ubuntu')
       run: |

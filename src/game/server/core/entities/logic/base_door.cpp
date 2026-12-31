@@ -21,7 +21,7 @@ namespace
 		vec2 m_DeepestPos {};
 	};
 
-	std::map<int, SWall> s_Walls;
+	std::map<std::pair<int, int>, SWall> s_Walls;
 }
 
 CBaseDoor::CBaseDoor(CGameWorld* pGameWorld, int EnttypeID, vec2 Pos, int Radius, vec2 Direction, bool OffsetStartline)
@@ -31,7 +31,7 @@ CBaseDoor::CBaseDoor(CGameWorld* pGameWorld, int EnttypeID, vec2 Pos, int Radius
 	m_WallNumber = WALL_NUMBER_BASE - GS()->Collision()->GetPureMapIndex(m_PosTo);
 	BuildWall();
 
-	SWall& Wall = s_Walls[m_WallNumber];
+	SWall& Wall = s_Walls[{GS()->GetWorldID(), m_WallNumber}];
 	if(!Wall.m_RefCount || distance(Wall.m_DeepestPos, m_PosTo) < distance(m_Pos, m_PosTo))
 		Wall.m_DeepestPos = m_Pos;
 	++Wall.m_RefCount;
@@ -53,7 +53,7 @@ CBaseDoor::~CBaseDoor()
 		return;
 
 	// The tiles outlive entities: the last door of a wall takes it out of the map.
-	const auto It = s_Walls.find(m_WallNumber);
+	const auto It = s_Walls.find({pGS->GetWorldID(), m_WallNumber});
 	if(It == s_Walls.end() || --It->second.m_RefCount > 0)
 		return;
 

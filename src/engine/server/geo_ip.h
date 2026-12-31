@@ -1,19 +1,12 @@
 #ifndef ENGINE_SERVER_GEOIPHANDLER_H
 #define ENGINE_SERVER_GEOIPHANDLER_H
 
-#include <teeother/tools/geolite2pp/GeoLite2PP.hpp>
+#include <string>
 
 class CGeoIP
 {
-	inline static CGeoIP* m_ptrInstance {};
-
 public:
 	static void init(const std::string& db_path);
-	static void free()
-	{
-		delete m_ptrInstance;
-		m_ptrInstance = nullptr;
-	}
 	static void close();
 
 	/*
@@ -31,9 +24,6 @@ public:
 	  "postal_code"
 	*/
 	static std::string getData(const std::string& field, const std::string& ip_address);
-
-private:
-    GeoLite2PP::DB *m_pDB{};
 };
 
 #endif

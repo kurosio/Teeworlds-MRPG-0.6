@@ -14,15 +14,26 @@ CDoorManager::CDoorManager(IHouse* pHouse, const std::string& DoorsData)
 {
 	// initialize variables
 	m_pHouse = pHouse;
+	m_DoorsData = DoorsData;
+	if(GS()->PathFinder())
+		Attach();
+}
+
+void CDoorManager::Attach()
+{
+	if(!m_apEntDoors.empty())
+		return;
 
 	// load doors from json
-	mystd::json::parse(DoorsData, [this](nlohmann::json& pJson)
+	mystd::json::parse(m_DoorsData, [this](nlohmann::json& pJson)
 	{
 		for(const auto& pDoor : pJson)
 		{
 			const auto Doorname = pDoor.value("name", "");
 			const auto Position = pDoor.value("position", vec2());
 			AddDoor(Doorname, Position);
+			if(m_OpenDoors.contains((int)m_apEntDoors.size()))
+				Open((int)m_apEntDoors.size());
 		}
 	});
 }
@@ -30,11 +41,18 @@ CDoorManager::CDoorManager(IHouse* pHouse, const std::string& DoorsData)
 
 CDoorManager::~CDoorManager()
 {
-	// delete all doors
-	for(auto& p : m_apEntDoors)
-		delete p.second;
+	Detach();
+}
 
-	// clear container
+void CDoorManager::Detach()
+{
+	m_OpenDoors.clear();
+	for(auto& [Number, pDoor] : m_apEntDoors)
+	{
+		if(!pDoor->IsClosed())
+			m_OpenDoors.insert(Number);
+		delete pDoor;
+	}
 	m_apEntDoors.clear();
 }
 

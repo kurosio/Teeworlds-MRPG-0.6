@@ -2,37 +2,29 @@
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "gamecontext.h"
+#include "world_resources.h"
 
 #include <game/server/core/balance/balance.h>
 
 #include <engine/storage.h>
 #include <engine/map.h>
-
-#include "worldmodes/default.h"
-#include "worldmodes/rhythm/rhythm.h"
-#include "worldmodes/tutorial.h"
-#include "worldmodes/dungeon/dungeon.h"
-#include "worldmodes/trueorfalse/trueorfalse.h"
+#include <game/version.h>
 
 #include "entity_manager.h"
 #include "core/command_processor.h"
-#include "core/tools/path_finder.h"
 #include "core/entities/items/drop_items.h"
 
 #include "core/components/accounts/account_manager.h"
 #include "core/components/accounts/account_auth.h"
 #include "core/components/accounts/account_profile.h"
-#include "core/components/bots/bot_manager.h"
 #include "core/components/quests/quest_manager.h"
 #include "core/components/skills/skill_manager.h"
 
-#include "core/components/duties/duties_manager.h"
 #include "core/components/accounts/account_listener.h"
 #include "core/components/achievements/achievement_listener.h"
 #include "core/components/inventory/inventory_listener.h"
 #include "core/components/announce/announce_listener.h"
 #include "core/components/eidolons/eidolon_info_data.h"
-#include "core/components/worlds/world_data.h"
 #include "core/tools/vote_optional.h"
 #include "core/tools/vote_wrapper.h"
 
@@ -41,7 +33,7 @@
 #include "core/scenarios/managers/scenario_world_manager.h"
 #include <generated/server_data.h>
 
-CGS::CGS() : m_WorldID(0)
+CGS::CGS() : m_AllowedPVP(false), m_JailPosition(), m_WorldID(0)
 {
 	m_pEntityManager = new CEntityManager(this);
 	m_pMmoController = new CMmoController(this);
@@ -50,7 +42,6 @@ CGS::CGS() : m_WorldID(0)
 	m_pServer = nullptr;
 	m_pController = nullptr;
 	m_pCommandProcessor = nullptr;
-	m_pPathFinder = nullptr;
 	m_pScenarioPlayerManager = nullptr;
 	m_pScenarioGroupManager = nullptr;
 	m_pScenarioWorldManager = nullptr;
@@ -70,7 +61,6 @@ CGS::~CGS()
 	delete m_pController;
 	delete m_pMmoController;
 	delete m_pCommandProcessor;
-	delete m_pPathFinder;
 	delete m_pEntityManager;
 	delete m_pScenarioPlayerManager;
 	delete m_pScenarioGroupManager;
@@ -135,13 +125,6 @@ CQuestsBoard* CGS::GetQuestBoard(int ID) const
 {
 	dbg_assert(CQuestsBoard::Data().find(ID) != CQuestsBoard::Data().end(), "invalid referring to the CQuestsBoard");
 	return CQuestsBoard::Data()[ID];
-}
-
-CWorldData* CGS::GetWorldData(int ID) const
-{
-	int WorldID = ID == -1 ? GetWorldID() : ID;
-	const auto& p = std::find_if(CWorldData::Data().begin(), CWorldData::Data().end(), [WorldID](const WorldDataPtr& p){return WorldID == p->GetID(); });
-	return p != CWorldData::Data().end() ? (*p).get() : nullptr;
 }
 
 CEidolonInfoData* CGS::GetEidolonByItemID(ItemIdentifier ItemID) const
@@ -677,29 +660,7 @@ void CGS::OnInit(int WorldID)
 	g_InventoryListener.Initialize();
 	g_AnnounceListener.Initialize(m_pConsole);
 
-	// initialize controller
-	m_Collision.Init(Kernel(), WorldID);
 	m_pMmoController->OnInit(m_pServer, m_pConsole, m_pStorage);
-	InitWorld();
-
-	// initialize entities
-	m_Collision.InitEntities([this](int index, vec2 position, int flags)
-	{
-		m_pController->OnEntity(index, position, flags);
-	});
-
-	m_Collision.InitSwitchEntities([this](int type, vec2 position, int flags, int number)
-	{
-		m_pController->OnEntitySwitch(type, position, flags, number);
-	});
-	m_pController->CanSpawn(SPAWN_HUMAN_PRISON, &m_JailPosition);
-
-	// initialize
-	m_pCommandProcessor = new CCommandProcessor(this);
-	m_pPathFinder = new CPathFinder(&m_Collision);
-	m_pScenarioPlayerManager = new CScenarioPlayerManager(this);
-	m_pScenarioGroupManager = new CScenarioGroupManager(this);
-	m_pScenarioWorldManager = new CScenarioWorldManager(this);
 }
 
 void CGS::OnConsoleInit()
@@ -754,7 +715,7 @@ void CGS::OnTick()
 			continue;
 		}
 
-		if(pPlayer->PendingChangeWorld())
+		if(pPlayer->ProcessWorldTransfer())
 			continue;
 
 		pPlayer->Tick();
@@ -1488,42 +1449,6 @@ bool CGS::SendMenuMotd(CPlayer* pPlayer, int Menulist) const
 	return pPlayer ? Core()->OnSendMenuMotd(pPlayer, Menulist) : false;
 }
 
-void CGS::UpdateWorldMultipliers()
-{
-	if(HasWorldFlag(WORLD_FLAG_NO_MULTIPLIER))
-	{
-		m_Multipliers.SetMultiplier(MultiplierType::Experience, MultiplierSource::World, 0.0f);
-		m_Multipliers.SetMultiplier(MultiplierType::Gold, MultiplierSource::World, 0.0f);
-		return;
-	}
-
-	if(IsWorldType(WorldType::Dungeon))
-	{
-		m_Multipliers.SetMultiplier(MultiplierType::Experience, MultiplierSource::World, (float)(g_Config.m_SvDungeonExpMultiplier - 100));
-		m_Multipliers.SetMultiplier(MultiplierType::Gold, MultiplierSource::World, (float)(g_Config.m_SvDungeonGoldMultiplier - 100));
-		return;
-	}
-
-	const int ExperienceRate = 100 + maximum(20, rand() % 200);
-	const int GoldRate = 100 + maximum(20, rand() % 100);
-	m_Multipliers.SetMultiplier(MultiplierType::Experience, MultiplierSource::World, (float)(ExperienceRate - 100));
-	m_Multipliers.SetMultiplier(MultiplierType::Gold, MultiplierSource::World, (float)(GoldRate - 100));
-	BroadcastWorld(m_WorldID, BroadcastPriority::VeryImportant, 200, "Rates: Exp {}% | Gold {}%", ExperienceRate, GoldRate);
-}
-
-void CGS::ResetWorldMultipliers()
-{
-	if(IsWorldType(WorldType::Dungeon) || HasWorldFlag(WORLD_FLAG_NO_MULTIPLIER))
-		return;
-
-	const bool HadWorldRates = m_Multipliers.GetSourcePercent(MultiplierType::Experience, MultiplierSource::World) != 0.0f
-		|| m_Multipliers.GetSourcePercent(MultiplierType::Gold, MultiplierSource::World) != 0.0f;
-	m_Multipliers.SetMultiplier(MultiplierType::Experience, MultiplierSource::World, 0.0f);
-	m_Multipliers.SetMultiplier(MultiplierType::Gold, MultiplierSource::World, 0.0f);
-	if(HadWorldRates)
-		BroadcastWorld(m_WorldID, BroadcastPriority::VeryImportant, 200, "Rates: Exp {}% | Gold {}%", 100, 100);
-}
-
 void CGS::UpdateVotesIfForAll(int MenuList) const
 {
 	for(int i = 0; i < MAX_PLAYERS; i++)
@@ -1619,102 +1544,6 @@ bool CGS::TakeItemCharacter(int ClientID)
 		if(pDrop && pDrop->TakeItem(ClientID))
 			return true;
 	}
-	return false;
-}
-
-bool CGS::IsWorldType(WorldType Type) const
-{
-	return Server()->IsWorldType(m_WorldID, Type);
-}
-
-bool CGS::HasWorldFlag(int64_t Flag) const
-{
-	return Server()->GetWorldDetail(m_WorldID)->HasFlag(Flag);
-}
-
-void CGS::InitWorld()
-{
-	const auto pWorldDetail = Server()->GetWorldDetail(m_WorldID);
-	const auto worldType = pWorldDetail->GetType();
-
-	// determine controller and world type
-	std::string_view worldTypeStr;
-	switch(worldType)
-	{
-		case WorldType::Dungeon:
-		{
-			auto* pDungeon = Core()->DutiesManager()->GetDungeonByWorldID(m_WorldID);
-			dbg_assert(pDungeon != nullptr, "can't create dungeon without dungeon context");
-			m_pController = new CGameControllerDungeon(this, pDungeon);
-			worldTypeStr = "Dungeon";
-			break;
-		}
-		case WorldType::Tutorial:
-		{
-			m_pController = new CGameControllerTutorial(this);
-			worldTypeStr = "Tutorial";
-			break;
-		}
-		case WorldType::Rhythm:
-		{
-			m_pController = new CGameControllerRhythm(this);
-			worldTypeStr = "Rhythm";
-			break;
-		}
-	case WorldType::MiniGames:
-		{
-			m_pController = new CGameControllerTrueOrFalse(this);
-			worldTypeStr = "MiniGames";
-			break;
-		}
-		case WorldType::Social:
-		{
-			m_pController = new CGameControllerDefault(this);
-			worldTypeStr = "Social";
-			break;
-		}
-		default:
-		{
-			m_pController = new CGameControllerDefault(this);
-			worldTypeStr = "Default";
-			break;
-		}
-	}
-
-	// Normal world rates are active at night; special worlds keep their own
-	// multiplier rules, while daytime worlds start with the base rate.
-	if(HasWorldFlag(WORLD_FLAG_NO_DAYTIME) || HasWorldFlag(WORLD_FLAG_NO_MULTIPLIER)
-		|| IsWorldType(WorldType::Dungeon) || Server()->GetCurrentTypeday() == NIGHT_TYPE)
-		UpdateWorldMultipliers();
-	else
-		ResetWorldMultipliers();
-
-	// initialize controller and update game state
-	m_pController->OnInit();
-	m_AllowedPVP = pWorldDetail->HasFlag(WORLD_FLAG_ALLOWED_PVP);
-
-	// Log world initialization details
-	const char* pStrStatePvp = m_AllowedPVP ? "yes" : "no";
-	dbg_msg("world init", "%s(ID: %d) | %s | PvP: %s",
-		Server()->GetWorldName(m_WorldID), m_WorldID,
-		worldTypeStr.data(), pStrStatePvp);
-}
-
-bool CGS::IsDutyStarted() const
-{
-	const auto typeWorld = Server()->GetWorldDetail(m_WorldID)->GetType();
-
-	if(typeWorld == WorldType::Dungeon)
-	{
-		auto pController = dynamic_cast<CGameControllerDungeon*>(m_pController);
-		return pController && pController->GetDungeon()->GetState() >= CDungeonData::STATE_ACTIVE;
-	}
-	else if(typeWorld == WorldType::Rhythm)
-	{
-		auto pController = dynamic_cast<CGameControllerRhythm*>(m_pController);
-		return pController && pController->IsRoundActive();
-	}
-
 	return false;
 }
 

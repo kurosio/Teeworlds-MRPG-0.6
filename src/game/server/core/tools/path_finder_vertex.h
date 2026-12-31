@@ -1,112 +1,62 @@
 #ifndef GAME_SERVER_CORE_TOOLS_PATH_FINDER_VERTEX_H
 #define GAME_SERVER_CORE_TOOLS_PATH_FINDER_VERTEX_H
 
-// vertex graph
+#include <algorithm>
+#include <queue>
+#include <vector>
+
 class PathFinderVertex
 {
-	int m_numVertices{};
-	bool m_initilized{};
-	std::list<int>* m_adjLists{};
+	std::vector<std::vector<int>> m_Edges;
 
-	// Breadth-First Search Algorithm
-	bool algoritmBFS(int startVertex, int endVertex, std::vector<int>& paPath) const
+	bool Valid(int ID) const
 	{
-		// check if start and end vertices are valid
-		if(startVertex < 0 || startVertex >= m_numVertices || endVertex < 0 || endVertex >= m_numVertices)
-		{
-			dbg_msg("BFS", "invalid start (%d) or end (%d) vertex", startVertex, endVertex);
-			return false;
-		}
-
-		std::vector visited(m_numVertices, false);
-		visited[startVertex] = true;
-
-		std::queue<int> queue;
-		queue.push(startVertex);
-
-		std::vector parent(m_numVertices, -1);
-		while(!queue.empty())
-		{
-			const int currVertex = queue.front();
-			queue.pop();
-
-			if(currVertex == endVertex)
-			{
-				int node = currVertex;
-
-				while(node != -1)
-				{
-					paPath.push_back(node);
-					node = parent[node];
-				}
-
-				std::ranges::reverse(paPath);
-				return true;
-			}
-
-			for(int adjVertex : m_adjLists[currVertex])
-			{
-				if(!visited[adjVertex])
-				{
-					visited[adjVertex] = true;
-					queue.push(adjVertex);
-					parent[adjVertex] = currVertex;
-				}
-			}
-		}
-
-		return false;
+		return ID >= 0 && static_cast<std::size_t>(ID) < m_Edges.size();
 	}
 
 public:
-	PathFinderVertex() = default;
-	~PathFinderVertex()
-	{
-		clear();
-	}
+	void init(int Count) { m_Edges.assign(std::max(0, Count), {}); }
+	void clear() { m_Edges.clear(); }
 
-	// initialize the graph with the given number of vertices
-	void init(int vertices)
+	void addEdge(int From, int To)
 	{
-		clear();
-		m_initilized = true;
-		m_numVertices = vertices;
-		m_adjLists = new std::list<int>[m_numVertices];
-	}
-
-	// clear all data and change state to uninitilized
-	void clear()
-	{
-		m_initilized = false;
-		m_numVertices = 0;
-
-		if(m_adjLists)
-		{
-			delete[] m_adjLists;
-			m_adjLists = nullptr;
-		}
-	}
-
-	// add an edge between two vertices (undirected)
-	void addEdge(int from, int to) const
-	{
-		if (from >= m_numVertices || to >= m_numVertices)
+		if(!Valid(From) || !Valid(To) || From == To)
 			return;
-
-		m_adjLists[from].push_back(to);
-		m_adjLists[to].push_back(from);
+		m_Edges[From].push_back(To);
+		m_Edges[To].push_back(From);
 	}
 
-	// find a path from startVertex to endVertex using BFS algorithm
-	std::vector<int> findPath(int startVertex, int endVertex) const
+	std::vector<int> findPath(int From, int To) const
 	{
-		std::vector<int> path;
-		algoritmBFS(startVertex, endVertex, path);
-		return path;
-	}
+		if(!Valid(From) || !Valid(To))
+			return {};
 
-	// check if the graph is initialized
-	bool isInitilized() const { return m_initilized; }
+		std::vector<int> Parent(m_Edges.size(), -1);
+		std::queue<int> Queue;
+		Parent[From] = From;
+		Queue.push(From);
+		while(!Queue.empty() && Parent[To] == -1)
+		{
+			const int Current = Queue.front();
+			Queue.pop();
+			for(int Next : m_Edges[Current])
+			{
+				if(Parent[Next] != -1)
+					continue;
+				Parent[Next] = Current;
+				Queue.push(Next);
+			}
+		}
+
+		if(Parent[To] == -1)
+			return {};
+		std::vector<int> Path;
+		for(int ID = To; ID != From; ID = Parent[ID])
+			Path.push_back(ID);
+		Path.push_back(From);
+		std::reverse(Path.begin(), Path.end());
+		return Path;
+	}
 };
 
-#endif //GAME_SERVER_MMO_UTILS_TIME_PERIOD_DATA_H
+#endif

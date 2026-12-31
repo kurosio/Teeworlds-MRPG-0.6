@@ -41,8 +41,13 @@ class CPlayer
 	int64_t m_CutsceneVoteRefreshTick {};
 	int m_CutsceneVoteYes {}, m_CutsceneVoteActive {};
 
-	std::optional<int> m_PendingChangeWorldID;
-	std::optional<vec2> m_PendingChangeWorldPosition;
+	struct CWorldTransfer
+	{
+		int m_WorldID;
+		std::optional<vec2> m_Position;
+		bool m_Notified = false;
+	};
+	std::optional<CWorldTransfer> m_PendingTransfer;
 
 protected:
 	IServer* Server() const;
@@ -205,8 +210,8 @@ public:
 	bool IsSameMotdMenu(int Menulist) const { return m_pMotdMenu && m_pMotdMenu->GetMenulist() == Menulist; }
 	void CloseMotdMenu() { m_pMotdMenu->ClearMotd(); }
 
-	bool PendingChangeWorld();
-	void ChangeWorld(int WorldID, std::optional<vec2> newWorldPosition = std::nullopt);
+	bool ProcessWorldTransfer();
+	void ChangeWorld(int WorldID, std::optional<vec2> Position = std::nullopt);
 	void StartUniversalScenario(const std::string& ScenarioData, ScenarioBlock Block) const;
 	bool StartWorldScenario(const std::string& ScenarioData, ScenarioBlock Block, int WorldID, int Single, int DurationSeconds) const;
 };

@@ -99,7 +99,7 @@ public:
 	CCollision();
 	~CCollision();
 
-	void Init(class IKernel* pKernel, int WorldID);
+	bool Init(class IKernel* pKernel, int WorldID);
 	void InitEntities(const std::function<void(int, vec2, int)>& funcInit) const;
 	void InitSwitchEntities(const std::function<void(int, vec2, int, int)>& funcInit) const;
 
@@ -196,6 +196,8 @@ public:
 	template <typename ... Ts>
 	vec2 VerifyPoint(int64_t CollisionFlags, vec2 Pos, std::string_view Message, const Ts&... FormatArgs) const
 	{
+		if(!m_pTiles)
+			return Pos;
 		std::optional<vec2> FreePos = FindClosestFreeTile(Pos);
 		if (!FreePos.has_value())
 		{

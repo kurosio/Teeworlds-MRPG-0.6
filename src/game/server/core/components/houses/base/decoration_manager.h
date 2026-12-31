@@ -17,6 +17,7 @@ class CDecorationManager
 	CEntityDrawboard* m_pDrawBoard {};
 	IHouse* m_pHouse {};
 	Db::CRequest m_LoadRequest {};
+	std::shared_ptr<int> m_pLifetime;
 	bool m_DecorationsLoaded {};
 	bool m_DecorationsLoading {};
 	int64_t m_NextLoadTryTick {};
@@ -39,8 +40,8 @@ public:
 	void Update();
 	IHouse* GetHouse() const { return m_pHouse; }
 
-private:
 	void Init();
+	void Detach();
 };
 
 #endif

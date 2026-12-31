@@ -8,6 +8,7 @@
 #include <engine/engine.h>
 #include <engine/server.h>
 #include <engine/storage.h>
+#include <game/version.h>
 
 #include <engine/server/db/db_startup.h>
 #include <engine/server/server.h>
@@ -164,7 +165,7 @@ int main(int argc, const char** argv)
 	}
 
 	// Initialize console commands in sub parts
-	for(int i = 0; i < pServer->MultiWorlds()->GetSizeInitilized(); i++)
+	for(int i = 0; i < pServer->MultiWorlds()->Size(); i++)
 		pServer->MultiWorlds()->GetWorld(i)->GameServer()->OnConsoleInit();
 
 	// parse the command line arguments
@@ -192,7 +193,8 @@ int main(int argc, const char** argv)
 
 	// run the server
 	dbg_msg("server", "starting...");
-	int Ret = pServer->Run(pServerLogger.get());
+	int Ret = pServer->Run(pServerLogger.get(), IsInterrupted);
+	pServer->MultiWorlds()->StopLoading();
 
 	// free
 	pServerLogger->OnServerDeletion();

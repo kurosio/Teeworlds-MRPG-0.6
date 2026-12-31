@@ -1141,34 +1141,52 @@ void CPlayer::ShowHealthNickname(int Sec)
 	m_ShowHealthNicknameTick = Server()->Tick() + (Server()->TickSpeed() * Sec);
 }
 
-bool CPlayer::PendingChangeWorld()
+void CPlayer::ChangeWorld(int WorldID, std::optional<vec2> Position)
 {
-	if(!m_PendingChangeWorldID.has_value())
+	if(m_PendingTransfer && m_PendingTransfer->m_WorldID == WorldID)
+		m_PendingTransfer->m_Position = Position;
+	else
+		m_PendingTransfer = CWorldTransfer{WorldID, Position};
+}
+
+bool CPlayer::ProcessWorldTransfer()
+{
+	if(!m_PendingTransfer)
 		return false;
 
-	const int WorldID = m_PendingChangeWorldID.value();
-	auto NewWorldPosition = m_PendingChangeWorldPosition;
-	m_PendingChangeWorldID.reset();
-	m_PendingChangeWorldPosition.reset();
+	auto& Transfer = *m_PendingTransfer;
+	const int WorldID = Transfer.m_WorldID;
+	if(WorldID == GetCurrentWorldID())
+	{
+		m_PendingTransfer.reset();
+		return false;
+	}
 
-	// reset duties temporary data
-	auto& tempData = GetSharedData();
-	tempData.m_TempDutiesReady = false;
+	switch(Server()->PrepareWorld(WorldID))
+	{
+	case EWorldStatus::Preparing:
+		if(!Transfer.m_Notified)
+		{
+			Transfer.m_Notified = true;
+			GS()->Chat(m_ClientID, "Prepare...");
+		}
+		return true;
+	case EWorldStatus::Failed:
+		m_PendingTransfer.reset();
+		GS()->Chat(m_ClientID, "World unavailable. Please try again.");
+		return false;
+	case EWorldStatus::Ready:
+		break;
+	}
 
-	// if new position is provided, set the teleport position
-	if(NewWorldPosition.has_value())
-		tempData.SetSpawnPosition(NewWorldPosition.value());
-
-	// change the player's world
+	auto& Shared = GetSharedData();
+	Shared.m_TempDutiesReady = false;
+	if(Transfer.m_Position)
+		Shared.SetSpawnPosition(*Transfer.m_Position);
+	m_PendingTransfer.reset();
 	Account()->m_aHistoryWorld.push_front(WorldID);
 	Server()->ChangeWorld(m_ClientID, WorldID);
 	return true;
-}
-
-void CPlayer::ChangeWorld(int WorldID, std::optional<vec2> newWorldPosition)
-{
-	m_PendingChangeWorldID = WorldID;
-	m_PendingChangeWorldPosition = newWorldPosition;
 }
 
 int CPlayer::GetCurrentWorldID() const

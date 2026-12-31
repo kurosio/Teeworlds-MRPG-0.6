@@ -36,14 +36,14 @@ class CGS : public IGameServer
 	class CCommandProcessor* m_pCommandProcessor;
 	class CMmoController* m_pMmoController;
 	class CEntityManager* m_pEntityManager;
-	class CPathFinder* m_pPathFinder;
 	class CScenarioPlayerManager* m_pScenarioPlayerManager;
 	class CScenarioGroupManager* m_pScenarioGroupManager;
 	class CScenarioWorldManager* m_pScenarioWorldManager;
 
 	CPlayer* m_apPlayers[MAX_CLIENTS];
 	CBroadcastState m_aBroadcastStates[MAX_PLAYERS];
-	CCollision m_Collision;
+	std::unique_ptr<CWorldResources> m_pResources;
+	CCollision m_EmptyCollision;
 	CNetObjHandler m_NetObjHandler;
 	CTuningParams m_Tuning;
 	bool m_AllowedPVP;
@@ -57,8 +57,8 @@ public:
 	IStorageEngine* Storage() const { return m_pStorage; }
 	CCommandProcessor* CommandProcessor() const { return m_pCommandProcessor; }
 	CEntityManager* EntityManager() const { return m_pEntityManager; }
-	CPathFinder* PathFinder() const { return m_pPathFinder; }
-	CCollision *Collision() { return &m_Collision; }
+	class CPathFinder* PathFinder() const;
+	CCollision* Collision();
 	CTuningParams *Tuning() { return &m_Tuning; }
 	CScenarioGroupManager* ScenarioGroupManager() const { return m_pScenarioGroupManager; }
 	CScenarioPlayerManager* ScenarioPlayerManager() const { return m_pScenarioPlayerManager; }
@@ -111,6 +111,8 @@ public:
 	void SendTuningParams(int ClientID);
 
 	void OnInit(int WorldID) override;
+	void ActivateWorld(std::unique_ptr<CWorldResources> pResources) override;
+	void DeactivateWorld() override;
 	void OnConsoleInit() override;
 	void OnShutdown() override { delete this; }
 	void OnDaytypeChange(int NewDaytype) override;

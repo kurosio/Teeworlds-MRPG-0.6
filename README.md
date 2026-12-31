@@ -34,7 +34,24 @@ cmake --build build --target mmoteeworlds_srv --parallel
 
 The executable is `build/mmoteeworlds_srv` (or `build/mmoteeworlds_srv.exe` on Windows). The build does not start the server. To build the optional relay separately, use `cmake --build build --target mmoteeworlds_relay --parallel`.
 
-On Windows, install Visual Studio with the C++ desktop workload, CMake, Python 3, MariaDB Connector/C, SQLite, and libcurl, then configure with CMake and build the `mmoteeworlds_srv` target. See the project CMake configuration for dependency detection and available build targets.
+The server uses both MariaDB Connector/C and Connector/C++. The pinned
+`libraries` submodule supplies the C++ connector when it is missing from the
+system. A separate checkout of the libraries' main branch can have different
+contents.
+
+## Build on Windows x64
+
+Use Visual Studio 2022 with the Desktop development with C++ workload, CMake,
+Python 3 and the pinned submodule. The bundled Connector/C++ uses the MSVC ABI.
+
+```powershell
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DSERVER_COMPILE=ON
+cmake --build build --config Release --target mmoteeworlds_srv --parallel
+```
+
+The executable and bundled runtime DLLs are in `build/Release`. To run tests on
+either platform with GoogleTest available, build the `testrunner` target first
+and run `ctest -C Release --output-on-failure` from the build directory.
 
 ## Server setup
 

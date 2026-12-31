@@ -13,18 +13,14 @@ execute_process(
         COMMAND git rev-list --count ${BASE_COMMIT}..HEAD
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         OUTPUT_VARIABLE PATCH_VERSION
+        RESULT_VARIABLE VERSION_RESULT
+        ERROR_QUIET
         OUTPUT_STRIP_TRAILING_WHITESPACE
 )
 
-file(WRITE ${CMAKE_BINARY_DIR}/src/generated/generated_version.h.in
-        "#pragma once\n"
-        "#define MRPG_VERSION_MAJOR ${MAJOR_VERSION}\n"
-        "#define MRPG_VERSION_MINOR ${MINOR_VERSION}\n"
-        "#define MRPG_VERSION_PATCH ${PATCH_VERSION}\n"
-        "#define MRPG_VERSION_STRING \"${MAJOR_VERSION}.${MINOR_VERSION}.${PATCH_VERSION}\"\n"
-)
-configure_file(
-        ${CMAKE_BINARY_DIR}/src/generated/generated_version.h.in
-        ${CMAKE_BINARY_DIR}/src/generated/version.h
-        @ONLY
-)
+if(NOT VERSION_RESULT EQUAL 0 OR NOT PATCH_VERSION MATCHES "^[0-9]+$")
+    set(PATCH_VERSION 0)
+endif()
+
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/version_base.txt")
+configure_file("${CMAKE_CURRENT_LIST_DIR}/version.h.in" "${CMAKE_BINARY_DIR}/src/generated/version.h" @ONLY)

@@ -16,17 +16,27 @@ CGameWorld::CGameWorld() : m_pNextTraverseEntity(nullptr)
 		m_apFirstEntityTypes[i] = nullptr;
 
 	m_apEntitiesCollection.max_load_factor(0.8f);
-	m_apEntitiesCollection.reserve(static_cast<size_t>(NUM_ENTITIES * MAX_CLIENTS * 5));
 	m_aMarkedBotsActive.reserve(MAX_CLIENTS);
 	m_aBotsActive.resize(MAX_CLIENTS, false);
 }
 
 CGameWorld::~CGameWorld()
 {
-	// delete all entities
+	Clear();
+}
+
+void CGameWorld::Clear()
+{
+	m_EntityGroups.clear();
 	for(int i = 0; i < NUM_ENTTYPES; i++)
 		while(m_apFirstEntityTypes[i])
 			delete m_apFirstEntityTypes[i];
+	m_pNextTraverseEntity = nullptr;
+	m_aMarkedBotsActive.clear();
+	m_aBotsActive.assign(MAX_CLIENTS, false);
+	m_apEntitiesCollection = {};
+	m_ResetRequested = false;
+	m_Core = {};
 }
 
 void CGameWorld::SetGameServer(CGS* pGS)

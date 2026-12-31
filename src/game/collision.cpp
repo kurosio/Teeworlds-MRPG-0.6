@@ -69,7 +69,7 @@ inline TileType* TryLoadTileLayerData(IMap* pMap,  const CMapItemLayerTilemap* p
 	return pRawData ? static_cast<TileType*>(pRawData) : nullptr;
 }
 
-void CCollision::Init(IKernel* pKernel, int WorldID)
+bool CCollision::Init(IKernel* pKernel, int WorldID)
 {
 	m_vOreNodes.clear();
 	m_vPlantNodes.clear();
@@ -77,12 +77,20 @@ void CCollision::Init(IKernel* pKernel, int WorldID)
 	m_pLayers->Init(pKernel, WorldID);
 
 	const CMapItemLayerTilemap* pGameLayer = m_pLayers->GameLayer();
+	if(!pGameLayer || pGameLayer->m_Width <= 0 || pGameLayer->m_Height <= 0 ||
+		pGameLayer->m_Width > INT_MAX / pGameLayer->m_Height)
+		return false;
 	m_Width = pGameLayer->m_Width;
 	m_Height = pGameLayer->m_Height;
+	for(const auto* pLayer : {m_pLayers->FrontLayer(), m_pLayers->TeleLayer(), m_pLayers->SwitchLayer(), m_pLayers->SpeedupLayer()})
+		if(pLayer && (pLayer->m_Width != m_Width || pLayer->m_Height != m_Height))
+			return false;
 
 	// initailize base game tiles
 	IMap* pMap = m_pLayers->Map();
-	m_pTiles = static_cast<CTile*>(pMap->GetData(pGameLayer->m_Data));
+	m_pTiles = TryLoadTileLayerData<CTile>(pMap, pGameLayer, pGameLayer->m_Data);
+	if(!m_pTiles)
+		return false;
 	InitSettings();
 	InitTiles(m_pTiles);
 
@@ -117,7 +125,7 @@ void CCollision::Init(IKernel* pKernel, int WorldID)
 	// door layer
 	auto DoorLayerSize = m_Width * m_Height;
 	m_pDoor = new CDoorTile[DoorLayerSize]();
-	mem_zero(m_pDoor, DoorLayerSize * sizeof(CDoorTile));
+	return true;
 }
 
 void CCollision::InitSettings()

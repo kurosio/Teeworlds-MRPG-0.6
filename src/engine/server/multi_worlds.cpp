@@ -1,101 +1,28 @@
+#include <base/logger.h>
 #include "multi_worlds.h"
 
 #include <engine/map.h>
+#include <game/server/core/components/worlds/world_db.h>
+#include <game/server/world_resources.h>
 #include <engine/server.h>
 #include <engine/storage.h>
-#include <engine/shared/http.h>
 
 #include <components/tunes/tune_zone_manager.h>
 
-CMapDetail::~CMapDetail()
-{
-	Unload();
-	delete m_pMap;
-}
-
-bool CMapDetail::Load(IStorageEngine* pStorage)
-{
-	char aBuf[IO_MAX_PATH_LENGTH];
-	str_format(aBuf, sizeof(aBuf), "maps/%s", m_pWorldDetail->GetPath());
-	const bool PrepareMap = !m_pWorldDetail->GetDetail()->HasFlag(WORLD_FLAG_NO_PREPARE_MAP);
-	const auto NewMapPath = PrepareMap ? CTuneZoneManager::GetInstance().BakePreparedMap(aBuf, pStorage) : std::nullopt;
-	if (NewMapPath.has_value())
-		str_copy(aBuf, NewMapPath->data());
-
-	if(!m_pMap->Load(aBuf))
-		return false;
-
-	// load complete map into memory for download
-	{
-		void* pData;
-		pStorage->ReadFile(aBuf, IStorageEngine::TYPE_ALL, &pData, &m_aSize);
-		m_apData = (unsigned char*)pData;
-		m_aSha256 = m_pMap->Sha256();
-		m_aCrc = m_pMap->Crc();
-
-		char aSha256[SHA256_MAXSTRSIZE];
-		sha256_str(m_aSha256, aSha256, sizeof(aSha256));
-
-		char aEscaped[256];
-		str_format(aBuf, sizeof(aBuf), "%s_%s.map", m_pWorldDetail->GetName(), aSha256);
-		EscapeUrl(aEscaped, aBuf);
-		str_format(m_aMapDownloadUrl, sizeof(m_aMapDownloadUrl), "%s%s", g_Config.m_SvMapsBaseUrl, aEscaped);
-	}
-
-	return true;
-}
-
-void CMapDetail::Unload()
-{
-	if(m_pMap && m_pMap->IsLoaded())
-	{
-		m_pMap->Unload();
-		m_aSize = 0;
-		m_aCrc = 0;
-		m_aSha256 = {};
-		free(m_apData);
-	}
-}
-
-CWorld::~CWorld()
-{
-	delete m_pGameServer;
-	delete m_pMapDetail;
-}
-
-bool CMultiWorlds::Init(CWorld* pNewWorld, IKernel* pKernel)
-{
-	pNewWorld->m_pGameServer = CreateGameServer();
-
-	bool RegisterFail = false;
-	if(m_NextIsReloading) // reregister
-	{
-		RegisterFail = RegisterFail || !pKernel->ReregisterInterface(pNewWorld->m_pMapDetail->m_pMap, pNewWorld->m_ID);
-		RegisterFail = RegisterFail || !pKernel->ReregisterInterface(static_cast<IMap*>(pNewWorld->m_pMapDetail->m_pMap), pNewWorld->m_ID);
-		RegisterFail = RegisterFail || !pKernel->ReregisterInterface(pNewWorld->m_pGameServer, pNewWorld->m_ID);
-	}
-	else // register
-	{
-		pNewWorld->m_pMapDetail->m_pMap = CreateEngineMap();
-		RegisterFail = RegisterFail || !pKernel->RegisterInterface(pNewWorld->m_pMapDetail->m_pMap, false, pNewWorld->m_ID);
-		RegisterFail = RegisterFail || !pKernel->RegisterInterface(static_cast<IMap*>(pNewWorld->m_pMapDetail->m_pMap), false, pNewWorld->m_ID);
-		RegisterFail = RegisterFail || !pKernel->RegisterInterface(pNewWorld->m_pGameServer, false, pNewWorld->m_ID);
-	}
-
-	m_WasInitilized++;
-	return RegisterFail;
-}
-
 bool CMultiWorlds::LoadFromDB(IKernel* pKernel, IStorageEngine* pStorage)
 {
+	Clear();
 	CTuneZoneManager::GetInstance().LoadSoundsFromDirectory("server_data/sounds", pStorage);
-	Clear(false);
 
-	auto Worlds = Db::Query(Db::KindOfTable("tw_worlds"), "SELECT * FROM tw_worlds").Result();
+	auto Worlds = Db::Query(Db::KindOfTable("tw_worlds"), "SELECT * FROM tw_worlds ORDER BY ID").Result();
 	while(Worlds.Next())
 	{
 		const int WorldID = Worlds.GetInt("ID");
-		dbg_assert(WorldID < ENGINE_MAX_WORLDS, "exceeded pool of allocated memory for worlds");
+		if(WorldID != m_Count || WorldID >= ENGINE_MAX_WORLDS)
+		{
+			log_error("world", "Expected consecutive world ID %d, received %d", m_Count, WorldID);
+			return false;
+		}
 
 		if (g_Config.m_SvDevInitDefaultWorld && WorldID > BASE_GAME_WORLD_ID)
 			break;
@@ -108,42 +35,128 @@ bool CMultiWorlds::LoadFromDB(IKernel* pKernel, IStorageEngine* pStorage)
 		const int JailWorldID = Worlds.GetInt("JailWorldID");
 		const int RequiredLevel = Worlds.GetInt("RequiredLevel");
 
-		CWorldDetail WorldDetail(Type, FlagsSet, RespawnWorldID, JailWorldID, RequiredLevel);
-		if(m_apWorlds[WorldID])
-		{
-			str_copy(m_apWorlds[WorldID]->m_aName, Name.c_str(), sizeof(m_apWorlds[WorldID]->m_aName));
-			str_copy(m_apWorlds[WorldID]->m_aPath, Path.c_str(), sizeof(m_apWorlds[WorldID]->m_aPath));
-			m_apWorlds[WorldID]->m_ID = WorldID;
-			m_apWorlds[WorldID]->m_Detail = WorldDetail;
-		}
-		else
-		{
-			m_apWorlds[WorldID] = new CWorld(WorldID, Name, Path, WorldDetail);
-		}
-
-		Init(m_apWorlds[WorldID], pKernel);
-
+		auto& pWorld = m_apWorlds[WorldID];
+		const bool Reload = pWorld != nullptr;
+		if(!pWorld)
+			pWorld = std::make_unique<CWorld>();
+		pWorld->m_Name = std::move(Name);
+		pWorld->m_Path = std::move(Path);
+		pWorld->m_Detail = CWorldDetail(Type, FlagsSet, RespawnWorldID, JailWorldID, RequiredLevel);
+		if(!pWorld->Init(pKernel, WorldID, Reload))
+			return false;
+		++m_Count;
 	}
 
-	m_NextIsReloading = true;
-	return true;
+	return m_Count > BASE_GAME_WORLD_ID;
 }
 
-void CMultiWorlds::Clear(bool Shutdown)
+void CMultiWorlds::Clear()
 {
-	for(int i = 0; i < m_WasInitilized; i++)
+	m_Loader.Cancel();
+	for(int i = m_Count - 1; i >= 0; --i)
 	{
-		if(Shutdown)
-		{
-			delete m_apWorlds[i];
-			continue;
-		}
-
-		m_apWorlds[i]->m_pMapDetail->Unload();
-
-		delete m_apWorlds[i]->m_pGameServer;
-		m_apWorlds[i]->m_pGameServer = nullptr;
+		if(Active(i))
+			GetWorld(i)->GameServer()->DeactivateWorld();
+	}
+	for(int i = m_Count - 1; i >= 0; --i)
+	{
+		m_apWorlds[i]->m_pGameServer.reset();
+		m_apWorlds[i]->MapDetail()->Unload();
+		m_apWorlds[i]->m_State = {};
 	}
 
-	m_WasInitilized = 0;
+	m_Count = 0;
+	m_NextWorldID = 0;
+}
+
+bool CMultiWorlds::Activate(int ID, std::unique_ptr<CWorldResources> pResources)
+{
+	auto* pWorld = GetWorld(ID);
+	if(pResources)
+	{
+		pWorld->MapDetail()->SetDownloadUrl(g_Config.m_SvMapsBaseUrl);
+		try
+		{
+			pWorld->GameServer()->ActivateWorld(std::move(pResources));
+			pWorld->m_State.Complete(true);
+			return true;
+		}
+		catch(const std::exception& Error)
+		{
+			log_error("world", "Activating world %d: %s", ID, Error.what());
+			pWorld->GameServer()->DeactivateWorld();
+		}
+	}
+	else
+		log_error("world", "Could not prepare world %d (%s)", ID, pWorld->GetPath());
+
+	pWorld->MapDetail()->Unload();
+	pWorld->m_State.Complete(false);
+	return false;
+}
+
+bool CMultiWorlds::LoadNow(int ID, IKernel* pKernel, IStorageEngine* pStorage)
+{
+	if(!IsValid(ID) || Active(ID))
+		return Active(ID);
+	auto pResources = CWorldLoader::Prepare(ID, GetWorld(ID)->MapDetail(), pKernel, pStorage);
+	if(pResources)
+	{
+		pResources->m_Nodes = WorldDb::ListCollectingNodes(ID).Result();
+		if(!pResources->m_Nodes.Ok())
+			pResources.reset();
+	}
+	return Activate(ID, std::move(pResources));
+}
+
+void CMultiWorlds::FinishLoading(bool Requested)
+{
+	auto Result = m_Loader.TryFinish(Requested);
+	if(!Result)
+		return;
+
+	if(Requested)
+		Activate(Result->m_WorldID, std::move(Result->m_pResources));
+	else
+		GetWorld(Result->m_WorldID)->MapDetail()->Unload();
+}
+
+void CMultiWorlds::Update(IKernel* pKernel, IStorageEngine* pStorage, const std::bitset<ENGINE_MAX_WORLDS>& Occupied)
+{
+	// Live clients renew demand each tick. Rotate priority so repeated requests
+	// for low IDs cannot starve the rest of the catalog.
+	int Next = -1;
+	bool StillRequested = false;
+	for(int Offset = 0; Offset < Size(); ++Offset)
+	{
+		const int ID = (m_NextWorldID + Offset) % Size();
+		auto* pWorld = GetWorld(ID);
+		const bool Pinned = ID == INITIALIZER_WORLD_ID || ID == BASE_GAME_WORLD_ID;
+		switch(pWorld->m_State.EndTick(Pinned, Occupied[ID]))
+		{
+		case CWorldState::EAction::Prepare:
+			if(ID == m_Loader.WorldID())
+				StillRequested = true;
+			else if(Next < 0)
+				Next = ID;
+			break;
+		case CWorldState::EAction::Release:
+			pWorld->GameServer()->DeactivateWorld();
+			pWorld->MapDetail()->Unload();
+			dbg_msg("world", "Unloaded world %d", ID);
+			break;
+		case CWorldState::EAction::None:
+			break;
+		}
+	}
+
+	// Only one worker may write to the prepared map cache at a time.
+	FinishLoading(StillRequested);
+	if(Next < 0 || m_Loader.WorldID() >= 0)
+		return;
+
+	m_NextWorldID = Next + 1;
+	auto* pWorld = GetWorld(Next);
+	if(!m_Loader.Start(Next, pWorld->MapDetail(), pKernel, pStorage))
+		pWorld->m_State.Complete(false);
 }

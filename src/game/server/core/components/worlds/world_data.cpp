@@ -31,9 +31,11 @@ void CWorldData::Move(CPlayer* pPlayer)
 	const auto* pSecondWorldData = pGS->GetWorldData(pSwapper->GetSecondWorldID());
 
 	// check if the player has the required level to move
-	if(pSecondWorldData && pPlayer->Account()->GetLevel() < m_RequiredLevel)
+	if(!pSecondWorldData)
+		return;
+	if(pPlayer->Account()->GetLevel() < pSecondWorldData->GetRequiredLevel())
 	{
-		pGS->Broadcast(ClientID, BroadcastPriority::MainInformation, 100, "You must be at least level {} to move!", m_RequiredLevel);
+		pGS->Broadcast(ClientID, BroadcastPriority::MainInformation, 100, "You must be at least level {} to move!", pSecondWorldData->GetRequiredLevel());
 		return;
 	}
 
@@ -52,7 +54,7 @@ CWorldSwapData* CWorldData::GetSwapperByPos(vec2 Pos)
 
 CWorldData* CWorldData::GetRespawnWorld() const
 {
-	if(m_RespawnWorldID < 0 || m_RespawnWorldID > (int)Data().size())
+	if(m_RespawnWorldID < 0 || m_RespawnWorldID >= (int)Data().size())
 		return nullptr;
 
 	return Data()[m_RespawnWorldID].get();
@@ -60,7 +62,7 @@ CWorldData* CWorldData::GetRespawnWorld() const
 
 CWorldData* CWorldData::GetJailWorld() const
 {
-	if(m_JailWorldID < 0 || m_JailWorldID >(int)Data().size())
+	if(m_JailWorldID < 0 || m_JailWorldID >= (int)Data().size())
 		return nullptr;
 
 	return Data()[m_JailWorldID].get();

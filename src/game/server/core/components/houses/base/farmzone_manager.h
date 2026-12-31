@@ -27,6 +27,7 @@ public:
 	void AddItemToNode(int ItemID);
 	bool RemoveItemFromNode(int ItemID);
 	void Add(CGS* pGS, const vec2& Pos);
+	void Detach() { m_vFarms.clear(); }
 
 private:
 	void SetItems(const std::vector<int>& Items);
