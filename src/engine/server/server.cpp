@@ -604,7 +604,7 @@ bool CServer::IsWorldType(int WorldID, WorldType Type) const
 
 int CServer::GetWorldsSize() const
 {
-	return MultiWorlds()->GetSizeInitilized();
+	return MultiWorlds()->Size();
 }
 
 const char* CServer::GetClientLanguage(int ClientID) const
@@ -616,7 +616,7 @@ const char* CServer::GetClientLanguage(int ClientID) const
 
 void CServer::ChangeWorld(int ClientID, int NewWorldID)
 {
-	if(ClientID < 0 || ClientID >= MAX_PLAYERS || NewWorldID == m_aClients[ClientID].m_WorldID || !MultiWorlds()->IsValid(NewWorldID) || m_aClients[ClientID].m_State < CClient::STATE_READY)
+	if(ClientID < 0 || ClientID >= MAX_PLAYERS || NewWorldID == m_aClients[ClientID].m_WorldID || !MultiWorlds()->Active(NewWorldID) || m_aClients[ClientID].m_State < CClient::STATE_READY)
 		return;
 
 	m_aClients[ClientID].m_OldWorldID = m_aClients[ClientID].m_WorldID;
@@ -1210,6 +1210,7 @@ int CServer::NewClientCallback(int ClientID, void* pUser)
 	pThis->m_aClients[ClientID].m_OldWorldID = g_Config.m_SvShowWorldWhenConnect;
 	pThis->m_aClients[ClientID].m_WorldID = g_Config.m_SvShowWorldWhenConnect;
 	pThis->m_aClients[ClientID].m_ChangeWorld = false;
+	pThis->m_aClients[ClientID].m_WaitingForMap = false;
 	pThis->m_aClients[ClientID].m_ClientVersion = 0;
 	pThis->m_aClients[ClientID].m_IsClientMRPG = false;
 	pThis->m_aClients[ClientID].m_Quitting = false;
@@ -1250,8 +1251,10 @@ int CServer::DelClientCallback(int ClientID, const char* pReason, void* pUser)
 	{
 		pThis->m_aClients[ClientID].m_Quitting = true;
 
-		for(int i = 0; i < pThis->MultiWorlds()->GetSizeInitilized(); i++)
+		for(int i = 0; i < pThis->MultiWorlds()->Size(); i++)
 		{
+			if(!pThis->MultiWorlds()->Active(i))
+				continue;
 			IGameServer* pGameServer = pThis->MultiWorlds()->GetWorld(i)->GameServer();
 			pGameServer->OnClientDrop(ClientID, pReason);
 		}
@@ -1270,6 +1273,7 @@ int CServer::DelClientCallback(int ClientID, const char* pReason, void* pUser)
 	pThis->m_aClients[ClientID].m_OldWorldID = g_Config.m_SvShowWorldWhenConnect;
 	pThis->m_aClients[ClientID].m_WorldID = g_Config.m_SvShowWorldWhenConnect;
 	pThis->m_aClients[ClientID].m_ChangeWorld = false;
+	pThis->m_aClients[ClientID].m_WaitingForMap = false;
 	pThis->m_aClients[ClientID].m_ClientVersion = 0;
 	pThis->m_aClients[ClientID].m_IsClientMRPG = false;
 	pThis->m_aClients[ClientID].m_Quitting = false;
@@ -1280,6 +1284,8 @@ int CServer::DelClientCallback(int ClientID, const char* pReason, void* pUser)
 
 void CServer::SendMapData(int ClientID, int Chunk)
 {
+	if(!MultiWorlds()->Active(m_aClients[ClientID].m_WorldID))
+		return;
 	const int WorldID = m_aClients[ClientID].m_WorldID;
 	unsigned int CurrentMapSize = MultiWorlds()->GetWorld(WorldID)->MapDetail()->GetSize();
 	unsigned char* pCurrentMapData = MultiWorlds()->GetWorld(WorldID)->MapDetail()->GetData();
@@ -1337,6 +1343,12 @@ void CServer::SendCapabilities(int ClientID)
 
 void CServer::SendMap(int ClientID)
 {
+	auto& Client = m_aClients[ClientID];
+	if(!MultiWorlds()->IsValid(Client.m_WorldID))
+		Client.m_WorldID = INITIALIZER_WORLD_ID;
+	Client.m_WaitingForMap = !MultiWorlds()->Active(Client.m_WorldID);
+	if(Client.m_WaitingForMap)
+		return;
 	const int WorldID = m_aClients[ClientID].m_WorldID;
 	const char* pWorldName = MultiWorlds()->GetWorld(WorldID)->GetName();
 	CMapDetail* pMapDetail = MultiWorlds()->GetWorld(WorldID)->MapDetail();
@@ -1362,7 +1374,6 @@ void CServer::SendMap(int ClientID)
 
 	m_aClients[ClientID].m_NextMapChunk = 0;
 
-	auto& Client = m_aClients[ClientID];
 	Client.m_MapChangeSeq = Client.m_LastVitalSeq;
 	Client.m_MapLastChunkSeq = -1;
 	Client.m_MapChunksSent.assign((pMapDetail->GetSize() + MAP_DATA_CHUNK_SIZE - 1) / MAP_DATA_CHUNK_SIZE, false);
@@ -1743,7 +1754,7 @@ void CServer::ProcessClientPacket(CNetChunk* pPacket)
 			SendMapData(ClientID, g_Config.m_SvMapWindow + m_aClients[ClientID].m_NextMapChunk);
 			m_aClients[ClientID].m_NextMapChunk++;
 		}
-		else if(MsgID == NETMSG_READY)
+		else if(MsgID == NETMSG_READY && !m_aClients[ClientID].m_WaitingForMap)
 		{
 			if((pPacket->m_Flags & NET_CHUNKFLAG_VITAL) != 0 && m_aClients[ClientID].m_State == CClient::STATE_CONNECTING)
 			{
@@ -1777,8 +1788,10 @@ void CServer::ProcessClientPacket(CNetChunk* pPacket)
 					Console()->Print(IConsole::OUTPUT_LEVEL_ADDINFO, "server", aBuf);
 
 					const int WorldID = m_aClients[ClientID].m_WorldID;
-					for(int i = 0; i < MultiWorlds()->GetSizeInitilized(); i++)
+					for(int i = 0; i < MultiWorlds()->Size(); i++)
 					{
+						if(!MultiWorlds()->Active(i))
+							continue;
 						IGameServer* pGameServer = MultiWorlds()->GetWorld(i)->GameServer();
 						pGameServer->OnClientPrepareChangeWorld(ClientID);
 					}
@@ -2491,15 +2504,52 @@ void CServer::SendServerInfoConnless(const NETADDR* pAddr, int Token, int Type)
 	SendServerInfo(pAddr, Token, Type, RateLimitServerInfoConnless());
 }
 
-bool CServer::LoadMap(int ID)
+EWorldStatus CServer::PrepareWorld(int WorldID)
 {
-	if(!MultiWorlds()->GetWorld(ID) || !MultiWorlds()->GetWorld(ID)->MapDetail())
-		return false;
-
-	return MultiWorlds()->GetWorld(ID)->MapDetail()->Load(m_pStorage);
+	return MultiWorlds()->Request(WorldID);
 }
 
-int CServer::Run(ILogger* pLogger)
+bool CServer::LoadInitialWorlds()
+{
+	for(int ID = 0; ID < MultiWorlds()->Size(); ++ID)
+		MultiWorlds()->GetWorld(ID)->GameServer()->OnInit(ID);
+
+	if(!MultiWorlds()->LoadNow(INITIALIZER_WORLD_ID, Kernel(), Storage()) ||
+		!MultiWorlds()->LoadNow(BASE_GAME_WORLD_ID, Kernel(), Storage()))
+		return false;
+
+	for(int i = 0; i < MAX_PLAYERS; ++i)
+	{
+		const auto& Client = m_aClients[i];
+		if(Client.m_State >= CClient::STATE_CONNECTING &&
+			!MultiWorlds()->LoadNow(Client.m_WorldID, Kernel(), Storage()))
+			return false;
+	}
+	return true;
+}
+
+void CServer::UpdateWorlds()
+{
+	std::bitset<ENGINE_MAX_WORLDS> Occupied;
+	for(int i = 0; i < MAX_PLAYERS; ++i)
+	{
+		auto& Client = m_aClients[i];
+		if(Client.m_State < CClient::STATE_CONNECTING || !MultiWorlds()->IsValid(Client.m_WorldID))
+			continue;
+		Occupied.set(Client.m_WorldID);
+		if(Client.m_State == CClient::STATE_CONNECTING && Client.m_WaitingForMap)
+		{
+			const auto Status = PrepareWorld(Client.m_WorldID);
+			if(Status == EWorldStatus::Failed)
+				m_NetServer.Drop(i, "World unavailable");
+			else if(Status == EWorldStatus::Ready)
+				SendMap(i);
+		}
+	}
+	MultiWorlds()->Update(Kernel(), Storage(), Occupied);
+}
+
+int CServer::Run(ILogger* pLogger, bool (*pInterrupted)())
 {
 	if(m_RunServer == UNINITIALIZED)
 		m_RunServer = RUNNING;
@@ -2519,17 +2569,7 @@ int CServer::Run(ILogger* pLogger)
 		return -1;
 	}
 
-	// loading maps to memory
 	char aBuf[256];
-	for(int i = 0; i < MultiWorlds()->GetSizeInitilized(); i++)
-	{
-		if(!LoadMap(i))
-		{
-			dbg_msg("server", "%s the map is not loaded...", MultiWorlds()->GetWorld(i)->GetPath());
-			return -1;
-		}
-	}
-
 	// start server
 	{
 		NETADDR BindAddr;
@@ -2581,15 +2621,15 @@ int CServer::Run(ILogger* pLogger)
 	Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "server", aBuf);
 
 	// check correcting initlized worlds
-	if(!MultiWorlds()->GetSizeInitilized())
+	if(!MultiWorlds()->Size())
 	{
 		dbg_msg("server", "the worlds were not found or were not initialized");
 		return -1;
 	}
 
 	// initilize game server
-	for(int i = 0; i < MultiWorlds()->GetSizeInitilized(); i++)
-		MultiWorlds()->GetWorld(i)->GameServer()->OnInit(i);
+	if(!LoadInitialWorlds())
+		return -1;
 
 	// initilize nicknames
 	InitBaseAccounts();
@@ -2605,7 +2645,7 @@ int CServer::Run(ILogger* pLogger)
 		Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "server", "╚═╝     ╚═╝╚═╝  ╚═╝╚═╝      ╚═════╝ ");
 		str_format(aBuf, sizeof(aBuf), "initialized accounts: %lu", m_vBaseAccounts.size());
 		Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "server", aBuf);
-		str_format(aBuf, sizeof(aBuf), "initialized worlds: %d", MultiWorlds()->GetSizeInitilized());
+		str_format(aBuf, sizeof(aBuf), "registered worlds: %d", MultiWorlds()->Size());
 		Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "server", aBuf);
 		str_format(aBuf, sizeof(aBuf), "version: %s", MRPG_VERSION_STRING);
 		Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "server", aBuf);
@@ -2639,7 +2679,7 @@ int CServer::Run(ILogger* pLogger)
 		m_GameStartTime = time_get();
 
 		UpdateServerInfo();
-		while(m_RunServer < STOPPING)
+		while(m_RunServer < STOPPING && !pInterrupted())
 		{
 			if(NonActive)
 			{
@@ -2685,8 +2725,10 @@ int CServer::Run(ILogger* pLogger)
 					if(m_GameTypeday != GetCurrentTypeday())
 					{
 						m_GameTypeday = GetCurrentTypeday();
-						for(int i = 0; i < MultiWorlds()->GetSizeInitilized(); i++)
+						for(int i = 0; i < MultiWorlds()->Size(); i++)
 						{
+							if(!MultiWorlds()->Active(i))
+								continue;
 							IGameServer* pGameServer = MultiWorlds()->GetWorld(i)->GameServer();
 							if(!MultiWorlds()->GetWorld(i)->GetDetail()->HasFlag(WORLD_FLAG_NO_DAYTIME))
 								pGameServer->OnDaytypeChange(m_GameTypeday);
@@ -2715,11 +2757,14 @@ int CServer::Run(ILogger* pLogger)
 
 				// game server tick
 				MultiWorlds()->GetWorld(INITIALIZER_WORLD_ID)->GameServer()->OnTickGlobal();
-				for(int i = 0; i < MultiWorlds()->GetSizeInitilized(); i++)
+				for(int i = 0; i < MultiWorlds()->Size(); i++)
 				{
+					if(!MultiWorlds()->Active(i))
+						continue;
 					IGameServer* pGameServer = MultiWorlds()->GetWorld(i)->GameServer();
 					pGameServer->OnTick();
 				}
+				UpdateWorlds();
 
 				// keep relay events at game-tick latency for session takeover; the
 				// interval remains a fallback when fast events are disabled
@@ -2752,16 +2797,8 @@ int CServer::Run(ILogger* pLogger)
 						return -1;
 					}
 
-					// iterate through all initialized worlds
-					for(int i = 0; i < MultiWorlds()->GetSizeInitilized(); i++)
-					{
-						// load map data for the current world
-						if(!LoadMap(i))
-						{
-							log_error("server", "%s the map is not loaded.", MultiWorlds()->GetWorld(i)->GetPath());
-							return -1;
-						}
-					}
+					if(!LoadInitialWorlds())
+						return -1;
 
 					// check if heavy reload is needed
 					if(m_HeavyReload)
@@ -2794,13 +2831,6 @@ int CServer::Run(ILogger* pLogger)
 						Init();
 					}
 
-					// Reinitialize the game context for each initialized world
-					for(int i = 0; i < MultiWorlds()->GetSizeInitilized(); i++)
-					{
-						IGameServer* pGameServer = MultiWorlds()->GetWorld(i)->GameServer();
-						pGameServer->OnInit(i);
-					}
-
 					// Update the server information
 					UpdateServerInfo(true);
 
@@ -2813,8 +2843,9 @@ int CServer::Run(ILogger* pLogger)
 					if(g_Config.m_SvHighBandwidth || (m_CurrentGameTick % 2) == 0)
 					{
 						// perform a snapshot
-						for(int i = 0; i < MultiWorlds()->GetSizeInitilized(); i++)
-							DoSnapshot(i);
+						for(int i = 0; i < MultiWorlds()->Size(); i++)
+							if(MultiWorlds()->Active(i))
+								DoSnapshot(i);
 					}
 
 					// reset all input client keys

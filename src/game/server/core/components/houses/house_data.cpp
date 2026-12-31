@@ -157,6 +157,8 @@ void CHouse::Sell()
 
 void CHouse::UpdateText(int Lifetime) const
 {
+	if(!GS()->PathFinder())
+		return;
 	// check valid vector and now time
 	if(!m_TextPosition.has_value())
 		return;

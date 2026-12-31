@@ -2,6 +2,10 @@
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "gamecontext.h"
+#include "world_resources.h"
+#include "core/components/houses/house_data.h"
+#include "core/components/houses/guild_house_data.h"
+#include "core/components/worlds/world_manager.h"
 
 #include <game/server/core/balance/balance.h>
 
@@ -70,7 +74,6 @@ CGS::~CGS()
 	delete m_pController;
 	delete m_pMmoController;
 	delete m_pCommandProcessor;
-	delete m_pPathFinder;
 	delete m_pEntityManager;
 	delete m_pScenarioPlayerManager;
 	delete m_pScenarioGroupManager;
@@ -677,18 +680,47 @@ void CGS::OnInit(int WorldID)
 	g_InventoryListener.Initialize();
 	g_AnnounceListener.Initialize(m_pConsole);
 
-	// initialize controller
-	m_Collision.Init(Kernel(), WorldID);
 	m_pMmoController->OnInit(m_pServer, m_pConsole, m_pStorage);
+}
+
+CCollision* CGS::Collision()
+{
+	return m_pResources ? &m_pResources->m_Collision : &m_EmptyCollision;
+}
+
+namespace
+{
+	template<typename F>
+	void ForWorldHouses(int WorldID, F Visit)
+	{
+		for(auto* pHouse : CHouse::Data())
+			if(pHouse->GetWorldID() == WorldID)
+				Visit(pHouse);
+		for(auto* pHouse : CGuildHouse::Data())
+			if(pHouse->GetWorldID() == WorldID)
+				Visit(pHouse);
+	}
+}
+
+void CGS::ActivateWorld(std::unique_ptr<CWorldResources> pResources)
+{
+	m_pResources = std::move(pResources);
+	m_pPathFinder = m_pResources->m_pPathFinder.get();
+	Core()->WorldManager()->InitCollectingNodes(std::move(m_pResources->m_Nodes));
+	ForWorldHouses(m_WorldID, [](auto* pHouse) {
+		pHouse->GetDoorManager()->Attach();
+		pHouse->GetDecorationManager()->Init();
+	});
+	Core()->BotManager()->SpawnWorldBots(m_WorldID);
 	InitWorld();
 
 	// initialize entities
-	m_Collision.InitEntities([this](int index, vec2 position, int flags)
+	Collision()->InitEntities([this](int index, vec2 position, int flags)
 	{
 		m_pController->OnEntity(index, position, flags);
 	});
 
-	m_Collision.InitSwitchEntities([this](int type, vec2 position, int flags, int number)
+	Collision()->InitSwitchEntities([this](int type, vec2 position, int flags, int number)
 	{
 		m_pController->OnEntitySwitch(type, position, flags, number);
 	});
@@ -696,10 +728,31 @@ void CGS::OnInit(int WorldID)
 
 	// initialize
 	m_pCommandProcessor = new CCommandProcessor(this);
-	m_pPathFinder = new CPathFinder(&m_Collision);
 	m_pScenarioPlayerManager = new CScenarioPlayerManager(this);
 	m_pScenarioGroupManager = new CScenarioGroupManager(this);
 	m_pScenarioWorldManager = new CScenarioWorldManager(this);
+}
+
+void CGS::DeactivateWorld()
+{
+	m_Events.Clear();
+	for(auto& pPlayer : m_apPlayers)
+		delete std::exchange(pPlayer, nullptr);
+
+	delete std::exchange(m_pScenarioPlayerManager, nullptr);
+	delete std::exchange(m_pScenarioGroupManager, nullptr);
+	delete std::exchange(m_pScenarioWorldManager, nullptr);
+	delete std::exchange(m_pCommandProcessor, nullptr);
+	delete std::exchange(m_pController, nullptr);
+	ForWorldHouses(m_WorldID, [](auto* pHouse) {
+		pHouse->GetDoorManager()->Detach();
+		pHouse->GetDecorationManager()->Detach();
+		for(auto& [ID, Zone] : pHouse->GetFarmzonesManager()->GetContainer())
+			Zone.Detach();
+	});
+	m_World.Clear();
+	m_pPathFinder = nullptr;
+	m_pResources.reset();
 }
 
 void CGS::OnConsoleInit()

@@ -164,7 +164,7 @@ int main(int argc, const char** argv)
 	}
 
 	// Initialize console commands in sub parts
-	for(int i = 0; i < pServer->MultiWorlds()->GetSizeInitilized(); i++)
+	for(int i = 0; i < pServer->MultiWorlds()->Size(); i++)
 		pServer->MultiWorlds()->GetWorld(i)->GameServer()->OnConsoleInit();
 
 	// parse the command line arguments
@@ -192,7 +192,8 @@ int main(int argc, const char** argv)
 
 	// run the server
 	dbg_msg("server", "starting...");
-	int Ret = pServer->Run(pServerLogger.get());
+	int Ret = pServer->Run(pServerLogger.get(), IsInterrupted);
+	pServer->MultiWorlds()->StopLoading();
 
 	// free
 	pServerLogger->OnServerDeletion();

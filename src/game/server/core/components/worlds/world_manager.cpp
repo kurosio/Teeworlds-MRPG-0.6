@@ -14,10 +14,9 @@ CWorldManager::~CWorldManager()
 	m_PathFinderBFS.clear();
 }
 
-void CWorldManager::InitCollectingNodes(int WorldID)
+void CWorldManager::InitCollectingNodes(Db::CResultSet Nodes)
 {
 	// resource definitions belong to this world
-	auto Nodes = WorldDb::ListCollectingNodes(WorldID);
 	while(Nodes.Next())
 	{
 		const int ID = Nodes.GetInt("ID");
@@ -78,8 +77,6 @@ void CWorldManager::InitCollectingNodes(int WorldID)
 
 void CWorldManager::OnInitWorld(int WorldID)
 {
-	InitCollectingNodes(WorldID);
-
 	std::deque<CWorldSwapData> vSwappers{};
 	const auto currentWorldID = GS()->GetWorldID();
 

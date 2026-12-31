@@ -43,7 +43,8 @@ class CGS : public IGameServer
 
 	CPlayer* m_apPlayers[MAX_CLIENTS];
 	CBroadcastState m_aBroadcastStates[MAX_PLAYERS];
-	CCollision m_Collision;
+	std::unique_ptr<CWorldResources> m_pResources;
+	CCollision m_EmptyCollision;
 	CNetObjHandler m_NetObjHandler;
 	CTuningParams m_Tuning;
 	bool m_AllowedPVP;
@@ -58,7 +59,7 @@ public:
 	CCommandProcessor* CommandProcessor() const { return m_pCommandProcessor; }
 	CEntityManager* EntityManager() const { return m_pEntityManager; }
 	CPathFinder* PathFinder() const { return m_pPathFinder; }
-	CCollision *Collision() { return &m_Collision; }
+	CCollision* Collision();
 	CTuningParams *Tuning() { return &m_Tuning; }
 	CScenarioGroupManager* ScenarioGroupManager() const { return m_pScenarioGroupManager; }
 	CScenarioPlayerManager* ScenarioPlayerManager() const { return m_pScenarioPlayerManager; }
@@ -111,6 +112,8 @@ public:
 	void SendTuningParams(int ClientID);
 
 	void OnInit(int WorldID) override;
+	void ActivateWorld(std::unique_ptr<CWorldResources> pResources) override;
+	void DeactivateWorld() override;
 	void OnConsoleInit() override;
 	void OnShutdown() override { delete this; }
 	void OnDaytypeChange(int NewDaytype) override;

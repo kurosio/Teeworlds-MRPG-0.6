@@ -64,11 +64,12 @@ public:
 	IServer *Server() const { return m_pServer; }
 
 	ska::unordered_set<std::shared_ptr<CEntityGroup>> m_EntityGroups;
-	bool m_ResetRequested;
+	bool m_ResetRequested {};
 	CWorldCore m_Core;
 
 	CGameWorld();
 	~CGameWorld();
+	void Clear();
 
 	bool ExistEntity(CEntity* pEnt) const;
 	bool IsBotActive(int ClientID) { return m_aBotsActive[ClientID]; }

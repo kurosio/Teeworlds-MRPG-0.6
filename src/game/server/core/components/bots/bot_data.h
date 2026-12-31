@@ -218,6 +218,7 @@ public:
 	// crosses it (m_LimitMoving), it is teleported back to respawn.
 	// Independent of the active radius. 0 — teleport-back limit off.
 	float m_WanderRadius{};
+	int m_SpawnCount {};
 	bool m_LimitMoving{};
 	int m_aDropItem[MAX_DROPPED_FROM_MOBS] {};
 	int m_aValueItem[MAX_DROPPED_FROM_MOBS] {};

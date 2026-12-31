@@ -4,6 +4,10 @@
 #define ENGINE_SERVER_H
 
 #include <engine/input_events.h>
+#include <engine/server/world_state.h>
+#include <memory>
+
+class CWorldResources;
 #include <engine/shared/world_detail.h>
 
 // When recording a demo on the server, the ClientID -1 is used
@@ -183,6 +187,7 @@ public:
 	virtual void SetClientScore(int ClientID, int Score) = 0;
 
 	virtual bool IsClientChangingWorld(int ClientID) = 0;
+	virtual EWorldStatus PrepareWorld(int WorldID) = 0;
 	virtual void ChangeWorld(int ClientID, int NewWorldID) = 0;
 	virtual int GetClientWorldID(int ClientID) const = 0;
 	virtual const char* GetWorldName(int WorldID) = 0;
@@ -237,6 +242,8 @@ class IGameServer : public IInterface
 protected:
 public:
 	virtual void OnInit(int WorldID) = 0;
+	virtual void ActivateWorld(std::unique_ptr<CWorldResources> pResources) = 0;
+	virtual void DeactivateWorld() = 0;
 	virtual void OnConsoleInit() = 0;
 	virtual void OnShutdown() = 0;
 

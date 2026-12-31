@@ -71,7 +71,7 @@ void CMmoController::OnInit(IServer* pServer, IConsole* pConsole, IStorageEngine
 {
 	// initialize cross-server synchronization: the event is applied by the same
 	// component on every server, the payload comes from the relay
-	Sync->SetEventCallback([this](const std::string& EventName, const CServerSync::SRequest& Req) 
+	Sync->SetEventCallback([](const std::string& EventName, const CServerSync::SRequest& Req)
 	{
 		if(Req.WorldID < 0 || Req.WorldID >= Instance::Server()->GetWorldsSize())
 			return;
@@ -103,6 +103,7 @@ void CMmoController::OnInit(IServer* pServer, IConsole* pConsole, IStorageEngine
 	// Load local links first. Managers create only the rows that are missing.
 	if(isLastInitializedWorld)
 	{
+		auto* pOwner = static_cast<CGS*>(Instance::GameServer(INITIALIZER_WORLD_ID))->Core();
 		auto Links = MmoDb::ListLinks();
 		while(Links.Next())
 		{
@@ -111,11 +112,11 @@ void CMmoController::OnInit(IServer* pServer, IConsole* pConsole, IStorageEngine
 			const auto TargetID = Links.GetInt64("TargetID");
 			const auto MetaJson = Links.GetString("MetaJson");
 
-			for(auto* pComponent : m_System.m_vComponents)
+			for(auto* pComponent : pOwner->m_System.m_vComponents)
 				pComponent->OnInitLink(Type, OwnerID, TargetID, MetaJson);
 		}
 		
-		for(auto* pComponent : m_System.m_vComponents)
+		for(auto* pComponent : pOwner->m_System.m_vComponents)
 			pComponent->OnLinksLoaded();
 
 		g_EventListenerManager.LogRegisteredEvents();

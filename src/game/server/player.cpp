@@ -1147,9 +1147,25 @@ bool CPlayer::PendingChangeWorld()
 		return false;
 
 	const int WorldID = m_PendingChangeWorldID.value();
+	const auto Status = Server()->PrepareWorld(WorldID);
+	if(Status == EWorldStatus::Preparing)
+	{
+		if(!m_PreparingWorld)
+			GS()->Chat(m_ClientID, "Prepare...");
+		m_PreparingWorld = true;
+		return true;
+	}
+
+	m_PreparingWorld = false;
 	auto NewWorldPosition = m_PendingChangeWorldPosition;
 	m_PendingChangeWorldID.reset();
 	m_PendingChangeWorldPosition.reset();
+	if(Status == EWorldStatus::Failed || WorldID == GetCurrentWorldID())
+	{
+		if(Status == EWorldStatus::Failed)
+			GS()->Chat(m_ClientID, "World unavailable. Please try again.");
+		return false;
+	}
 
 	// reset duties temporary data
 	auto& tempData = GetSharedData();
@@ -1167,6 +1183,8 @@ bool CPlayer::PendingChangeWorld()
 
 void CPlayer::ChangeWorld(int WorldID, std::optional<vec2> newWorldPosition)
 {
+	if(m_PendingChangeWorldID != WorldID)
+		m_PreparingWorld = false;
 	m_PendingChangeWorldID = WorldID;
 	m_PendingChangeWorldPosition = newWorldPosition;
 }

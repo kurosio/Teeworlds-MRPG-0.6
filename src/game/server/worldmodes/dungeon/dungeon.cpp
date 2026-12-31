@@ -26,6 +26,9 @@ CGameControllerDungeon::CGameControllerDungeon(class CGS* pGS, CDungeonData* pDu
 
 CGameControllerDungeon::~CGameControllerDungeon()
 {
+	m_pDungeon->UpdatePlayers(0);
+	m_pDungeon->UpdateProgress(0);
+	m_pDungeon->SetState(CDungeonData::STATE_UNINITIALIZED);
 	delete m_pEntWaitingDoor;
 }
 

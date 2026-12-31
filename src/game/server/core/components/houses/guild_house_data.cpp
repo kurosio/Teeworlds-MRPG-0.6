@@ -138,6 +138,8 @@ bool CGuildHouse::IsRentExpired() const
 
 void CGuildHouse::UpdateText(int Lifetime) const
 {
+	if(!GS()->PathFinder())
+		return;
 	// update text
 	const char* pName = IsPurchased() ? m_pGuild->GetName() : "NONE";
 	GS()->EntityManager()->Text(m_TextPosition, Lifetime, pName);

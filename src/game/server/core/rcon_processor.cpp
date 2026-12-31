@@ -152,7 +152,7 @@ void RconProcessor::ConTeleportToPos(IConsole::IResult* pResult, void* pUser)
 	const auto WorldID = pResult->GetIntegerOr(2, pServer->GetClientWorldID(ClientID));
 
 	auto* pGS = GetCommandResultGameServer(ClientID, pUser);
-	const auto* pPlayer = pGS->GetPlayer(ClientID);
+	auto* pPlayer = pGS->GetPlayer(ClientID);
 	if(!pPlayer || !pPlayer->GetCharacter())
 		return;
 
@@ -160,8 +160,7 @@ void RconProcessor::ConTeleportToPos(IConsole::IResult* pResult, void* pUser)
 	const auto NewPos = vec2(PosX, PosY);
 	if(pServer->GetClientWorldID(ClientID) != WorldID)
 	{
-		pPlayer->GetSharedData().SetSpawnPosition(NewPos);
-		pServer->ChangeWorld(ClientID, WorldID);
+		pPlayer->ChangeWorld(WorldID, NewPos);
 	}
 	else
 	{
@@ -194,8 +193,7 @@ void RconProcessor::ConTeleportToClient(IConsole::IResult* pResult, void* pUser)
 	// teleport by client
 	if(pPlayer->GetCurrentWorldID() != NewWorldID)
 	{
-		pPlayer->GetSharedData().SetSpawnPosition(NewPos);
-		pServer->ChangeWorld(ClientID, NewWorldID);
+		pPlayer->ChangeWorld(NewWorldID, NewPos);
 	}
 	else
 	{
@@ -236,8 +234,7 @@ void RconProcessor::ConTeleportClient(IConsole::IResult *pResult, void *pUser)
 	// teleport client
 	if(pActor->GetCurrentWorldID() != NewWorldID)
 	{
-		pActor->GetSharedData().SetSpawnPosition(NewPos);
-		pServer->ChangeWorld(ActorID, NewWorldID);
+		pActor->ChangeWorld(NewWorldID, NewPos);
 	}
 	else
 	{

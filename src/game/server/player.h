@@ -41,6 +41,7 @@ class CPlayer
 	int64_t m_CutsceneVoteRefreshTick {};
 	int m_CutsceneVoteYes {}, m_CutsceneVoteActive {};
 
+	bool m_PreparingWorld {};
 	std::optional<int> m_PendingChangeWorldID;
 	std::optional<vec2> m_PendingChangeWorldPosition;
 

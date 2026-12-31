@@ -13,8 +13,14 @@ execute_process(
         COMMAND git rev-list --count ${BASE_COMMIT}..HEAD
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         OUTPUT_VARIABLE PATCH_VERSION
+        RESULT_VARIABLE VERSION_RESULT
+        ERROR_QUIET
         OUTPUT_STRIP_TRAILING_WHITESPACE
 )
+
+if(NOT VERSION_RESULT EQUAL 0 OR NOT PATCH_VERSION MATCHES "^[0-9]+$")
+    set(PATCH_VERSION 0)
+endif()
 
 file(WRITE ${CMAKE_BINARY_DIR}/src/generated/generated_version.h.in
         "#pragma once\n"

@@ -14,11 +14,11 @@ class CWorldManager : public MmoComponent
 
 	~CWorldManager() override;
 
-	void InitCollectingNodes(int WorldID);
 	void OnInitWorld(int WorldID) override;
 	void OnPostInit() override;
 
 public:
+	void InitCollectingNodes(Db::CResultSet Nodes);
 	// Find a path to position by a given world ID
 	std::optional<vec2> FindPosition(int WorldID, vec2 Pos) const;
 

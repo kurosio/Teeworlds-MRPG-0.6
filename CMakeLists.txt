@@ -4,23 +4,8 @@ cmake_minimum_required(VERSION 3.16...3.19.1)
 file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/src/generated/")
 include(${CMAKE_SOURCE_DIR}/cmake/GenerateVersion.cmake)
 
-# Set project version from version.h
-file(STRINGS ${CMAKE_BINARY_DIR}/src/generated/version.h VERSION_LINE LIMIT_COUNT 1 REGEX "^#define MRPG_VERSION_STRING ")
-if(VERSION_LINE MATCHES "\"([0-9]+)\\.([0-9]+)\\.([0-9]+)\"")
-  project(mmoteeworlds VERSION ${CMAKE_MATCH_1}.${CMAKE_MATCH_2}.${CMAKE_MATCH_3})
-elseif(VERSION_LINE MATCHES "\"([0-9]+)\\.([0-9]+)\"")
-  project(mmoteeworlds VERSION ${CMAKE_MATCH_1}.${CMAKE_MATCH_2})
-else()
-  message(WARNING "Couldn't parse generated version, fallback to src/game/version.h")
-  file(STRINGS src/game/version.h VERSION_LINE LIMIT_COUNT 1 REGEX "^#define GAME_RELEASE_VERSION ")
-  if(VERSION_LINE MATCHES "\"([0-9]+)\\.([0-9]+)\\.([0-9]+)\"")
-    project(mmoteeworlds VERSION ${CMAKE_MATCH_1}.${CMAKE_MATCH_2}.${CMAKE_MATCH_3})
-  elseif(VERSION_LINE MATCHES "\"([0-9]+)\\.([0-9]+)\"")
-    project(mmoteeworlds VERSION ${CMAKE_MATCH_1}.${CMAKE_MATCH_2})
-  else()
-    message(FATAL_ERROR "Couldn't parse version from src/game/version.h")
-  endif()
-endif()
+project(mmoteeworlds VERSION "${MAJOR_VERSION}.${MINOR_VERSION}.${PATCH_VERSION}" LANGUAGES C CXX)
+enable_testing()
 
 set(ORIGINAL_CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH})
 set(ORIGINAL_CMAKE_REQUIRED_INCLUDES ${CMAKE_REQUIRED_INCLUDES})
@@ -54,7 +39,7 @@ else()
 endif()
 
 set(AUTO_DEPENDENCIES_DEFAULT ON)
-option(SERVER_COMPILE "Build the server together with the client" ON)
+option(SERVER_COMPILE "Build the MRPG server" ON)
 option(DOWNLOAD_GTEST "Download and compile GTest if not found" ${AUTO_DEPENDENCIES_DEFAULT})
 option(PREFER_BUNDLED_LIBS "Prefer bundled libraries over system libraries" ${AUTO_DEPENDENCIES_DEFAULT})
 option(DEV "Don't generate stuff necessary for packaging" OFF)
@@ -221,8 +206,8 @@ if(NOT CMAKE_CROSSCOMPILING)
 endif()
 
 ## own packages
-find_package(Python3)
-find_package(Threads)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+find_package(Threads REQUIRED)
 find_package(ZLIB)
 #find_package(Pnglite)
 #find_package(Freetype)
@@ -289,6 +274,9 @@ endif()
 
 if(SERVER_COMPILE)
   show_dependency_status("MariaDB" MARIADB TRUE)
+  if(MINGW AND MARIADB_BUNDLED AND MARIADB_LIBRARY MATCHES "[.]lib$")
+    message(WARNING "The bundled Windows Connector/C++ uses the MSVC ABI. Use Visual Studio x64 or set MARIADB_LIBRARY and MARIADB_INCLUDEDIR to a MinGW build.")
+  endif()
   show_dependency_status("OpenSSL" OPENSSL FALSE)
 endif()
 #if(CLIENT_COMPILE)
@@ -373,15 +361,6 @@ if(NOT(GTEST_FOUND) AND DOWNLOAD_GTEST)
       message(WARNING "Build step for googletest failed: ${result}")
       set(DOWNLOAD_GTEST OFF)
     else()
-      file(GLOB_RECURSE MRPG_GTEST_CMAKELISTS ${CMAKE_BINARY_DIR}/googletest-src/CMakeLists.txt)
-      foreach(file ${MRPG_GTEST_CMAKELISTS})
-        file(READ ${file} CONTENTS)
-        string(REPLACE "cmake_minimum_required(VERSION 2.6.4)" "cmake_minimum_required(VERSION 3.13...3.19.1)" CONTENTS "${CONTENTS}")
-        string(REPLACE "cmake_minimum_required(VERSION 2.6.4)" "cmake_minimum_required(VERSION 3.13...3.19.1)" CONTENTS "${CONTENTS}")
-        string(REPLACE "cmake_minimum_required(VERSION 2.8.8)" "cmake_minimum_required(VERSION 3.13...3.19.1)" CONTENTS "${CONTENTS}")
-        file(WRITE ${file} "${CONTENTS}")
-      endforeach()
-
       # Prevent overriding the parent project's compiler/linker settings on Windows
       set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 
@@ -483,24 +462,31 @@ endfunction()
 function(generate_source_now output_file script_parameter)
   execute_process(
           COMMAND ${Python3_EXECUTABLE} datasrc/compile.py ${script_parameter}
-          OUTPUT_FILE "${PROJECT_BINARY_DIR}/${output_file}"
+          OUTPUT_FILE "${PROJECT_BINARY_DIR}/${output_file}.tmp"
+          RESULT_VARIABLE generate_result
           WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
   )
+  if(NOT generate_result EQUAL 0)
+    message(FATAL_ERROR "Failed to generate ${output_file}")
+  endif()
+  configure_file("${PROJECT_BINARY_DIR}/${output_file}.tmp" "${PROJECT_BINARY_DIR}/${output_file}" COPYONLY)
 endfunction()
 
 file(MAKE_DIRECTORY "${PROJECT_BINARY_DIR}/src/generated/")
 if(GIT_FOUND)
-  execute_process(COMMAND ${GIT_EXECUTABLE} rev-parse --git-dir
+  execute_process(COMMAND ${GIT_EXECUTABLE} rev-parse --absolute-git-dir
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
     ERROR_QUIET
     OUTPUT_VARIABLE PROJECT_GIT_DIR
     OUTPUT_STRIP_TRAILING_WHITESPACE
     RESULT_VARIABLE PROJECT_GIT_DIR_ERROR
   )
   if(NOT PROJECT_GIT_DIR_ERROR)
-    set(GIT_REVISION_EXTRA_DEPS
-      ${PROJECT_GIT_DIR}/index
-      ${PROJECT_GIT_DIR}/logs/HEAD
-    )
+    foreach(file HEAD index logs/HEAD)
+      if(EXISTS "${PROJECT_GIT_DIR}/${file}")
+        list(APPEND GIT_REVISION_EXTRA_DEPS "${PROJECT_GIT_DIR}/${file}")
+      endif()
+    endforeach()
   endif()
 endif()
 add_custom_command(OUTPUT ${PROJECT_BINARY_DIR}/src/generated/git_revision.cpp
@@ -746,7 +732,7 @@ list(APPEND TARGETS_OWN engine-shared game-shared)
 
 if(SERVER_COMPILE)
   # Sources
-  file(GLOB_RECURSE ENGINE_SERVER "src/engine/server/*.cpp" "src/engine/server/*.h")
+  file(GLOB_RECURSE ENGINE_SERVER CONFIGURE_DEPENDS "src/engine/server/*.cpp" "src/engine/server/*.h")
   set(SERVER_DB_SRC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/engine/server/db/db_types.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/engine/server/db/db_types.h
@@ -782,7 +768,7 @@ if(SERVER_COMPILE)
   target_link_libraries(mmoteeworlds_db PUBLIC ${MARIADB_LIBRARIES})
   list(APPEND TARGETS_OWN mmoteeworlds_db)
 
-  file(GLOB_RECURSE GAME_SERVER "src/game/server/*.cpp" "src/game/server/*.h" "src/game/server/*.hpp")
+  file(GLOB_RECURSE GAME_SERVER CONFIGURE_DEPENDS "src/game/server/*.cpp" "src/game/server/*.h" "src/game/server/*.hpp")
   file(GLOB LOCALIZED_SERVER "src/teeother/components/*.cpp" "src/teeother/components/*.h" "src/teeother/tools/*.cpp"
      "src/teeother/tools/geolite2pp/*.cpp" "src/teeother/tools/geolite2pp/*.hpp"
      "src/teeother/tools/*.h" "src/teeother/tools/flat_hash_map/*.h")
@@ -799,7 +785,7 @@ if(SERVER_COMPILE)
   # Icon
   set(SERVER_ICON)
   if(TARGET_OS STREQUAL "windows")
-    set(SERVER_ICON "other/icons/${SERVER_EXECUTABLE}.rc")
+    set(SERVER_ICON "other/icons/mmoteeworlds_srv.rc")
   endif()
 
   # Target
@@ -937,7 +923,7 @@ add_custom_target(everything DEPENDS ${TARGETS_OWN})
 ########################################################################
 
 if(GTEST_FOUND OR DOWNLOAD_GTEST)
-  file(GLOB TESTS "src/test/*.cpp" "src/test/*.h")
+  file(GLOB TESTS CONFIGURE_DEPENDS "src/test/*.cpp" "src/test/*.h")
   # The DB tests link the same standalone implementation as the server; only
   # game-facing DB adapters are compiled into the test runner.
   set(TESTS_DB_SRC
@@ -1326,6 +1312,19 @@ macro(source_group_tree dir)
   endforeach()
 endmacro()
 source_group_tree(src)
+
+if(WIN32 AND COPY_FILES_SERVER)
+  foreach(target IN ITEMS ${TARGET_SERVER} ${TARGET_TESTRUNNER} ${TARGET_RELAY})
+    if(TARGET ${target})
+      foreach(dll IN LISTS COPY_FILES_SERVER)
+        get_filename_component(dll_path "${dll}" ABSOLUTE BASE_DIR "${PROJECT_SOURCE_DIR}")
+        add_custom_command(TARGET ${target} POST_BUILD
+          COMMAND ${CMAKE_COMMAND} -E copy_if_different "${dll_path}" "$<TARGET_FILE_DIR:${target}>"
+          VERBATIM)
+      endforeach()
+    endif()
+  endforeach()
+endif()
 
 set(TARGETS ${TARGETS_OWN} ${TARGETS_DEP})
 

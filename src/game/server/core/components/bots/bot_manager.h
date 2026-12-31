@@ -22,6 +22,7 @@ class CBotManager : public MmoComponent
 	void InitMobsBots(int WorldID);
 
 public:
+	void SpawnWorldBots(int WorldID);
 	static int GetQuestNPC(int MobID);
 	void ConAddCharacterBot(int ClientID, const char* pCharacter);
 };

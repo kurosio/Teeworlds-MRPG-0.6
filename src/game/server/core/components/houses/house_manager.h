@@ -20,6 +20,7 @@ class CHouseManager : public MmoComponent
 	};
 	std::vector<SPendingHouseLink> m_vPendingHouseLinks;
 	Db::CRequest m_HouseLoadRequest {};
+	std::shared_ptr<int> m_pLifetime = std::make_shared<int>(0);
 	int m_HouseLoadWorldID {};
 	bool m_HousesLoading {};
 	bool m_HousesLoaded {};
@@ -33,6 +34,7 @@ class CHouseManager : public MmoComponent
 
 	~CHouseManager() override
 	{
+		m_pLifetime.reset();
 		m_HouseLoadRequest.Cancel();
 		// free data
 		mystd::freeContainer(CHouse::Data());
