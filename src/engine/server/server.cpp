@@ -11,6 +11,7 @@
 #include <engine/server.h>
 #include <engine/server/async.h>
 #include <engine/storage.h>
+#include <game/version.h>
 
 #include <generated/version.h>
 

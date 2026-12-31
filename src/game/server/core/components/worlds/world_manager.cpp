@@ -3,6 +3,7 @@
 #include "world_manager.h"
 #include "world_db.h"
 
+#include <engine/shared/world_detail.h>
 #include <game/server/gamecontext.h>
 
 #include <components/achievements/achievement_data.h>

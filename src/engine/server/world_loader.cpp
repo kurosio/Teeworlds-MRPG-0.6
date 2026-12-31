@@ -1,6 +1,11 @@
 #include <base/logger.h>
 #include "world_loader.h"
 #include "map_detail.h"
+#include <game/server/core/components/worlds/world_db.h>
+#include <game/server/world_resources.h>
+
+CWorldLoader::CWorldLoader() = default;
+CWorldLoader::~CWorldLoader() = default;
 
 std::unique_ptr<CWorldResources> CWorldLoader::Prepare(int WorldID, CMapDetail* pMap, IKernel* pKernel, IStorageEngine* pStorage)
 {

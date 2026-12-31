@@ -2,6 +2,7 @@
 #include "multi_worlds.h"
 
 #include <engine/map.h>
+#include <game/server/core/components/worlds/world_db.h>
 #include <game/server/world_resources.h>
 #include <engine/server.h>
 #include <engine/storage.h>

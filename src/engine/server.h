@@ -4,11 +4,11 @@
 #define ENGINE_SERVER_H
 
 #include <engine/input_events.h>
-#include <engine/server/world_state.h>
+#include <engine/world_status.h>
 #include <memory>
 
+class CWorldDetail;
 class CWorldResources;
-#include <engine/shared/world_detail.h>
 
 // When recording a demo on the server, the ClientID -1 is used
 enum

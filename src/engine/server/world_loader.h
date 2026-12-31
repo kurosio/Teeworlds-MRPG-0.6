@@ -1,13 +1,13 @@
 #ifndef ENGINE_SERVER_WORLD_LOADER_H
 #define ENGINE_SERVER_WORLD_LOADER_H
 
-#include <game/server/world_resources.h>
 #include "db/db_async.h"
 #include <future>
 #include <memory>
 #include <optional>
 
 class CMapDetail;
+class CWorldResources;
 class IKernel;
 class IStorageEngine;
 
@@ -20,6 +20,9 @@ class CWorldLoader
 	std::shared_ptr<std::optional<Db::CResultSet>> m_pNodes;
 
 public:
+	CWorldLoader();
+	~CWorldLoader();
+
 	struct CResult
 	{
 		int m_WorldID;

@@ -1,12 +1,7 @@
 #ifndef ENGINE_SERVER_WORLD_STATE_H
 #define ENGINE_SERVER_WORLD_STATE_H
 
-enum class EWorldStatus
-{
-	Preparing,
-	Ready,
-	Failed
-};
+#include <engine/world_status.h>
 
 class CWorldState
 {

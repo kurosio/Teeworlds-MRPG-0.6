@@ -3,7 +3,7 @@
 
 #include <game/collision.h>
 #include <memory>
-#include "core/components/worlds/world_db.h"
+#include <engine/server/db/db_result.h>
 
 class CPathFinder;
 

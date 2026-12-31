@@ -1,5 +1,6 @@
 #include "dungeon_data.h"
 
+#include <engine/shared/world_detail.h>
 #include <game/server/gamecontext.h>
 
 CGS* CDungeonData::GS() const

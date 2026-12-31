@@ -1,5 +1,5 @@
 #include "map_detail.h"
-#include "multi_worlds.h"
+#include "world.h"
 
 #include <engine/map.h>
 #include <engine/shared/http.h>

@@ -8,6 +8,7 @@
 #include <fstream>
 #include <base/logger.h>
 #include <engine/server/server.h>
+#include <engine/shared/world_detail.h>
 #include <engine/map.h>
 #include <game/mapitems.h>
 #include <game/server/core/components/crafting/craft_data.h>

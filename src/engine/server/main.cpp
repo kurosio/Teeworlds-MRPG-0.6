@@ -8,6 +8,7 @@
 #include <engine/engine.h>
 #include <engine/server.h>
 #include <engine/storage.h>
+#include <game/version.h>
 
 #include <engine/server/db/db_startup.h>
 #include <engine/server/server.h>

@@ -2,6 +2,7 @@
 #include "duties_db.h"
 
 #include <engine/storage.h>
+#include <engine/shared/world_detail.h>
 #include <game/server/gamecontext.h>
 #include <game/server/core/components/accounts/account_manager.h>
 #include <game/server/worldmodes/dungeon/dungeon.h>

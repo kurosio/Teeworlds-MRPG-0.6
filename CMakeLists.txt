@@ -140,19 +140,10 @@ endif()
 # COMMON FUNCTIONS
 ########################################################################
 
-function(set_glob VAR GLOBBING EXTS DIRECTORY) # ...
-  set(GLOBS)
-  foreach(ext ${EXTS})
-    list(APPEND GLOBS "${DIRECTORY}/*.${ext}")
-  endforeach()
-  file(${GLOBBING} GLOB_RESULT ${GLOBS})
-  list(SORT GLOB_RESULT)
-  set(${VAR} ${GLOB_RESULT} PARENT_SCOPE)
-endfunction()
-
-function(set_src VAR GLOBBING DIRECTORY) # ...
-  set_glob(${VAR} ${GLOBBING} "c;cpp;h" ${DIRECTORY} ${ARGN})
-  set(${VAR} ${${VAR}} PARENT_SCOPE)
+function(set_src VAR GLOBBING DIRECTORY)
+  file(${GLOBBING} sources CONFIGURE_DEPENDS
+    "${DIRECTORY}/*.c" "${DIRECTORY}/*.cpp" "${DIRECTORY}/*.h")
+  set(${VAR} ${sources} PARENT_SCOPE)
 endfunction()
 
 ########################################################################
@@ -409,8 +400,8 @@ endif()
 # DEPENDENCY COMPILATION
 ########################################################################
 
-set_src(DEP_JSON_SRC GLOB src/engine/external/json-parser json.c json.h)
-set_src(DEP_MD5_SRC GLOB src/engine/external/md5 md5.c md5.h)
+set_src(DEP_JSON_SRC GLOB src/engine/external/json-parser)
+set_src(DEP_MD5_SRC GLOB src/engine/external/md5)
 
 add_library(json EXCLUDE_FROM_ALL OBJECT ${DEP_JSON_SRC})
 add_library(md5 EXCLUDE_FROM_ALL OBJECT ${DEP_MD5_SRC})
@@ -456,195 +447,21 @@ file(COPY #${COPY_FILES_CLIENT}
 # CODE GENERATION
 ########################################################################
 
-function(chash output_file)
-  add_custom_command(OUTPUT ${output_file}
-    COMMAND ${Python3_EXECUTABLE} scripts/cmd5.py ${ARGN}
-      > "${PROJECT_BINARY_DIR}/${output_file}"
-    DEPENDS scripts/cmd5.py ${ARGN}
-    WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
-  )
-endfunction()
-
-function(generate_source output_file script_parameter)
-  set(extra_depends ${ARGN})
-  add_custom_command(OUTPUT ${output_file}
-    COMMAND ${Python3_EXECUTABLE} datasrc/compile.py ${script_parameter}
-            > "${PROJECT_BINARY_DIR}/${output_file}"
-    DEPENDS
-      datasrc/compile.py
-      datasrc/content.py
-      datasrc/datatypes.py
-      datasrc/network.py
-      ${extra_depends}
-    WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
-  )
-endfunction()
-
-function(generate_source_now output_file script_parameter)
-  execute_process(
-          COMMAND ${Python3_EXECUTABLE} datasrc/compile.py ${script_parameter}
-          OUTPUT_FILE "${PROJECT_BINARY_DIR}/${output_file}"
-          WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
-  )
-endfunction()
-
-file(MAKE_DIRECTORY "${PROJECT_BINARY_DIR}/src/generated/")
-if(GIT_FOUND)
-  execute_process(COMMAND ${GIT_EXECUTABLE} rev-parse --git-dir
-    ERROR_QUIET
-    OUTPUT_VARIABLE PROJECT_GIT_DIR
-    OUTPUT_STRIP_TRAILING_WHITESPACE
-    RESULT_VARIABLE PROJECT_GIT_DIR_ERROR
-  )
-  if(NOT PROJECT_GIT_DIR_ERROR)
-    set(GIT_REVISION_EXTRA_DEPS
-      ${PROJECT_GIT_DIR}/index
-      ${PROJECT_GIT_DIR}/logs/HEAD
-    )
-  endif()
-endif()
-add_custom_command(OUTPUT ${PROJECT_BINARY_DIR}/src/generated/git_revision.cpp
-  COMMAND ${Python3_EXECUTABLE}
-    scripts/git_revision.py
-    > ${PROJECT_BINARY_DIR}/src/generated/git_revision.cpp
-  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
-  DEPENDS
-    ${GIT_REVISION_EXTRA_DEPS}
-    scripts/git_revision.py
-)
-chash("src/generated/nethash.cpp"
-  "src/engine/shared/protocol.h"
-  "src/game/tuning.h"
-  "src/game/gamecore.cpp"
-  "${PROJECT_BINARY_DIR}/src/generated/protocol.h"
-)
-
-file(GLOB_RECURSE SOUND_FILES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/server_data/sounds/*.opus")
-set(SOUND_MANIFEST "${PROJECT_SOURCE_DIR}/server_data/sounds/sound.manifest")
-
-#generate_source("src/generated/client_data.cpp" "client_content_source")
-#generate_source("src/generated/client_data.h" "client_content_header")
-generate_source("src/generated/data_types.h" "content_types_header")
-generate_source("src/generated/protocol.cpp" "network_source")
-generate_source("src/generated/protocol.h" "network_header")
-generate_source("src/generated/server_data.cpp" "server_content_source")
-generate_source("src/generated/server_data.h" "server_content_header" ${SOUND_MANIFEST} ${SOUND_FILES} datasrc/sound_manifest.py)
-
-generate_source_now("src/generated/protocol.h" "network_header") # Precompiled header dependency
+include(cmake/GenerateSources.cmake)
 
 ########################################################################
 # SHARED
 ########################################################################
 
 # Sources
-set_src(BASE GLOB_RECURSE src/base
-  another/kurhelper.h
-  color.h
-  detect.h
-  hash.c
-  hash.h
-  hash_bundled.c
-  hash_ctxt.h
-  hash_libtomcrypt.c
-  hash_openssl.c
-  math.h
-  system.c
-  system.h
-  tl/algorithm.h
-  tl/allocator.h
-  tl/array.h
-  tl/base.h
-  tl/range.h
-  tl/sorted_array.h
-  tl/string.h
-  tl/threading.h
-  threadpool.h
-  vmath.h
-)
-set_src(ENGINE_INTERFACE GLOB src/engine
-  #client.h
-  config.h
-  console.h
-  contacts.h
-  demo.h
-  discord.h
-  editor.h
-  engine.h
-  graphics.h
-  input.h
-  kernel.h
-  keys.h
-  map.h
-  masterserver.h
-  message.h
-  serverbrowser.h
-  sound.h
-  storage.h
-  textrender.h
-  updater.h
-)
-set_src(ENGINE_SHARED GLOB src/engine/shared
-  compression.cpp
-  compression.h
-  config.cpp
-  config.h
-  config_variables.h
-  connection_flood_protection.cpp
-  connection_flood_protection.h
-  console.cpp
-  console.h
-  datafile.cpp
-  datafile.h
-  demo.cpp
-  demo.h
-  econ.cpp
-  econ.h
-  engine.cpp
-  filecollection.cpp
-  filecollection.h
-  huffman.cpp
-  huffman.h
-  jobs.cpp
-  jobs.h
-  jsonwriter.cpp
-  jsonwriter.h
-  kernel.cpp
-  linereader.cpp
-  linereader.h
-  map.cpp
-  mapchecker.cpp
-  mapchecker.h
-  masterserver.cpp
-  memheap.cpp
-  memheap.h
-  message.h
-  netban.cpp
-  netban.h
-  network.cpp
-  network.h
-  network_client.cpp
-  network_conn.cpp
-  network_console.cpp
-  network_console_conn.cpp
-  network_server.cpp
-  network_token.cpp
-  packer.cpp
-  packer.h
-  protocol.h
-  ringbuffer.cpp
-  ringbuffer.h
-  snapshot.cpp
-  snapshot.h
-  storage.cpp
-)
-set(ENGINE_GENERATED_SHARED src/generated/nethash.cpp src/generated/protocol.cpp src/generated/protocol.h)
-file(GLOB GAME_SHARED "src/game/*.cpp" "src/game/*.h")
+set_src(BASE GLOB_RECURSE src/base)
+set_src(ENGINE_INTERFACE GLOB src/engine)
+set_src(ENGINE_SHARED GLOB src/engine/shared)
+set(ENGINE_GENERATED_SHARED src/generated/nethash.cpp src/generated/protocol.cpp)
+file(GLOB GAME_SHARED CONFIGURE_DEPENDS "src/game/*.cpp" "src/game/*.h")
 
 set(GAME_GENERATED_SHARED
-  src/generated/data_types.h
   src/generated/git_revision.cpp
-  src/generated/nethash.cpp
-  src/generated/protocol.h
   src/generated/version.h
 )
 
@@ -659,6 +476,20 @@ add_library(game-shared EXCLUDE_FROM_ALL OBJECT ${GAME_SHARED} ${GAME_GENERATED_
 target_precompile_headers(engine-shared PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/src/teeother/stdafx_shared.h>")
 target_precompile_headers(game-shared REUSE_FROM engine-shared)
 list(APPEND TARGETS_OWN engine-shared game-shared)
+
+# The JSON helpers are shared by the relay and by the game server
+# (src/engine/server/server_sync.cpp), hence the separate source list.
+set(RELAY_SHARED_SRC
+  src/relay/relay_json.cpp
+  src/relay/relay_json.h
+  src/relay/relay_stream.cpp
+  src/relay/relay_stream.h
+  src/relay/relay_protocol.h
+)
+add_library(relay-shared EXCLUDE_FROM_ALL OBJECT ${RELAY_SHARED_SRC})
+target_precompile_headers(relay-shared REUSE_FROM engine-shared)
+list(APPEND TARGETS_OWN relay-shared)
+
 
 ########################################################################
 # CLIENT
@@ -746,7 +577,7 @@ list(APPEND TARGETS_OWN engine-shared game-shared)
 
 if(SERVER_COMPILE)
   # Sources
-  file(GLOB_RECURSE ENGINE_SERVER "src/engine/server/*.cpp" "src/engine/server/*.h")
+  file(GLOB_RECURSE ENGINE_SERVER CONFIGURE_DEPENDS "src/engine/server/*.cpp" "src/engine/server/*.h")
   set(SERVER_DB_SRC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/engine/server/db/db_types.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/engine/server/db/db_types.h
@@ -782,14 +613,26 @@ if(SERVER_COMPILE)
   target_link_libraries(mmoteeworlds_db PUBLIC ${MARIADB_LIBRARIES})
   list(APPEND TARGETS_OWN mmoteeworlds_db)
 
-  file(GLOB_RECURSE GAME_SERVER "src/game/server/*.cpp" "src/game/server/*.h" "src/game/server/*.hpp")
-  file(GLOB LOCALIZED_SERVER "src/teeother/components/*.cpp" "src/teeother/components/*.h" "src/teeother/tools/*.cpp"
+  file(GLOB_RECURSE GAME_SERVER CONFIGURE_DEPENDS "src/game/server/*.cpp" "src/game/server/*.h" "src/game/server/*.hpp")
+  file(GLOB LOCALIZED_SERVER CONFIGURE_DEPENDS "src/teeother/components/*.cpp" "src/teeother/components/*.h" "src/teeother/tools/*.cpp"
      "src/teeother/tools/geolite2pp/*.cpp" "src/teeother/tools/geolite2pp/*.hpp"
      "src/teeother/tools/*.h" "src/teeother/tools/flat_hash_map/*.h")
-  set(GAME_GENERATED_SERVER src/generated/server_data.cpp src/generated/server_data.h)
-  # The JSON helpers of the synchronization are shared with the relay.
-  set(SERVER_SRC ${ENGINE_SERVER} ${GAME_SERVER} ${GAME_GENERATED_SERVER} ${LOCALIZED_SERVER}
-    src/relay/relay_json.cpp src/relay/relay_stream.cpp)
+  # Database queries do not depend on gameplay classes.
+  set(GAME_QUERIES ${GAME_SERVER})
+  list(FILTER GAME_QUERIES INCLUDE REGEX "_db[.]cpp$")
+  list(REMOVE_ITEM GAME_SERVER ${GAME_QUERIES})
+
+  set(SERVER_PCH
+    "${PROJECT_SOURCE_DIR}/src/teeother/stdafx_shared.h"
+    "${PROJECT_SOURCE_DIR}/src/teeother/stdafx_server.h"
+  )
+  add_library(game-server OBJECT ${GAME_SERVER})
+  add_dependencies(game-server generated-server-data)
+  target_precompile_headers(game-server PRIVATE ${SERVER_PCH} "${PROJECT_SOURCE_DIR}/src/game/server/gamecontext.h")
+  list(APPEND TARGETS_OWN game-server)
+
+  set(SERVER_SRC ${ENGINE_SERVER} ${GAME_QUERIES} ${LOCALIZED_SERVER}
+    src/generated/server_data.cpp $<TARGET_OBJECTS:relay-shared>)
 
   set(SERVER_INCLUDES_DIRS
     ${LIBMAXMINDDB_INCLUDE_DIR}
@@ -806,13 +649,15 @@ if(SERVER_COMPILE)
   set(TARGET_SERVER ${SERVER_EXECUTABLE})
   add_executable(${TARGET_SERVER}
     ${SERVER_SRC}
+    $<TARGET_OBJECTS:game-server>
     ${SERVER_ICON}
     ${DEPS_SERVER}
     $<TARGET_OBJECTS:engine-shared>
     $<TARGET_OBJECTS:game-shared>
     $<TARGET_OBJECTS:libmaxminddb>
   )
-  target_precompile_headers(${TARGET_SERVER} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/src/teeother/stdafx_shared.h>" "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/src/teeother/stdafx_server.h>")
+  add_dependencies(${TARGET_SERVER} generated-server-data)
+  target_precompile_headers(${TARGET_SERVER} PRIVATE ${SERVER_PCH})
   target_include_directories(${TARGET_SERVER} PRIVATE ${SERVER_INCLUDES_DIRS})
   target_link_libraries(${TARGET_SERVER} ${LIBS} mmoteeworlds_db)
 
@@ -841,26 +686,17 @@ endif()
 # `--target mmoteeworlds_relay`.
 set(RELAY_EXECUTABLE mmoteeworlds_relay CACHE STRING "Name of the built relay executable")
 
-# The JSON helpers are shared by the relay and by the game server
-# (src/engine/server/server_sync.cpp), hence the separate source list.
-set(RELAY_SHARED_SRC
-  src/relay/relay_json.cpp
-  src/relay/relay_json.h
-  src/relay/relay_stream.cpp
-  src/relay/relay_stream.h
-  src/relay/relay_protocol.h
-)
-set_src(RELAY_SRC GLOB src/relay relay.cpp relay.h main.cpp)
-list(APPEND RELAY_SRC ${RELAY_SHARED_SRC})
+set(RELAY_SRC src/relay/main.cpp src/relay/relay.cpp src/relay/relay.h)
 
 set(TARGET_RELAY ${RELAY_EXECUTABLE})
 add_executable(${TARGET_RELAY} EXCLUDE_FROM_ALL
   ${RELAY_SRC}
+  $<TARGET_OBJECTS:relay-shared>
   ${DEPS}
   $<TARGET_OBJECTS:engine-shared>
   $<TARGET_OBJECTS:game-shared>
 )
-target_precompile_headers(${TARGET_RELAY} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/src/teeother/stdafx_shared.h>")
+target_precompile_headers(${TARGET_RELAY} REUSE_FROM engine-shared)
 target_link_libraries(${TARGET_RELAY} ${LIBS})
 
 list(APPEND TARGETS_OWN ${TARGET_RELAY})
@@ -873,7 +709,7 @@ set(TARGET_SYNC_TEST test_server_sync)
 add_executable(${TARGET_SYNC_TEST} EXCLUDE_FROM_ALL
   src/relay/tests/sync_test_client.cpp
   src/engine/server/server_sync.cpp
-  ${RELAY_SHARED_SRC}
+  $<TARGET_OBJECTS:relay-shared>
   ${DEPS}
   $<TARGET_OBJECTS:engine-shared>
   $<TARGET_OBJECTS:game-shared>
@@ -937,7 +773,8 @@ add_custom_target(everything DEPENDS ${TARGETS_OWN})
 ########################################################################
 
 if(GTEST_FOUND OR DOWNLOAD_GTEST)
-  file(GLOB TESTS "src/test/*.cpp" "src/test/*.h")
+  enable_testing()
+  file(GLOB TESTS CONFIGURE_DEPENDS "src/test/*.cpp" "src/test/*.h")
   # The DB tests link the same standalone implementation as the server; only
   # game-facing DB adapters are compiled into the test runner.
   set(TESTS_DB_SRC
@@ -1287,8 +1124,10 @@ foreach(target json md5 zlib libmaxminddb)
 endforeach()
 set_target_folder_if_exists(engine-shared "Libraries")
 set_target_folder_if_exists(game-shared "Libraries")
+set_target_folder_if_exists(relay-shared "Libraries")
 set_target_folder_if_exists(mmoteeworlds_db "Server/Database")
 if(TARGET_SERVER)
+  set_target_folder_if_exists(game-server "Server")
   set_target_folder_if_exists(${TARGET_SERVER} "Server")
 endif()
 if(TARGET_RELAY)
@@ -1312,19 +1151,8 @@ endforeach()
 # COMPILER-SPECIFICS
 ########################################################################
 
-# In the future (CMake 3.8.0+), use source_group(TREE ...)
-macro(source_group_tree dir)
-  file(GLOB ents RELATIVE ${PROJECT_SOURCE_DIR}/${dir} ${PROJECT_SOURCE_DIR}/${dir}/*)
-  foreach(ent ${ents})
-    if(IS_DIRECTORY ${PROJECT_SOURCE_DIR}/${dir}/${ent})
-      source_group_tree(${dir}/${ent})
-    else()
-      string(REPLACE "/" "\\" group ${dir})
-      source_group(${group} FILES ${PROJECT_SOURCE_DIR}/${dir}/${ent})
-    endif()
-  endforeach()
-endmacro()
-source_group_tree(src)
+file(GLOB_RECURSE ide_sources "${PROJECT_SOURCE_DIR}/src/*")
+source_group(TREE "${PROJECT_SOURCE_DIR}" FILES ${ide_sources})
 
 set(TARGETS ${TARGETS_OWN} ${TARGETS_DEP})
 
@@ -1390,6 +1218,7 @@ foreach(target ${TARGETS_OWN})
   target_compile_definitions(${target} PRIVATE $<$<CONFIG:Debug>:CONF_DEBUG>)
 
   if(NOT target STREQUAL "mmoteeworlds_db")
+    add_dependencies(${target} generated-protocol)
     target_include_directories(${target} PRIVATE src src/game/server/core ${ZLIB_INCLUDE_DIRS} ${CURL_INCLUDE_DIRS})
     if(OPENSSL_FOUND)
       target_compile_definitions(${target} PRIVATE CONF_OPENSSL)
