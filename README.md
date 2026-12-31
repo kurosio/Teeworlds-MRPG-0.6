@@ -74,6 +74,20 @@ For optional cross-server event synchronization, build and configure `mmoteeworl
 
 The web utilities — Editor Studio (the scenario, quest, item, mob and other web editors), the AI/MCP API, the Docker tooling (`tools.sh`), the Discord bridge and the translation editor — live in the separate [Teeworlds-MRPG-0.6-Web](https://github.com/kurosio/Teeworlds-MRPG-0.6-Web) repository. They are an important part of the game: scenario authors and administrators use them to create content and to run the server's supporting services. They are developed and deployed independently of the game server.
 
+## Deploy build memory
+
+On Linux, `deploy.sh` limits parallel jobs by CPU count, available RAM and
+cgroup v2 memory headroom. It reserves 1 GiB and estimates 2 GiB per compiler,
+with a minimum of one job. If GCC reports a killed `cc1plus` during an automatic
+parallel build, the script retries the same target once with one job. Other
+errors and explicit `BUILD_JOBS` settings do not trigger this retry.
+
+To resume a Debug build at minimum parallelism, run
+`BUILD_JOBS=1 ./deploy.sh build debug`. Keep the existing build directory.
+Check `journalctl -k` for OOM kills and `free -h` for available memory and swap.
+If you launch a separate copy of the script outside the checkout, update that
+copy as well, preserving any local customizations.
+
 ## License and history
 
 This project is distributed under the terms in [license.txt](license.txt). The code is derived from Teeworlds; see the license file for the applicable copyright and license notices.

@@ -36,8 +36,42 @@ if [[ -z "$PROJECT_DIR" ]]; then
     fi
 fi
 BUILD_DIR="${BUILD_DIR:-$PROJECT_DIR/build}"
-# Use every available logical CPU by default; BUILD_JOBS can override this.
-BUILD_JOBS="${BUILD_JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}"
+default_build_jobs() {
+    local cpus="$1" proc="${2:-/proc}" root="${3:-/sys/fs/cgroup}"
+    local available group dir limit used remaining jobs
+    available="$(awk '/^MemAvailable:/ {print $2; exit}' "$proc/meminfo" 2>/dev/null || true)"
+    if [[ ! "$available" =~ ^[0-9]+$ ]]; then
+        echo 1
+        return
+    fi
+
+    # A parent slice can impose a tighter limit than the current cgroup.
+    group="$(sed -n 's/^0:://p' "$proc/self/cgroup" 2>/dev/null || true)"
+    if [[ "$group" == /* && "$group" != *..* ]]; then
+        dir="$root${group%/}"
+        while true; do
+            if read -r limit 2>/dev/null < "$dir/memory.max" && [[ "$limit" =~ ^[0-9]+$ ]] &&
+               read -r used 2>/dev/null < "$dir/memory.current" && [[ "$used" =~ ^[0-9]+$ ]]; then
+                remaining=$(( (limit - used) / 1024 ))
+                if (( remaining < available )); then available=$remaining; fi
+            fi
+            [[ "$dir" == "$root" ]] && break
+            dir="${dir%/*}"
+        done
+    fi
+
+    # Reserve 1 GiB for other processes and budget 2 GiB per C++ compiler.
+    jobs=$(( (available - 1048576) / 2097152 ))
+    if (( jobs > cpus )); then jobs=$cpus; fi
+    if (( jobs < 1 )); then jobs=1; fi
+    echo "$jobs"
+}
+
+BUILD_JOBS_AUTO=0
+if [[ -z "${BUILD_JOBS:-}" ]]; then
+    BUILD_JOBS_AUTO=1
+    BUILD_JOBS="$(default_build_jobs "$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)")"
+fi
 
 EXECUTABLE_NAME="${EXECUTABLE_NAME:-mmoteeworlds_srv}"
 TESTRUNNER_NAME="${TESTRUNNER_NAME:-testrunner}"
@@ -747,6 +781,29 @@ run_logged_cmake() {
     { printf '\n=== %s ===\n' "$(date '+%F %T %Z')"; cmake "$@"; } 2>&1 | tee -a "$logfile"
 }
 
+run_cmake_build() {
+    local logfile="$BUILD_DIR/deploy_build.log" offset=0 rc
+    if [[ -f "$logfile" ]]; then offset="$(stat -c %s "$logfile")"; fi
+    log "CMake parallel jobs: $BUILD_JOBS"
+    if run_logged_cmake --build . "$@" --parallel "$BUILD_JOBS"; then
+        return 0
+    else
+        rc=$?
+    fi
+
+    # Only inspect this invocation. The log also contains previous builds.
+    if tail -c "+$((offset + 1))" "$logfile" | grep -F 'Killed signal terminated program cc1plus' >/dev/null; then
+        warn "cc1plus was killed. Check kernel OOM logs, free -h and cgroup memory limits."
+        if [[ "$BUILD_JOBS_AUTO" == 1 && "$BUILD_JOBS" != 1 ]]; then
+            warn "Retrying the incremental build once with BUILD_JOBS=1."
+            BUILD_JOBS=1
+            run_logged_cmake --build . "$@" --parallel 1
+            return $?
+        fi
+    fi
+    return "$rc"
+}
+
 configure_build() {
     local build_mode="$1"
 
@@ -795,7 +852,7 @@ build_project() {
     rm -f "$EXECUTABLE_IN_BUILD_DIR" "$TESTRUNNER_IN_BUILD_DIR" || true
 
     log "Building server..."
-	run_logged_cmake --build . --config "$build_type" --parallel "$BUILD_JOBS"
+    run_cmake_build --config "$build_type"
     log "Server build completed successfully."
 }
 
@@ -809,7 +866,7 @@ build_relay() {
     rm -f "$RELAY_IN_BUILD_DIR" || true
 
     log "Building relay ($RELAY_EXECUTABLE_NAME)..."
-    run_logged_cmake --build . --config "$build_type" --target "$RELAY_EXECUTABLE_NAME" --parallel "$BUILD_JOBS"
+    run_cmake_build --config "$build_type" --target "$RELAY_EXECUTABLE_NAME"
     log "Relay build completed successfully."
 }
 
