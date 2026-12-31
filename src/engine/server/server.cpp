@@ -391,7 +391,7 @@ void CServer::CClient::Reset()
 	m_PreJoinLastLogTime = 0;
 }
 
-CServer::CServer()
+CServer::CServer() : m_pInputKeys(nullptr), m_pLocalization(nullptr)
 {
 	m_TickSpeed = SERVER_TICK_SPEED;
 	m_CurrentGameTick = MIN_TICK;
@@ -420,10 +420,11 @@ CServer::CServer()
 
 CServer::~CServer()
 {
-	delete m_pLocalization;
 	delete m_pServerBan;
 	delete m_pRegister;
 	delete m_pMultiWorlds;
+	delete m_pInputKeys;
+	delete m_pLocalization;
 	m_vBaseAccounts.clear();
 }
 
@@ -2783,7 +2784,8 @@ int CServer::Run(ILogger* pLogger, bool (*pInterrupted)())
 					m_ServerInfoFirstRequest = 0;
 					SetOffsetGameTime(0);
 
-					// Reset localization
+					// Localization workers hold references to languages and world data.
+					Async::Drain();
 					if(!m_pLocalization->Reload())
 					{
 						log_error("server", "localization for heavy reload could not be updated.");
@@ -2901,14 +2903,10 @@ int CServer::Run(ILogger* pLogger, bool (*pInterrupted)())
 			Kick(i, "Server shutdown");
 	}
 
-	delete m_pInputKeys;
-	m_pInputKeys = nullptr;
-	delete m_pLocalization;
-	m_pLocalization = nullptr;
 	m_Econ.Shutdown();
 	m_NetServer.Close();
 	m_pRegister->OnShutdown();
-	CGeoIP::free();
+	CGeoIP::close();
 	return 0;
 }
 

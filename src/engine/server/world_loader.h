@@ -3,11 +3,10 @@
 
 #include <game/server/world_resources.h>
 #include "db/db_async.h"
-#include <optional>
 #include <future>
 #include <memory>
+#include <optional>
 
-class CWorldResources;
 class CMapDetail;
 class IKernel;
 class IStorageEngine;
@@ -15,16 +14,22 @@ class IStorageEngine;
 class CWorldLoader
 {
 	std::future<std::unique_ptr<CWorldResources>> m_Job;
+	std::unique_ptr<CWorldResources> m_pPrepared;
 	int m_WorldID = -1;
 	Db::CRequest m_Query;
 	std::shared_ptr<std::optional<Db::CResultSet>> m_pNodes;
 
 public:
+	struct CResult
+	{
+		int m_WorldID;
+		std::unique_ptr<CWorldResources> m_pResources;
+	};
+
 	int WorldID() const { return m_WorldID; }
-	bool Finished() const;
+	std::optional<CResult> TryFinish(bool Requested);
 	void Cancel();
 	bool Start(int WorldID, CMapDetail* pMap, IKernel* pKernel, IStorageEngine* pStorage);
-	std::unique_ptr<CWorldResources> Take();
 	static std::unique_ptr<CWorldResources> Prepare(int WorldID, CMapDetail* pMap, IKernel* pKernel, IStorageEngine* pStorage);
 };
 

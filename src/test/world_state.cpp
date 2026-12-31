@@ -2,19 +2,25 @@
 #include <engine/server/world_state.h>
 #include <gtest/gtest.h>
 
+namespace
+{
+	using EAction = CWorldState::EAction;
+}
+
 TEST(WorldState, SharedRequestAndLastDeparture)
 {
 	CWorldState State;
 	EXPECT_EQ(State.Request(), EWorldStatus::Preparing);
 	EXPECT_EQ(State.Request(), EWorldStatus::Preparing);
-	EXPECT_FALSE(State.EndTick(false, false));
+	EXPECT_EQ(State.EndTick(false, false), EAction::Prepare);
 	State.Complete(true);
 	EXPECT_EQ(State.Request(), EWorldStatus::Ready);
-	EXPECT_FALSE(State.EndTick(false, false));
-	EXPECT_FALSE(State.EndTick(false, true));
-	EXPECT_TRUE(State.EndTick(false, false));
+	EXPECT_EQ(State.EndTick(false, false), EAction::None);
+	EXPECT_EQ(State.EndTick(false, true), EAction::None);
+	EXPECT_TRUE(State.Active());
+	EXPECT_EQ(State.EndTick(false, false), EAction::Release);
 	EXPECT_FALSE(State.Active());
-	EXPECT_FALSE(State.EndTick(false, false));
+	EXPECT_EQ(State.EndTick(false, false), EAction::None);
 	EXPECT_EQ(State.Request(), EWorldStatus::Preparing);
 }
 
@@ -24,26 +30,39 @@ TEST(WorldState, FailedBatchCanRetry)
 	State.Complete(false);
 	EXPECT_EQ(State.Request(), EWorldStatus::Failed);
 	EXPECT_EQ(State.Request(), EWorldStatus::Failed);
-	EXPECT_FALSE(State.Requested());
-	EXPECT_FALSE(State.EndTick(false, false));
+	EXPECT_EQ(State.EndTick(false, false), EAction::None);
 	EXPECT_EQ(State.Request(), EWorldStatus::Preparing);
+	EXPECT_EQ(State.EndTick(false, false), EAction::Prepare);
+	State.Complete(true);
+	EXPECT_EQ(State.Request(), EWorldStatus::Ready);
 }
 
 TEST(WorldState, AbandonedRequestExpires)
 {
 	CWorldState State;
 	State.Request();
-	EXPECT_TRUE(State.Requested());
-	State.EndTick(false, false);
-	EXPECT_FALSE(State.Requested());
+	EXPECT_EQ(State.EndTick(false, false), EAction::Prepare);
+	EXPECT_EQ(State.EndTick(false, false), EAction::None);
 	EXPECT_FALSE(State.Active());
+}
+
+TEST(WorldState, OneRemainingWaiterKeepsPreparationAlive)
+{
+	CWorldState State;
+	State.Request();
+	State.Request();
+	EXPECT_EQ(State.EndTick(false, true), EAction::Prepare);
+	EXPECT_EQ(State.Request(), EWorldStatus::Preparing);
+	EXPECT_EQ(State.EndTick(false, false), EAction::Prepare);
+	State.Complete(true);
+	EXPECT_EQ(State.Request(), EWorldStatus::Ready);
 }
 
 TEST(WorldState, PermanentWorldStaysActive)
 {
 	CWorldState State;
 	State.Complete(true);
-	EXPECT_FALSE(State.EndTick(true, false));
+	EXPECT_EQ(State.EndTick(true, false), EAction::None);
 	EXPECT_TRUE(State.Active());
 }
 

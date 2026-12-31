@@ -36,7 +36,6 @@ class CGS : public IGameServer
 	class CCommandProcessor* m_pCommandProcessor;
 	class CMmoController* m_pMmoController;
 	class CEntityManager* m_pEntityManager;
-	class CPathFinder* m_pPathFinder;
 	class CScenarioPlayerManager* m_pScenarioPlayerManager;
 	class CScenarioGroupManager* m_pScenarioGroupManager;
 	class CScenarioWorldManager* m_pScenarioWorldManager;
@@ -58,7 +57,7 @@ public:
 	IStorageEngine* Storage() const { return m_pStorage; }
 	CCommandProcessor* CommandProcessor() const { return m_pCommandProcessor; }
 	CEntityManager* EntityManager() const { return m_pEntityManager; }
-	CPathFinder* PathFinder() const { return m_pPathFinder; }
+	class CPathFinder* PathFinder() const;
 	CCollision* Collision();
 	CTuningParams *Tuning() { return &m_Tuning; }
 	CScenarioGroupManager* ScenarioGroupManager() const { return m_pScenarioGroupManager; }

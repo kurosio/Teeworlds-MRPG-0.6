@@ -65,22 +65,33 @@ void CMultiWorlds::Clear()
 	}
 
 	m_Count = 0;
+	m_NextWorldID = 0;
 }
 
 bool CMultiWorlds::Activate(int ID, std::unique_ptr<CWorldResources> pResources)
 {
 	auto* pWorld = GetWorld(ID);
-	if(!pResources)
+	if(pResources)
 	{
-		log_error("world", "Could not load %s", pWorld->GetPath());
-		pWorld->MapDetail()->Unload();
-		pWorld->m_State.Complete(false);
-		return false;
+		pWorld->MapDetail()->SetDownloadUrl(g_Config.m_SvMapsBaseUrl);
+		try
+		{
+			pWorld->GameServer()->ActivateWorld(std::move(pResources));
+			pWorld->m_State.Complete(true);
+			return true;
+		}
+		catch(const std::exception& Error)
+		{
+			log_error("world", "Activating world %d: %s", ID, Error.what());
+			pWorld->GameServer()->DeactivateWorld();
+		}
 	}
-	pWorld->MapDetail()->SetDownloadUrl(g_Config.m_SvMapsBaseUrl);
-	pWorld->GameServer()->ActivateWorld(std::move(pResources));
-	pWorld->m_State.Complete(true);
-	return true;
+	else
+		log_error("world", "Could not prepare world %d (%s)", ID, pWorld->GetPath());
+
+	pWorld->MapDetail()->Unload();
+	pWorld->m_State.Complete(false);
+	return false;
 }
 
 bool CMultiWorlds::LoadNow(int ID, IKernel* pKernel, IStorageEngine* pStorage)
@@ -97,36 +108,54 @@ bool CMultiWorlds::LoadNow(int ID, IKernel* pKernel, IStorageEngine* pStorage)
 	return Activate(ID, std::move(pResources));
 }
 
+void CMultiWorlds::FinishLoading(bool Requested)
+{
+	auto Result = m_Loader.TryFinish(Requested);
+	if(!Result)
+		return;
+
+	if(Requested)
+		Activate(Result->m_WorldID, std::move(Result->m_pResources));
+	else
+		GetWorld(Result->m_WorldID)->MapDetail()->Unload();
+}
+
 void CMultiWorlds::Update(IKernel* pKernel, IStorageEngine* pStorage, const std::bitset<ENGINE_MAX_WORLDS>& Occupied)
 {
-	// A single worker serializes writes to the prepared map cache. Requests are
-	// renewed by live players each tick, never by a captured client pointer.
-	for(int ID = 0; ID < Size(); ++ID)
+	// Live clients renew demand each tick. Rotate priority so repeated requests
+	// for low IDs cannot starve the rest of the catalog.
+	int Next = -1;
+	bool StillRequested = false;
+	for(int Offset = 0; Offset < Size(); ++Offset)
 	{
+		const int ID = (m_NextWorldID + Offset) % Size();
 		auto* pWorld = GetWorld(ID);
-		auto& State = pWorld->m_State;
-		const bool Requested = State.Requested();
-		if(State.EndTick(ID == INITIALIZER_WORLD_ID || ID == BASE_GAME_WORLD_ID, Occupied[ID]))
+		const bool Pinned = ID == INITIALIZER_WORLD_ID || ID == BASE_GAME_WORLD_ID;
+		switch(pWorld->m_State.EndTick(Pinned, Occupied[ID]))
 		{
+		case CWorldState::EAction::Prepare:
+			if(ID == m_Loader.WorldID())
+				StillRequested = true;
+			else if(Next < 0)
+				Next = ID;
+			break;
+		case CWorldState::EAction::Release:
 			pWorld->GameServer()->DeactivateWorld();
 			pWorld->MapDetail()->Unload();
 			dbg_msg("world", "Unloaded world %d", ID);
-		}
-		if(m_Loader.WorldID() == ID && m_Loader.Finished())
-		{
-			auto pResources = m_Loader.Take();
-			if(Requested)
-				Activate(ID, std::move(pResources));
-			else
-			{
-				pResources.reset();
-				pWorld->MapDetail()->Unload();
-			}
-		}
-		else if(Requested && !State.Active() && m_Loader.WorldID() < 0)
-		{
-			if(!m_Loader.Start(ID, pWorld->MapDetail(), pKernel, pStorage))
-				State.Complete(false);
+			break;
+		case CWorldState::EAction::None:
+			break;
 		}
 	}
+
+	// Only one worker may write to the prepared map cache at a time.
+	FinishLoading(StillRequested);
+	if(Next < 0 || m_Loader.WorldID() >= 0)
+		return;
+
+	m_NextWorldID = Next + 1;
+	auto* pWorld = GetWorld(Next);
+	if(!m_Loader.Start(Next, pWorld->MapDetail(), pKernel, pStorage))
+		pWorld->m_State.Complete(false);
 }

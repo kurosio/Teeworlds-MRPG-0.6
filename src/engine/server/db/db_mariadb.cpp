@@ -86,7 +86,7 @@ namespace Db
 		{
 			ColumnIndex = 0;
 			pStage = "metadata";
-			sql::ResultSetMetaData* pMeta = pResult->getMetaData();
+			std::unique_ptr<sql::ResultSetMetaData> pMeta(pResult->getMetaData());
 			const uint32_t Columns = pMeta ? pMeta->getColumnCount() : 0;
 
 			std::vector<std::string> vColumns;

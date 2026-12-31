@@ -2,6 +2,7 @@
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "gamecontext.h"
+#include <stdexcept>
 #include "world_resources.h"
 #include "core/components/houses/house_data.h"
 #include "core/components/houses/guild_house_data.h"
@@ -45,7 +46,7 @@
 #include "core/scenarios/managers/scenario_world_manager.h"
 #include <generated/server_data.h>
 
-CGS::CGS() : m_WorldID(0)
+CGS::CGS() : m_AllowedPVP(false), m_JailPosition(), m_WorldID(0)
 {
 	m_pEntityManager = new CEntityManager(this);
 	m_pMmoController = new CMmoController(this);
@@ -54,7 +55,6 @@ CGS::CGS() : m_WorldID(0)
 	m_pServer = nullptr;
 	m_pController = nullptr;
 	m_pCommandProcessor = nullptr;
-	m_pPathFinder = nullptr;
 	m_pScenarioPlayerManager = nullptr;
 	m_pScenarioGroupManager = nullptr;
 	m_pScenarioWorldManager = nullptr;
@@ -683,6 +683,11 @@ void CGS::OnInit(int WorldID)
 	m_pMmoController->OnInit(m_pServer, m_pConsole, m_pStorage);
 }
 
+CPathFinder* CGS::PathFinder() const
+{
+	return m_pResources ? m_pResources->m_pPathFinder.get() : nullptr;
+}
+
 CCollision* CGS::Collision()
 {
 	return m_pResources ? &m_pResources->m_Collision : &m_EmptyCollision;
@@ -705,7 +710,6 @@ namespace
 void CGS::ActivateWorld(std::unique_ptr<CWorldResources> pResources)
 {
 	m_pResources = std::move(pResources);
-	m_pPathFinder = m_pResources->m_pPathFinder.get();
 	Core()->WorldManager()->InitCollectingNodes(std::move(m_pResources->m_Nodes));
 	ForWorldHouses(m_WorldID, [](auto* pHouse) {
 		pHouse->GetDoorManager()->Attach();
@@ -751,7 +755,9 @@ void CGS::DeactivateWorld()
 			Zone.Detach();
 	});
 	m_World.Clear();
-	m_pPathFinder = nullptr;
+	m_JailPosition = {};
+	m_AllowedPVP = false;
+	mem_zero(m_aBroadcastStates, sizeof(m_aBroadcastStates));
 	m_pResources.reset();
 }
 
@@ -807,7 +813,7 @@ void CGS::OnTick()
 			continue;
 		}
 
-		if(pPlayer->PendingChangeWorld())
+		if(pPlayer->ProcessWorldTransfer())
 			continue;
 
 		pPlayer->Tick();
@@ -1697,7 +1703,8 @@ void CGS::InitWorld()
 		case WorldType::Dungeon:
 		{
 			auto* pDungeon = Core()->DutiesManager()->GetDungeonByWorldID(m_WorldID);
-			dbg_assert(pDungeon != nullptr, "can't create dungeon without dungeon context");
+			if(!pDungeon)
+				throw std::runtime_error("Missing dungeon context");
 			m_pController = new CGameControllerDungeon(this, pDungeon);
 			worldTypeStr = "Dungeon";
 			break;
@@ -1714,7 +1721,7 @@ void CGS::InitWorld()
 			worldTypeStr = "Rhythm";
 			break;
 		}
-	case WorldType::MiniGames:
+		case WorldType::MiniGames:
 		{
 			m_pController = new CGameControllerTrueOrFalse(this);
 			worldTypeStr = "MiniGames";

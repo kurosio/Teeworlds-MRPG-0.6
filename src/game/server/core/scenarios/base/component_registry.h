@@ -156,6 +156,22 @@ public:
 	 */
 	ComponentCreateResult Create(std::string_view Name, const nlohmann::json& ComponentJson, ScenarioBase* pScenario) const
 	{
+		if(!pScenario)
+			return Create(Name, ComponentJson);
+
+		const int Form = pScenario->IsGroupScenario() ? SCENARIOFORM_GROUP : SCENARIOFORM_SINGLE;
+		return CreateImpl(Name, ComponentJson, pScenario, pScenario->GetSceneKind(), Form);
+	}
+
+	ComponentCreateResult Create(std::string_view Name, const nlohmann::json& ComponentJson) const
+	{
+		return CreateImpl(Name, ComponentJson, nullptr, 0, 0);
+	}
+
+private:
+	ComponentCreateResult CreateImpl(std::string_view Name, const nlohmann::json& ComponentJson,
+		ScenarioBase* pScenario, int SceneKind, int SceneForm) const
+	{
 		// an old name says the same as its current one; the preset adds what the old name implied
 		nlohmann::json AliasJson;
 		const nlohmann::json* pJson = &ComponentJson;
@@ -191,7 +207,6 @@ public:
 
 		if(pScenario)
 		{
-			const int SceneKind = pScenario->GetSceneKind();
 			if((It->second.m_SceneKinds & SceneKind) == 0)
 			{
 				dbg_msg("scenario", "component type '%s' belongs to a %s scenario and is skipped in a %s one",
@@ -199,7 +214,6 @@ public:
 				return {nullptr, ComponentCreateStatus::UnavailableForScenario};
 			}
 
-			const int SceneForm = pScenario->IsGroupScenario() ? SCENARIOFORM_GROUP : SCENARIOFORM_SINGLE;
 			if((It->second.m_SceneForms & SceneForm) == 0)
 			{
 				dbg_msg("scenario", "component type '%s' belongs to a %s scenario and is skipped in a %s one",

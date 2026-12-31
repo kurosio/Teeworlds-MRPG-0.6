@@ -8,6 +8,7 @@ class CMultiWorlds
 {
 	CWorldLoader m_Loader;
 	int m_Count {};
+	int m_NextWorldID {};
 	std::unique_ptr<CWorld> m_apWorlds[ENGINE_MAX_WORLDS] {};
 
 public:
@@ -41,6 +42,7 @@ public:
 	}
 
 private:
+	void FinishLoading(bool Requested);
 	bool Activate(int ID, std::unique_ptr<CWorldResources> pResources);
 	void Clear();
 };

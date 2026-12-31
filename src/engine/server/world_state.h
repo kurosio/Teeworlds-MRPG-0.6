@@ -10,36 +10,41 @@ enum class EWorldStatus
 
 class CWorldState
 {
+	enum class EPhase { Inactive, Active, Failed };
+	EPhase m_Phase = EPhase::Inactive;
 	bool m_Requested = false;
-	bool m_Active = false;
-	bool m_Failed = false;
 
 public:
-	bool Active() const { return m_Active; }
-	bool Requested() const { return m_Requested; }
+	enum class EAction { None, Prepare, Release };
+
+	bool Active() const { return m_Phase == EPhase::Active; }
 
 	EWorldStatus Request()
 	{
-		if(m_Failed)
+		if(m_Phase == EPhase::Failed)
 			return EWorldStatus::Failed;
 		m_Requested = true;
-		return m_Active ? EWorldStatus::Ready : EWorldStatus::Preparing;
+		return Active() ? EWorldStatus::Ready : EWorldStatus::Preparing;
 	}
 
 	void Complete(bool Success)
 	{
-		m_Active = Success;
-		m_Failed = !Success;
+		m_Phase = Success ? EPhase::Active : EPhase::Failed;
 	}
 
-	bool EndTick(bool Pinned, bool Occupied)
+	EAction EndTick(bool Pinned, bool Occupied)
 	{
-		const bool Release = m_Active && !Pinned && !Occupied && !m_Requested;
+		const bool Requested = m_Requested;
 		m_Requested = false;
-		m_Failed = false;
-		if(Release)
-			m_Active = false;
-		return Release;
+		// All waiters observe the same failure for one tick before retrying.
+		if(m_Phase == EPhase::Failed)
+			m_Phase = EPhase::Inactive;
+		if(!Active())
+			return Requested ? EAction::Prepare : EAction::None;
+		if(Pinned || Occupied || Requested)
+			return EAction::None;
+		m_Phase = EPhase::Inactive;
+		return EAction::Release;
 	}
 };
 
