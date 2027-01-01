@@ -811,10 +811,21 @@ void CGS::OnSnap(int ClientID)
 
 	// snap all objects
 	m_pController->Snap();
-	for(const auto& pIterPlayer : m_apPlayers)
+	// Human IDs are global. Only the current world owns the player's live state.
+	for(int ID = 0; ID < MAX_PLAYERS; ++ID)
 	{
-		if(pIterPlayer)
-			pIterPlayer->Snap(ClientID);
+		if(!Server()->ClientIngame(ID))
+			continue;
+		const auto* pWorld = static_cast<CGS*>(Server()->GameServerPlayer(ID));
+		if(pWorld && pWorld->m_apPlayers[ID])
+			pWorld->m_apPlayers[ID]->Snap(ClientID);
+	}
+
+	// Bot IDs are reused across worlds, as are character and event IDs.
+	for(int ID = MAX_PLAYERS; ID < MAX_CLIENTS; ++ID)
+	{
+		if(m_apPlayers[ID])
+			m_apPlayers[ID]->Snap(ClientID);
 	}
 	m_World.Snap(ClientID);
 	m_Events.Snap(ClientID);

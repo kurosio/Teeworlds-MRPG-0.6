@@ -173,13 +173,17 @@ class TestClockServer final : public CServer
 
 public:
 	bool m_MapClients {};
+	IGameServer* m_pRemoteWorld {};
 	CWorldDetail* GetWorldDetail(int) override { return &m_World; }
-	bool ClientIngame(int ClientID) const override { return m_MapClients && (ClientID == 0 || ClientID >= MAX_PLAYERS); }
+	bool ClientIngame(int ClientID) const override { return m_MapClients && (ClientID == 0 || (ClientID == 9 && m_pRemoteWorld) || ClientID >= MAX_PLAYERS); }
 	void Advance(int Seconds) { AdvanceTicks(Seconds * TickSpeed()); }
 	void AdvanceTicks(int Ticks) { m_CurrentGameTick += Ticks; }
 	int GetClientWorldID(int ClientID) const override { return ClientID == 9 ? 1 : 0; }
 	IGameServer* m_pGameServer {};
-	IGameServer* GameServerPlayer(int) const override { return m_pGameServer; }
+	IGameServer* GameServerPlayer(int ClientID) const override
+	{
+		return ClientID == 9 && m_pRemoteWorld ? m_pRemoteWorld : m_pGameServer;
+	}
 	int SendMsg(CMsgPacker*, int, int, int64_t, int) override { return 0; }
 	void InitClientBot(int) override { }
 };
@@ -336,6 +340,44 @@ struct TestArena
 			m_Game.GetPlayer(ClientID)->KillCharacter(WEAPON_WORLD);
 	}
 };
+
+static void TestWorldPlayerList()
+{
+	TestArena Arena;
+	CGS Remote;
+	assert(Arena.m_pKernel->RegisterInterface<IGameServer>(&Remote, false, 1));
+	Remote.OnConsoleInit();
+	auto& Server = *Arena.m_pServer;
+	Server.m_MapClients = true;
+	Server.m_pRemoteWorld = &Remote;
+	Arena.m_Game.OnClientConnected(0);
+	Arena.m_Game.OnClientConnected(1); // Not yet in game.
+	Remote.OnClientConnected(9);
+
+	auto& Builder = Server.m_SnapshotBuilder;
+	alignas(CSnapshot) char aData[CSnapshot::MAX_SIZE];
+	const auto Snapshot = [&] {
+		Builder.Init();
+		Arena.m_Game.OnSnap(0);
+		assert(Builder.Finish(aData) > 0);
+		return reinterpret_cast<const CSnapshot*>(aData);
+	};
+	const auto* pSnap = Snapshot();
+	const auto* pLocal = static_cast<const CNetObj_PlayerInfo*>(pSnap->FindItem(NETOBJTYPE_PLAYERINFO, 0));
+	const auto* pRemote = static_cast<const CNetObj_PlayerInfo*>(pSnap->FindItem(NETOBJTYPE_PLAYERINFO, 9));
+	assert(pLocal && pLocal->m_Local);
+	assert(pRemote && !pRemote->m_Local && pRemote->m_ClientId == 9);
+	assert(pSnap->FindItem(NETOBJTYPE_CLIENTINFO, 9));
+	assert(!pSnap->FindItem(NETOBJTYPE_SPECTATORINFO, 9));
+	assert(!pSnap->FindItem(NETOBJTYPE_PLAYERINFO, 1));
+	assert(!Arena.m_Game.GetPlayer(9));
+
+	Remote.DestroyPlayer(9);
+	assert(!Snapshot()->FindItem(NETOBJTYPE_PLAYERINFO, 9));
+	Server.m_pRemoteWorld = nullptr;
+	Arena.m_Game.DestroyPlayer(0);
+	Arena.m_Game.DestroyPlayer(1);
+}
 
 static void TestPlayerAttributes()
 {
@@ -1692,6 +1734,7 @@ int main(int argc, const char** argv)
 		assert(CScenarioExpr::Parse("1000 % 300")->Eval(Expr) == 100);
 		assert(!CScenarioExpr::Parse("pct(25)").has_value());
 	}
+	TestWorldPlayerList();
 	TestPlayerAttributes();
 	TestDynamics(argv[1]);
 	TestSpawnOrder(argv[2]);
