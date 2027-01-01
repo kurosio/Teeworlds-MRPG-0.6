@@ -224,7 +224,8 @@ JSON шага остаётся прежним:
 | JSON `type` | Заголовок | Класс | База |
 | --- | --- | --- | --- |
 | `message` | `actions.h` | `ScenarioMessageComponent` | `PlayerAwareComponent` |
-| `follow_camera` | `actions.h` | `ScenarioFollowCameraComponent` | `PlayerAwareComponent` |
+| `follow_camera` | `camera.h` | `ScenarioFollowCameraComponent` | `ScenarioCameraComponent` |
+| `camera` | `camera.h` | `ScenarioCameraComponent` | `PlayerAwareComponent` |
 | `wait` | `conditions.h` | `ScenarioWaitComponent` | `PlayerAwareComponent` |
 | `emote` | `actions.h` | `ScenarioEmoteComponent` | `PlayerAwareComponent` |
 | `teleport` | `actions.h` | `ScenarioTeleportComponent` | `PlayerAwareComponent` |

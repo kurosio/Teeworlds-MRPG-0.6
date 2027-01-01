@@ -5,12 +5,13 @@
  * @file default.h
  * @brief Umbrella header of the step components: include it and every JSON `type` works.
  *
- * Five headers, organised by *kind* of component — not one file per component:
+ * Headers organised by *kind* of component — not one file per component:
  *
  *  - base.h        the bases a component derives from (no JSON types)
- *  - actions.h     acts and is done: message, emote, follow_camera, teleport, character_restrictions,
+ *  - actions.h     acts and is done: message, emote, teleport, character_restrictions,
  *                  restore_resources, quest_action, door_control, scenario_complete,
  *                  group_set_flags, group_set_lives, group_set_spawn, dungeon_complete
+ *  - camera.h     fixed shots and camera tracks: follow_camera, camera
  *  - conditions.h  waits and decides: wait, dynamic_condition, condition_movement,
  *                  branch_random, use_chat_code, item_condition
  *  - objectives.h  owns a goal in the world: shootmarkers, pick_item_task, defeat_mobs,
@@ -49,6 +50,7 @@
 #include "attacks.h"
 #include "actors.h"
 #include "base.h"
+#include "camera.h"
 #include "conditions.h"
 #include "objectives.h"
 

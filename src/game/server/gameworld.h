@@ -103,22 +103,23 @@ struct FixedViewCam
 	std::optional<vec2> GetCurrentView() const { return m_CurrentView; }
 
 	void ViewLock(const vec2& Position, bool Smooth = false, const void* pOwner = nullptr);
+	bool Focus(vec2 Position, bool Smooth, int Tick, int TickSpeed, int RestoreTicks, const void* pOwner, vec2& PlayerView);
 	void Track(const vec2& Position, int RestoreTicks, const void* pOwner);
-	void Tick(int TickSpeed, vec2& playerView);
+	void Tick(int TickSpeed, vec2& PlayerView);
 	void Reset(const void* pOwner = nullptr);
 
 private:
 	const void* m_pOwner {};
 	int m_OwnerTicks {};
-	std::optional<vec2> m_CurrentView {};
-	vec2 m_LockedAt {};
-	bool m_Locked {};
-	bool m_Moving {};
+	std::optional<vec2> m_CurrentView;
+	vec2 m_Target {};
+	vec2 m_From {};
+	int m_StartTick {};
+	int m_MoveTicks {};
+	int m_RestoreTicks {};
+	int m_ReturnTick {};
 	bool m_Smooth {};
 	bool m_Returning {};
-	int m_ReturnTick {};
-	std::optional<int> m_TrackRestoreTicks;
-	vec2 m_TrackReturnFrom {};
 };
 
 #endif
