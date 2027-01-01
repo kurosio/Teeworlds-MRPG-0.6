@@ -34,42 +34,7 @@ cmake --build build --target mmoteeworlds_srv --parallel
 
 The executable is `build/mmoteeworlds_srv` (or `build/mmoteeworlds_srv.exe` on Windows). The build does not start the server. To build the optional relay separately, use `cmake --build build --target mmoteeworlds_relay --parallel`.
 
-The server uses both MariaDB Connector/C and Connector/C++. The pinned
-`libraries` submodule supplies the C++ connector when it is missing from the
-system. A separate checkout of the libraries' main branch can have different
-contents.
-
-## Build on Windows x64
-
-Install the Desktop development with C++ workload, Python 3 and the pinned
-submodule. The bundled Connector/C++ uses the MSVC ABI.
-
-Generate a solution with the generator for your installed Visual Studio version.
-For Visual Studio 2026, use CMake 4.2 or newer.
-
-```powershell
-cmake -S . -B build-vs2026 -G "Visual Studio 18 2026" -A x64 -DSERVER_COMPILE=ON
-cmake --build build-vs2026 --config Release --target mmoteeworlds_srv --parallel
-```
-
-For Visual Studio 2022, select its generator and a separate build directory.
-
-```powershell
-cmake -S . -B build-vs2022 -G "Visual Studio 17 2022" -A x64 -DSERVER_COMPILE=ON
-cmake --build build-vs2022 --config Release --target mmoteeworlds_srv --parallel
-```
-
-Open the generated solution with `cmake --open build-vs2026` or
-`cmake --open build-vs2022`. Both commands open `mmoteeworlds.sln` from the
-respective build directory. The
-`Server` folder in Solution Explorer contains `mmoteeworlds_srv` and
-`mmoteeworlds_relay`. A new solution selects the server as the startup project.
-
-The executable and bundled runtime DLLs are in the build directory's `Release`
-subdirectory. CMake copies the configuration and game data to the build
-directory itself, which is also the server's debugger working directory. To run tests
-on either platform with GoogleTest available, build the `testrunner` target
-first and run `ctest -C Release --output-on-failure` from the build directory.
+On Windows, install Visual Studio with the C++ desktop workload, CMake, Python 3, MariaDB Connector/C, SQLite, and libcurl, then configure with CMake and build the `mmoteeworlds_srv` target. See the project CMake configuration for dependency detection and available build targets.
 
 ## Server setup
 
