@@ -8,6 +8,7 @@
 #define PERCENT_MAXIMUM_ENCHANT 40
 
 #include "attribute_data.h"
+#include <game/server/core/components/eidolons/eidolon_info_data.h>
 #include "random_box/random_box_data.h"
 #include "tools/effect_manager.h"
 #include <game/server/multipliers.h>
@@ -74,6 +75,7 @@ private:
 	ItemType m_Type {};
 	ContainerAttributes m_aAttributes {};
 	std::string m_Data {};
+	std::optional<CEidolonInfoData> m_Eidolon;
 	std::string m_ScenarioData {};
 	std::string m_ScenarioMode { "universal" };
 	CRandomBox m_RandomBox {};
@@ -101,6 +103,7 @@ public:
 		m_pData[m_ID].InitData(GroupSet, TypeSet);
 		m_pData[m_ID].InitUniqueName(Name);
 	}
+	const CEidolonInfoData* Eidolon() const { return m_Eidolon && m_Eidolon->Bot() ? &*m_Eidolon : nullptr; }
 	void InitData(const DBSet& GroupSet, const DBSet& TypeSet);
 	void InitUniqueName(const std::string& Name);
 

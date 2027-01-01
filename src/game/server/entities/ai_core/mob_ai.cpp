@@ -1,3 +1,4 @@
+#include <span>
 #include <game/server/core/balance/tuning_store.h>
 #include "mob_ai.h"
 
@@ -346,7 +347,9 @@ void CMobAI::HandleBehaviors(bool* pbAsleep)
 		// give poison effect
 		if(!GS()->Collision()->CheckPoint(RandomPosition))
 		{
-			const auto vEntities = GS()->m_World.FindEntities(RandomPosition, 64.f, 8, CGameWorld::ENTTYPE_CHARACTER);
+			CEntity* apFound[8];
+			const int NumFound = GS()->m_World.FindEntities(RandomPosition, 64.f, apFound, 8, CGameWorld::ENTTYPE_CHARACTER);
+			const auto vEntities = std::span(apFound, NumFound);
 			for(auto* pEnt : vEntities)
 			{
 				auto* pTarget = dynamic_cast<CCharacter*>(pEnt);
@@ -466,7 +469,9 @@ bool CMobAI::TryUseHealerSkill()
 	const bool NeedSelfHeal = SelfMaxHealth > 0 && m_pCharacter->Health() <= GetPercentValue(SelfMaxHealth, 70);
 	bool NeedPartyHeal = false;
 
-	const auto vEntities = GS()->m_World.FindEntities(m_pCharacter->GetPos(), 280.f, 32, CGameWorld::ENTTYPE_CHARACTER);
+	CEntity* apFound[32];
+	const int NumFound = GS()->m_World.FindEntities(m_pCharacter->GetPos(), 280.f, apFound, 32, CGameWorld::ENTTYPE_CHARACTER);
+	const auto vEntities = std::span(apFound, NumFound);
 	for(auto* pEnt : vEntities)
 	{
 		auto* pNearby = dynamic_cast<CCharacter*>(pEnt);

@@ -127,12 +127,6 @@ CQuestsBoard* CGS::GetQuestBoard(int ID) const
 	return CQuestsBoard::Data()[ID];
 }
 
-CEidolonInfoData* CGS::GetEidolonByItemID(ItemIdentifier ItemID) const
-{
-	const auto& p = std::find_if(CEidolonInfoData::Data().begin(), CEidolonInfoData::Data().end(), [ItemID](CEidolonInfoData& p){ return p.GetItemID() == ItemID; });
-	return p != CEidolonInfoData::Data().end() ? &(*p) : nullptr;
-}
-
 void CGS::CreateBirthdayEffect(vec2 Pos, int64_t Mask)
 {
 	m_Events.CreatePositionEvent<CNetEvent_Birthday>(Pos, Mask);
@@ -194,14 +188,13 @@ void CGS::CreateExplosion(vec2 Pos, int Owner, int Weapon, int MaxDamage, int Fo
 	constexpr float InnerRadius = 48.0f;
 
 	// find entities within explosion radius
-	CCharacter* apEnts[MAX_CLIENTS];
-	const int Num = m_World.FindEntities(Pos, Radius, reinterpret_cast<CEntity**>(apEnts), MAX_CLIENTS, CGameWorld::ENTTYPE_CHARACTER);
+	CEntity* apEnts[MAX_CLIENTS];
+	const int Num = m_World.FindEntities(Pos, Radius, apEnts, MAX_CLIENTS, CGameWorld::ENTTYPE_CHARACTER);
 	for(int i = 0; i < Num; ++i)
 	{
-		CCharacter* pChar = apEnts[i];
-		vec2 Diff = pChar->GetPos() - Pos;
+		auto* pChar = static_cast<CCharacter*>(apEnts[i]);
+		const vec2 Diff = pChar->GetPos() - Pos;
 		const float Length = length(Diff);
-		vec2 ForceDir = normalize(Diff);
 
 		// calculate damage factor
 		const float Factor = 1.0f - clamp((Length - InnerRadius) / (Radius - InnerRadius), 0.0f, 1.0f);
@@ -212,12 +205,12 @@ void CGS::CreateExplosion(vec2 Pos, int Owner, int Weapon, int MaxDamage, int Fo
 		if(Damage > 0)
 		{
 			Strength = 0.5f;
-			if(Owner != -1 && m_apPlayers[Owner])
+			if(Owner >= 0 && Owner < MAX_CLIENTS && m_apPlayers[Owner])
 				Strength = m_apPlayers[Owner]->m_NextTuningParams.m_ExplosionStrength;
 		}
 
 		// Apply damage and force
-		pChar->TakeDamage(ForceDir * (Strength * Length), Damage, Owner, Weapon, ForceFlag);
+		pChar->TakeDamage(Diff * Strength, Damage, Owner, Weapon, ForceFlag);
 	}
 }
 

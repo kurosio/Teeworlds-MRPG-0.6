@@ -1,3 +1,4 @@
+#include <span>
 #include "weapons.h"
 #include "gun_gravity.h"
 
@@ -47,7 +48,9 @@ void CHammerDefault::Fire(CCharacter* pChar, vec2, vec2 ProjStartPos, int Dmg) c
 	const float RadiusMultiplier = IsEquippedModuleRadius ? 6.4f : 2.4f;
 
 	bool Hit = false;
-	for(auto* pEntity : pGS->m_World.FindEntities(ProjStartPos, pChar->GetRadius() * RadiusMultiplier, MAX_LENGTH_CHARACTERS, CGameWorld::ENTTYPE_CHARACTER))
+	CEntity* apFound[MAX_LENGTH_CHARACTERS];
+	const int NumFound = pGS->m_World.FindEntities(ProjStartPos, pChar->GetRadius() * RadiusMultiplier, apFound, MAX_LENGTH_CHARACTERS, CGameWorld::ENTTYPE_CHARACTER);
+	for(auto* pEntity : std::span(apFound, NumFound))
 	{
 		auto* pTarget = dynamic_cast<CCharacter*>(pEntity);
 		if(!pTarget || pChar->GetClientID() == pTarget->GetClientID())
@@ -78,7 +81,9 @@ void CHammerLamp::Fire(CCharacter* pChar, vec2, vec2 ProjStartPos, int Dmg) cons
 	const bool IsEquippedModuleRadius = pChar->GetPlayer()->GetItem(itBasicHammerPlus)->IsEquipped();
 	const float Radius = IsEquippedModuleRadius ? 500.0f : 380.0f;
 
-	for(auto* pEntity : pGS->m_World.FindEntities(ProjStartPos, Radius, MAX_LENGTH_CHARACTERS, CGameWorld::ENTTYPE_CHARACTER))
+	CEntity* apFound[MAX_LENGTH_CHARACTERS];
+	const int NumFound = pGS->m_World.FindEntities(ProjStartPos, Radius, apFound, MAX_LENGTH_CHARACTERS, CGameWorld::ENTTYPE_CHARACTER);
+	for(auto* pEntity : std::span(apFound, NumFound))
 	{
 		auto* pTarget = dynamic_cast<CCharacter*>(pEntity);
 		if(!pTarget || pChar->GetClientID() == pTarget->GetClientID())

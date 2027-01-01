@@ -80,7 +80,6 @@ public:
 	class CAttributeDescription* GetAttributeInfo(AttributeIdentifier ID) const;
 	class CQuestsBoard* GetQuestBoard(int ID) const;
 	class CWorldData* GetWorldData(int ID = -1) const;
-	class CEidolonInfoData* GetEidolonByItemID(ItemIdentifier ItemID) const;
 
 	void CreateFinishEffect(vec2 Pos, int64_t Mask = -1);
 	void CreateBirthdayEffect(vec2 Pos, int64_t Mask = -1);

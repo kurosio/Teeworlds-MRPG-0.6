@@ -57,38 +57,33 @@ bool CGameWorld::ExistEntity(CEntity* pEnt) const
 
 int CGameWorld::FindEntities(vec2 Pos, float Radius, CEntity** ppEnts, int Max, int Type) const
 {
-	if(Type < 0 || Type >= NUM_ENTTYPES)
+	if(Type < 0 || Type >= NUM_ENTTYPES || Max <= 0)
 		return 0;
 
 	int Num = 0;
-	for(CEntity* pEnt = m_apFirstEntityTypes[Type]; pEnt; pEnt = pEnt->m_pNextTypeEntity)
+	for(auto* pEnt = m_apFirstEntityTypes[Type]; pEnt && Num < Max; pEnt = pEnt->m_pNextTypeEntity)
 	{
-		if(distance(pEnt->m_Pos, Pos) < Radius + pEnt->m_Radius)
-		{
-			if(ppEnts)
-				ppEnts[Num] = pEnt;
-			Num++;
-			if(Num == Max)
-				break;
-		}
+		const float Range = Radius + pEnt->m_Radius;
+		if(Range <= 0 || distance_squared(pEnt->m_Pos, Pos) >= Range * Range)
+			continue;
+		if(ppEnts)
+			ppEnts[Num] = pEnt;
+		++Num;
 	}
 	return Num;
 }
 
 std::vector<CEntity*> CGameWorld::FindEntities(vec2 Pos, float Radius, int Max, int Type) const
 {
-	if(Type < 0 || Type >= NUM_ENTTYPES)
+	if(Type < 0 || Type >= NUM_ENTTYPES || Max <= 0)
 		return {};
 
-	std::vector<CEntity*> vEnts(Max);
-	for(CEntity* pEnt = m_apFirstEntityTypes[Type]; pEnt; pEnt = pEnt->m_pNextTypeEntity)
+	std::vector<CEntity*> vEnts;
+	for(auto* pEnt = m_apFirstEntityTypes[Type]; pEnt && vEnts.size() < static_cast<size_t>(Max); pEnt = pEnt->m_pNextTypeEntity)
 	{
-		if(distance(pEnt->m_Pos, Pos) < Radius + pEnt->m_Radius)
-		{
+		const float Range = Radius + pEnt->m_Radius;
+		if(Range > 0 && distance_squared(pEnt->m_Pos, Pos) < Range * Range)
 			vEnts.push_back(pEnt);
-			if(vEnts.size() == std::size_t(Max))
-				break;
-		}
 	}
 	return vEnts;
 }
@@ -217,69 +212,43 @@ void CGameWorld::Tick()
 }
 
 
-// TODO: should be more general
-CCharacter* CGameWorld::IntersectCharacter(vec2 Pos0, vec2 Pos1, float Radius, vec2& NewPos, CEntity* pNotThis)
+static CCharacter* FirstHit(CEntity* pFirst, vec2 From, vec2 To, float Radius, vec2& HitPos, CEntity* pIgnore, std::optional<int> Owner)
 {
-	// Find other players
-	float ClosestLen = distance(Pos0, Pos1) * 100.0f;
+	const vec2 Min(std::min(From.x, To.x), std::min(From.y, To.y));
+	const vec2 Max(std::max(From.x, To.x), std::max(From.y, To.y));
+	float Best = std::numeric_limits<float>::max();
 	CCharacter* pClosest = nullptr;
-
-	CCharacter* p = (CCharacter*)FindFirst(ENTTYPE_CHARACTER);
-	for(; p; p = (CCharacter*)p->TypeNext())
+	for(auto* pEntity = pFirst; pEntity; pEntity = pEntity->TypeNext())
 	{
-		if(p == pNotThis)
+		if(pEntity == pIgnore)
+			continue;
+		const vec2 Pos = pEntity->GetPos();
+		const float Range = pEntity->GetRadius() + Radius;
+		if(Range <= 0 || Pos.x < Min.x - Range || Pos.x > Max.x + Range || Pos.y < Min.y - Range || Pos.y > Max.y + Range)
 			continue;
 
-		vec2 IntersectPos;
-		if(closest_point_on_line(Pos0, Pos1, p->m_Pos, IntersectPos))
-		{
-			float Len = distance(p->m_Pos, IntersectPos);
-			if(Len < p->m_Radius + Radius)
-			{
-				Len = distance(Pos0, IntersectPos);
-				if(Len < ClosestLen)
-				{
-					NewPos = IntersectPos;
-					ClosestLen = Len;
-					pClosest = p;
-				}
-			}
-		}
+		vec2 Intersection;
+		if(!closest_point_on_line(From, To, Pos, Intersection) || distance_squared(Pos, Intersection) >= Range * Range)
+			continue;
+		const float Distance = distance_squared(From, Intersection);
+		auto* pCharacter = static_cast<CCharacter*>(pEntity);
+		if(Distance >= Best || (Owner && !pCharacter->IsAllowedPVP(*Owner)))
+			continue;
+		Best = Distance;
+		HitPos = Intersection;
+		pClosest = pCharacter;
 	}
-
 	return pClosest;
+}
+
+CCharacter* CGameWorld::IntersectCharacter(vec2 Pos0, vec2 Pos1, float Radius, vec2& NewPos, CEntity* pNotThis)
+{
+	return FirstHit(FindFirst(ENTTYPE_CHARACTER), Pos0, Pos1, Radius, NewPos, pNotThis, std::nullopt);
 }
 
 CCharacter* CGameWorld::IntersectAllowedCharacter(vec2 Pos0, vec2 Pos1, float Radius, vec2& NewPos, CEntity* pNotThis, int OwnerCID)
 {
-	// Find the closest character that can actually receive damage from the owner.
-	float ClosestLen = distance(Pos0, Pos1) * 100.0f;
-	CCharacter* pClosest = nullptr;
-
-	CCharacter* p = (CCharacter*)FindFirst(ENTTYPE_CHARACTER);
-	for(; p; p = (CCharacter*)p->TypeNext())
-	{
-		if(p == pNotThis || !p->IsAllowedPVP(OwnerCID))
-			continue;
-
-		vec2 IntersectPos;
-		if(closest_point_on_line(Pos0, Pos1, p->m_Pos, IntersectPos))
-		{
-			float Len = distance(p->m_Pos, IntersectPos);
-			if(Len < p->m_Radius + Radius)
-			{
-				Len = distance(Pos0, IntersectPos);
-				if(Len < ClosestLen)
-				{
-					NewPos = IntersectPos;
-					ClosestLen = Len;
-					pClosest = p;
-				}
-			}
-		}
-	}
-
-	return pClosest;
+	return FirstHit(FindFirst(ENTTYPE_CHARACTER), Pos0, Pos1, Radius, NewPos, pNotThis, OwnerCID);
 }
 
 bool CGameWorld::IntersectClosestEntity(vec2 Pos, float Radius, int EnttypeID)

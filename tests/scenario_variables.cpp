@@ -341,6 +341,62 @@ struct TestArena
 	}
 };
 
+static void TestEidolonAndCombat()
+{
+	TestArena Arena;
+	CEidolonInfoData Info;
+	assert(!Info.Load("invalid"));
+	assert(!Info.Load(R"({"eidolon":{"bot_id":-1}})"));
+	assert(!Info.Load(R"({"eidolon":{"bot_id":1.5}})"));
+	assert(Info.Load(R"({"eidolon":{"bot_id":2147483647}})"));
+	assert(!Info.Bot());
+	std::string Story;
+	for(int i = 0; i < 600; ++i)
+		Story += "猫";
+	nlohmann::json Data = {{"eidolon", {{"bot_id", 51}, {"story", Story}}}};
+	assert(Info.Load(Data.dump()) && Info.Bot() && Info.m_BotID == 51);
+	std::string Joined;
+	for(const auto& Line : Info.m_Story)
+	{
+		assert(Line.size() <= 56 && str_utf8_check(Line.c_str()));
+		Joined += Line;
+	}
+	assert(Joined == Story);
+	constexpr int ItemID = 81001;
+	CItemDescription Item(ItemID);
+	Item.Init("Companion", "", DBSet("Equipment"), DBSet("Equip eidolon"), DBSet(), 1, {}, Data.dump(), "", "universal");
+	const auto& Description = CItemDescription::Data().at(ItemID);
+	assert(Description.Eidolon() && Description.Eidolon()->m_BotID == 51);
+	DataBotInfo::ms_aDataBot.erase(51);
+	assert(!Description.Eidolon());
+	DataBotInfo::ms_aDataBot.try_emplace(51);
+	assert(Description.Eidolon());
+	CItemDescription::Data().erase(ItemID);
+	Data["eidolon"]["story"] = Story + "x";
+	assert(!Info.Load(Data.dump()) && Info.m_Story.empty());
+
+	auto& World = Arena.m_Game.m_World;
+	constexpr int Type = CGameWorld::ENTTYPE_PROJECTILE;
+	CEntity First(&World, Type, vec2(0, 0));
+	CEntity Second(&World, Type, vec2(12, 0), 4);
+	CEntity Far(&World, Type, vec2(50, 0));
+	World.InsertEntity(&First);
+	World.InsertEntity(&Second);
+	World.InsertEntity(&Far);
+	const vec2 Center(0, 0);
+	assert(World.FindEntities(Center, 10, 0, Type).empty());
+	const auto Hits = World.FindEntities(Center, 10, 8, Type);
+	assert(Hits.size() == 2 && Hits[0] && Hits[1]);
+	assert(World.FindEntities(Center, 10, 1, Type).size() == 1);
+	for(int i = 0; i < 10000; ++i)
+	{
+		CEntity* Buffer[2] {};
+		assert(World.FindEntities(Center, 10, Buffer, 1, Type) == 1 && Buffer[1] == nullptr);
+		assert(World.FindEntities(Center, 10, Buffer, 2, Type) == 2);
+		assert(Buffer[0] == Hits[0] && Buffer[1] == Hits[1]);
+	}
+}
+
 static void TestWorldPlayerList()
 {
 	TestArena Arena;
@@ -1734,6 +1790,7 @@ int main(int argc, const char** argv)
 		assert(CScenarioExpr::Parse("1000 % 300")->Eval(Expr) == 100);
 		assert(!CScenarioExpr::Parse("pct(25)").has_value());
 	}
+	TestEidolonAndCombat();
 	TestWorldPlayerList();
 	TestPlayerAttributes();
 	TestDynamics(argv[1]);

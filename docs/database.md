@@ -518,3 +518,24 @@ waits on the same tag, which is how it tells "loading" from "no records yet";
 `Db::HasTagCompleted` answers whether a tag ever produced an answer. The two
 in-memory leaderboards are derived on every draw, so a fresh answer is visible
 immediately instead of after a cache lifetime.
+
+## Eidolon definitions
+
+Before updating an existing server, back up the shared database and run
+[upgrade_eidolon_data.sql](../sql/upgrade_eidolon_data.sql) on that database.
+The script fills the five legacy definitions when the corresponding items exist.
+It preserves custom Eidolons and unrelated object keys. New databases use
+the definitions included in `mrpg_shared.sql`.
+
+In the item editor choose **Equipment → Equip eidolon**, pick a bot from
+**Data bot info** and optionally write up to 600 Unicode characters. The
+`tw_items_list.Data` JSON for a companion looks like this.
+
+```json
+{"eidolon":{"bot_id":2,"story":"A companion from the ocean."}}
+```
+
+The number references `tw_bots_info.ID`. Restart the server after changing
+the shared definitions. Check the eidolon log if a companion is missing.
+Invalid definitions cannot summon a bot. Level, experience and upgrade
+points stay in each player's inventory data.
