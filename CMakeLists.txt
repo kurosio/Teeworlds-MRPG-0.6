@@ -661,6 +661,11 @@ if(SERVER_COMPILE)
   target_include_directories(${TARGET_SERVER} PRIVATE ${SERVER_INCLUDES_DIRS})
   target_link_libraries(${TARGET_SERVER} ${LIBS} mmoteeworlds_db)
 
+  if(CMAKE_GENERATOR MATCHES "^Visual Studio ")
+    set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT ${TARGET_SERVER})
+    set_property(TARGET ${TARGET_SERVER} PROPERTY VS_DEBUGGER_WORKING_DIRECTORY "${PROJECT_BINARY_DIR}")
+  endif()
+
   list(APPEND TARGETS_OWN ${TARGET_SERVER})
   list(APPEND TARGETS_LINK ${TARGET_SERVER})
 
@@ -1146,6 +1151,17 @@ set_target_folder_if_exists(package_all "Packaging")
 foreach(target ${PACKAGE_TARGETS})
   set_target_folder_if_exists(${target} "Packaging")
 endforeach()
+
+if(WIN32 AND COPY_FILES_SERVER)
+  foreach(target IN ITEMS ${TARGET_SERVER} ${TARGET_RELAY} ${TARGET_TESTRUNNER})
+    foreach(dll IN LISTS COPY_FILES_SERVER)
+      add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          "${PROJECT_SOURCE_DIR}/${dll}" "$<TARGET_FILE_DIR:${target}>"
+        VERBATIM)
+    endforeach()
+  endforeach()
+endif()
 
 ########################################################################
 # COMPILER-SPECIFICS
