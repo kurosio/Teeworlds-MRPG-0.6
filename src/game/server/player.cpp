@@ -437,7 +437,8 @@ void CPlayer::Snap(int SnappingClient)
 	if(auto* pPlayerInfo = Server()->SnapNewItem<CNetObj_PlayerInfo>(m_ClientID))
 	{
 		const bool localClient = m_ClientID == SnappingClient;
-		const bool isViewLocked = m_FixedView.GetCurrentView().has_value();
+		const auto LockedPosition = m_FixedView.GetCurrentView();
+		const bool isViewLocked = LockedPosition.has_value();
 
 		pPlayerInfo->m_Local = localClient;
 		pPlayerInfo->m_ClientId = m_ClientID;
@@ -458,9 +459,8 @@ void CPlayer::Snap(int SnappingClient)
 			if(auto* pSpectatorInfo = Server()->SnapNewItem<CNetObj_SpectatorInfo>(m_ClientID))
 			{
 				pSpectatorInfo->m_SpectatorId = (isViewLocked ? m_ClientID : Server()->GetSpectatorID(m_ClientID));
-				pSpectatorInfo->m_X = m_ViewPos.x;
-				pSpectatorInfo->m_Y = m_ViewPos.y;
-				m_FixedView.Reset();
+				pSpectatorInfo->m_X = LockedPosition ? round_to_int(LockedPosition->x) : int(m_ViewPos.x);
+				pSpectatorInfo->m_Y = LockedPosition ? round_to_int(LockedPosition->y) : int(m_ViewPos.y);
 			}
 
 			if(auto* pDDNetSpectatorInfo = Server()->SnapNewItem<CNetObj_DDNetSpectatorInfo>(m_ClientID))
@@ -636,7 +636,7 @@ void CPlayer::OnDisconnect()
 void CPlayer::OnDirectInput(CNetObj_PlayerInput* pNewInput)
 {
 	// Update view position for spectators
-	if(!m_pCharacter && GetTeam() == TEAM_SPECTATORS && Server()->GetSpectatorID(m_ClientID) == SPEC_FREEVIEW)
+	if(!m_pCharacter && !m_FixedView.GetCurrentView() && GetTeam() == TEAM_SPECTATORS && Server()->GetSpectatorID(m_ClientID) == SPEC_FREEVIEW)
 		m_ViewPos = vec2(pNewInput->m_TargetX, pNewInput->m_TargetY);
 
 	// parse event keys

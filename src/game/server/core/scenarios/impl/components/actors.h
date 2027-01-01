@@ -53,6 +53,8 @@
 class ScenarioActorComponent : public PlayerAwareComponent
 {
 	bool m_Done {};
+	int m_CameraHoldTicks {};
+	std::optional<int64_t> m_CameraArrival;
 
 protected:
 	struct DialogLine
@@ -265,32 +267,55 @@ protected:
 	}
 
 private:
+	bool UpdateCamera()
+	{
+		const auto Position = CameraTarget();
+		if(!Position)
+			return true;
+
+		const int Now = Server()->Tick();
+		const int Speed = Server()->TickSpeed();
+		bool Arrived = true;
+		ForEachScenarioPlayer([&](CPlayer* pPlayer)
+		{
+			Arrived &= pPlayer->LockedView().Focus(*Position, m_SmoothCamera, Now, Speed,
+				m_SmoothCamera ? Speed / 2 : 0, this, pPlayer->m_ViewPos);
+		});
+		if(!Arrived)
+			return false;
+		if(!m_CameraArrival)
+			m_CameraArrival = Now;
+		return Now - *m_CameraArrival >= std::max(2, m_CameraHoldTicks);
+	}
+
 	void OnStartImpl() final
 	{
 		m_Done = false;
+		m_CameraArrival.reset();
+		m_CameraHoldTicks = GetExecutionTimeTick();
 		StartActor();
+		if(m_FollowCamera)
+			UpdateCamera();
 	}
 
 	void OnActiveImpl() final
 	{
 		m_Done = m_Done || TickActor();
-
-		if(m_FollowCamera)
-		{
-			if(const auto Position = CameraTarget())
-			{
-				ForEachScenarioPlayer([this, &Position](CPlayer* pPlayer)
-				{
-					pPlayer->LockedView().ViewLock(*Position, m_SmoothCamera, this);
-				});
-			}
-		}
-
+		if(m_FollowCamera && !UpdateCamera())
+			return;
 		if(m_Done && GetExecutionTimeTick() <= 0)
 			Finish();
 	}
 
 protected:
+	void ChangeSpeaker()
+	{
+		m_CameraArrival.reset();
+		ForEachScenarioPlayer([this](CPlayer* pPlayer) { pPlayer->LockedView().Reset(this); });
+	}
+
+	std::optional<int64_t> CameraArrival() const { return m_CameraArrival; }
+
 	void OnEndImpl() override
 	{
 		if(m_FollowCamera)
@@ -638,6 +663,13 @@ private:
 
 	bool TickTalk()
 	{
+		if(m_FollowCamera && m_TalkIndex && CameraTarget())
+		{
+			const auto Arrival = CameraArrival();
+			if(!Arrival)
+				return false;
+			m_NextLineTick = std::max(m_NextLineTick, *Arrival + int64_t(Server()->TickSpeed()) * m_IntervalSeconds);
+		}
 		if(Server()->Tick() < m_NextLineTick)
 			return false;
 		// the last line is on the screen for one interval too, then the wire goes on
@@ -648,6 +680,8 @@ private:
 		const std::string& SpeakerTag = Line.m_Tag.empty() ? m_Tag : Line.m_Tag;
 		if(const CPlayerBot* pSpeaker = Scenario()->FindActor(SpeakerTag))
 		{
+			if(m_FollowCamera && m_TalkSpeaker != SpeakerTag)
+				ChangeSpeaker();
 			m_TalkSpeaker = SpeakerTag;
 			Say(*pSpeaker, Scenario()->ExpandVariables(Line.m_Text));
 			if(Line.m_Emoticon >= 0)

@@ -1315,7 +1315,13 @@ static void TestCutsceneVotesAndCamera()
 	Arena.m_pServer->AdvanceTicks(Arena.m_pServer->TickSpeed() / 2);
 	Run.Tick();
 	assert(View.GetCurrentView()->x == 100.f);
-	Arena.m_pServer->Advance(2);
+	Arena.m_pServer->Advance(1);
+	Run.Tick();
+	assert(View.GetCurrentView() == vec2(200, 100));
+	Arena.m_pServer->Advance(1);
+	Run.Tick();
+	assert(View.GetCurrentView() == vec2(300, 100));
+	Arena.m_pServer->AdvanceTicks(2);
 	Run.Tick();
 	assert(Run.GetCurrentStep()->GetID() == "after" && View.GetCurrentView()->x == 300.f);
 	const int Speed = Arena.m_pServer->TickSpeed();
@@ -1425,7 +1431,10 @@ static void TestCameraStability()
 	assert(Camera && Camera->x == 80.f && Camera->y == 64.f);
 	Arena.m_pServer->AdvanceTicks(Speed);
 	Run.Tick();
-	assert(Run.IsRunning() && View.GetCurrentView()->x == 130.f);
+	assert(Run.IsRunning() && std::abs(View.GetCurrentView()->x - (80.f + 100.f / 1.5f)) < 0.001f);
+	Arena.m_pServer->AdvanceTicks(Speed / 2);
+	Run.Tick();
+	assert(View.GetCurrentView() == vec2(180, 64));
 	Run.Stop();
 	for(int i = 0; i < Speed; ++i)
 	{
@@ -1442,6 +1451,154 @@ static void TestCameraStability()
 	Arena.m_pServer->Advance(1);
 	Run.Tick();
 	assert(!Run.IsRunning() && !View.GetCurrentView());
+	Arena.m_Game.DestroyPlayer(0);
+}
+
+static void TestCameraRoutes()
+{
+	TestArena Arena;
+	Arena.m_Game.OnClientConnected(0);
+	auto* pPlayer = Arena.m_Game.GetPlayer(0);
+	const vec2 Home(16, 16);
+	auto* pCharacter = new(0) CCharacter(&Arena.m_Game.m_World);
+	pCharacter->Spawn(pPlayer, Home);
+	TestPlayerCharacter::Attach(*pPlayer, pCharacter);
+	pPlayer->m_ViewPos = Home;
+	TestScenario Run(SCENEKIND_UNIVERSAL);
+	Run.Bind(&Arena.m_Game, 99);
+	Run.SetParticipants(1);
+	Run.SetParticipantActive(0, true);
+	auto& View = pPlayer->LockedView();
+	const int Speed = Arena.m_pServer->TickSpeed();
+	const int Limit = Speed + Speed / 2;
+	const auto Advance = [&](int Ticks)
+	{
+		for(int i = 0; i < Ticks; ++i)
+		{
+			Arena.m_pServer->AdvanceTicks(1);
+			pPlayer->m_ViewPos = Home;
+			View.Tick(Speed, pPlayer->m_ViewPos);
+			Run.Tick();
+			assert(!View.GetCurrentView() || View.GetCurrentView() == pPlayer->m_ViewPos);
+		}
+	};
+
+	Run.SetBlueprint(nlohmann::json::parse(R"({"steps":[{"id":"scene","completion_logic":"sequential","components":[
+		{"type":"follow_camera","position":{"x":20016,"y":16},"smooth":true,"execution_time":10},
+		{"type":"follow_camera","position":{"x":-20016,"y":16},"smooth":true,"execution_time_s":0.2},
+		{"type":"follow_camera","position":{"x":42,"y":38},"smooth":false,"execution_time":5}
+	]}]})"));
+	Run.Start();
+	assert(View.GetCurrentView() == Home);
+	for(float Target : {20016.f, -20016.f})
+	{
+		const float From = pPlayer->m_ViewPos.x;
+		float Previous = From;
+		for(int Tick = 1; Tick <= Limit; ++Tick)
+		{
+			View.ViewLock(vec2(10, 20));
+			View.Reset();
+			Advance(1);
+			const float x = pPlayer->m_ViewPos.x;
+			assert(Run.IsRunning() && pPlayer->m_ViewPos.y == Home.y);
+			assert(Target > From ? x > Previous && x <= Target : x < Previous && x >= Target);
+			Previous = x;
+		}
+		assert(pPlayer->m_ViewPos.x == Target);
+		Advance(9);
+		assert(pPlayer->m_ViewPos.x == Target && Run.IsRunning());
+		Advance(1);
+	}
+	assert(View.GetCurrentView() == vec2(42, 38));
+	Advance(4);
+	assert(Run.IsRunning() && View.GetCurrentView() == vec2(42, 38));
+	Advance(1);
+	assert(!Run.IsRunning());
+	Advance(1);
+	assert(!View.GetCurrentView() && pPlayer->m_ViewPos == Home);
+
+	for(const char* pMode : {"track", "legacy"})
+	{
+		auto Blueprint = nlohmann::json::parse(R"({"steps":[{"id":"scene","components":[
+			{"type":"camera","execution_time":12,"restore_seconds":0,"keys":[
+				{"pos":{"x":16,"y":16},"t":0},
+				{"pos":{"x":116,"y":16},"t":1,"ease":"ease_out"},
+				{"pos":{"x":116,"y":116},"t":2,"ease":"ease_in_out"},
+				{"pos":{"x":16,"y":116},"t":3,"ease":"linear"}]}
+		]}]})");
+		Blueprint["steps"][0]["components"][0]["mode"] = pMode;
+		Run.SetBlueprint(Blueprint);
+		Run.Start();
+		Advance(Speed / 2);
+		assert(View.GetCurrentView() == vec2(91, 16));
+		Advance(Speed / 2);
+		assert(View.GetCurrentView() == vec2(116, 16));
+		Advance(Speed / 2);
+		assert(View.GetCurrentView() == vec2(116, 66));
+		Advance(Speed / 2);
+		assert(View.GetCurrentView() == vec2(116, 116));
+		Advance(Speed / 2);
+		assert(View.GetCurrentView() == vec2(66, 116));
+		Advance(Speed / 2 + 11);
+		assert(Run.IsRunning() && View.GetCurrentView() == vec2(16, 116));
+		Advance(1);
+		assert(!Run.IsRunning());
+		Advance(1);
+		assert(!View.GetCurrentView());
+	}
+
+	Run.SetBlueprint(nlohmann::json::parse(R"({"steps":[{"id":"dense","components":[
+		{"type":"camera","keys":[{"pos":{"x":12,"y":0},"t":0},{"pos":{"x":34,"y":0},"t":0.001},
+			{"pos":{"x":56,"y":0},"t":0.002},{"pos":{"x":78,"y":0},"t":0.003}]}
+	]}]})"));
+	Run.Start();
+	for(float x : {12.f, 34.f, 56.f, 78.f})
+	{
+		assert(View.GetCurrentView() == vec2(x, 0));
+		Advance(1);
+		assert(View.GetCurrentView() == vec2(x, 0));
+		Advance(1);
+	}
+	assert(!Run.IsRunning());
+	Advance(Speed);
+	assert(!View.GetCurrentView());
+
+	Run.SetBlueprint(nlohmann::json::parse(R"({"steps":[{"id":"long","components":[
+		{"type":"camera","keys":[{"pos":{"x":16,"y":16},"t":0},{"pos":{"x":-10000,"y":48},"t":5}]}
+	]}]})"));
+	Run.Start();
+	Advance(Limit);
+	assert(View.GetCurrentView() == vec2(-10000, 48));
+	Advance(5 * Speed - Limit - 1);
+	assert(Run.IsRunning() && View.GetCurrentView() == vec2(-10000, 48));
+	Advance(1);
+	assert(!Run.IsRunning());
+	Advance(Speed);
+	assert(!View.GetCurrentView() && pPlayer->m_ViewPos == Home);
+
+	Run.SetBlueprint(nlohmann::json::parse(R"({"steps":[
+		{"id":"spawn","components":[
+			{"type":"actor_create","tag":"a","bot_id":51,"position":{"x":64,"y":64}},
+			{"type":"actor_create","tag":"b","bot_id":52,"position":{"x":256,"y":64}}]},
+		{"id":"talk","components":[{"type":"actor_action","tag":"a","action":"talk","follow_camera":true,
+			"interval":1,"lines":[{"text":"First"},{"tag":"b","text":"Second"}]}]}
+	]})"));
+	Run.Start();
+	Arena.SpawnPending();
+	Run.Tick();
+	assert(Run.GetCurrentStep()->GetID() == "talk");
+	for(const vec2 Speaker : {vec2(64, 64), vec2(256, 64)})
+	{
+		for(int Tick = 0; Tick < Limit && View.GetCurrentView() != Speaker; ++Tick)
+			Advance(1);
+		assert(View.GetCurrentView() == Speaker);
+		Advance(Speed - 1);
+		assert(Run.IsRunning() && View.GetCurrentView() == Speaker);
+		Advance(1);
+	}
+	assert(!Run.IsRunning());
+	Advance(Speed);
+	assert(!View.GetCurrentView());
 	Arena.m_Game.DestroyPlayer(0);
 }
 
@@ -1469,6 +1626,7 @@ int main(int argc, const char** argv)
 	TestCutsceneTiming();
 	TestCutsceneVotesAndCamera();
 	TestCameraStability();
+	TestCameraRoutes();
 	Instance::Data::g_pServer = nullptr;
 	{
 		CScenarioPlayerManager Manager(nullptr);

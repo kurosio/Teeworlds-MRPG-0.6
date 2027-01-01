@@ -455,126 +455,103 @@ void CGameWorld::UpdatePlayerMaps()
 /*
  * Fixed view cam
  */
+static float SmoothView(float t)
+{
+	return t * t * (3.f - 2.f * t);
+}
+
 void FixedViewCam::ViewLock(const vec2& Position, bool Smooth, const void* pOwner)
 {
-	m_TrackRestoreTicks.reset();
+	if(m_pOwner && m_pOwner != pOwner)
+		return;
+
 	m_pOwner = pOwner;
-	m_OwnerTicks = pOwner ? 2 : 0;
-	m_LockedAt = Position;
+	m_OwnerTicks = 2;
+	m_Target = Position;
+	m_RestoreTicks = 0;
 	m_Smooth = Smooth;
-	m_Locked = true;
-	m_Moving = true;
 	m_Returning = false;
+}
+
+bool FixedViewCam::Focus(vec2 Position, bool Smooth, int Tick, int TickSpeed, int RestoreTicks, const void* pOwner, vec2& PlayerView)
+{
+	if(m_pOwner && m_pOwner != pOwner)
+		return false;
+
+	if(m_pOwner != pOwner)
+	{
+		m_StartTick = Tick;
+		m_From = m_CurrentView.value_or(PlayerView);
+		const float Distance = distance(m_From, Position);
+		const int MaxTicks = TickSpeed + TickSpeed / 2;
+		const float Travel = 1.5f * Distance / std::max(1, g_Config.m_SvMaxSmoothViewCamSpeed);
+		m_MoveTicks = Smooth && Distance > 0.f ?
+			std::clamp(int(std::ceil(std::min(Travel, float(MaxTicks)))), TickSpeed / 4, MaxTicks) : 0;
+	}
+
+	const int64_t Elapsed = std::max<int64_t>(0, int64_t(Tick) - m_StartTick);
+	const bool Arrived = Elapsed >= m_MoveTicks;
+	PlayerView = Arrived ? Position : lerp(m_From, Position, SmoothView(float(Elapsed) / m_MoveTicks));
+	Track(PlayerView, RestoreTicks, pOwner);
+	return Arrived;
 }
 
 void FixedViewCam::Track(const vec2& Position, int RestoreTicks, const void* pOwner)
 {
-	ViewLock(Position, false, pOwner);
+	m_pOwner = pOwner;
+	m_OwnerTicks = 2;
 	m_CurrentView = Position;
-	m_TrackRestoreTicks = RestoreTicks;
+	m_Target = Position;
+	m_RestoreTicks = RestoreTicks;
+	m_Smooth = false;
+	m_Returning = false;
 }
 
-void FixedViewCam::Tick(int TickSpeed, vec2& playerView)
+void FixedViewCam::Tick(int TickSpeed, vec2& PlayerView)
 {
-	if(m_pOwner && --m_OwnerTicks == 0)
+	if(m_OwnerTicks > 0 && --m_OwnerTicks == 0)
 		Reset(m_pOwner);
-
-
-	if(!m_Smooth && !m_Returning && m_CurrentView.has_value())
-		playerView = *m_CurrentView;
-
-	if(m_Returning && m_TrackRestoreTicks)
-	{
-		if(++m_ReturnTick >= *m_TrackRestoreTicks)
-		{
-			m_Returning = false;
-			m_Moving = false;
-			m_CurrentView.reset();
-			m_TrackRestoreTicks.reset();
-			return;
-		}
-		m_CurrentView = lerp(m_TrackReturnFrom, playerView, float(m_ReturnTick) / *m_TrackRestoreTicks);
-		playerView = *m_CurrentView;
-		return;
-	}
 
 	if(m_Returning)
 	{
-		const int ReturnSpeed = TickSpeed / 2;
-		if(!m_Smooth || m_ReturnTick >= ReturnSpeed)
+		if(++m_ReturnTick >= m_RestoreTicks)
 		{
 			m_Returning = false;
-			m_Moving = false;
 			m_CurrentView.reset();
 			return;
 		}
-
-		if(!m_CurrentView.has_value())
-			m_CurrentView = playerView;
-
-		m_ReturnTick = std::min(m_ReturnTick + 1, ReturnSpeed);
-		const float t = static_cast<float>(m_ReturnTick) / static_cast<float>(ReturnSpeed);
-		m_CurrentView = lerp(*m_CurrentView, playerView, t);
-
-		if(m_CurrentView.has_value())
-			playerView = *m_CurrentView;
-		return;
+		m_CurrentView = lerp(m_From, PlayerView, SmoothView(float(m_ReturnTick) / m_RestoreTicks));
 	}
-
-	if(m_Moving)
+	else if(m_OwnerTicks > 0)
 	{
-		const vec2 target = m_LockedAt;
-
-		if(!m_Smooth)
+		if(m_Smooth)
 		{
-			m_CurrentView = target;
-			playerView = target;
-			m_Moving = false;
-			return;
-		}
-
-		if(!m_CurrentView.has_value())
-			m_CurrentView = playerView;
-
-		const float distanceToTarget = distance(*m_CurrentView, target);
-		const float minDistanceByState = 2.f;
-
-		if(distanceToTarget < minDistanceByState)
-		{
-			m_CurrentView = target;
-			m_Moving = false;
+			m_RestoreTicks = TickSpeed / 2;
+			const vec2 From = m_CurrentView.value_or(PlayerView);
+			const float Distance = distance(From, m_Target);
+			const float Speed = std::clamp((0.05f + Distance * 0.001f) * 0.16f, 0.08f, 1.f);
+			m_CurrentView = Distance < 2.f ? m_Target :
+				lerp(From, m_Target, std::min(Speed, g_Config.m_SvMaxSmoothViewCamSpeed / Distance));
 		}
 		else
-		{
-			vec2 nextPos;
-			float lerpFactor = (0.05f + distanceToTarget * 0.001f) * 0.16f;
-			lerpFactor = std::max(lerpFactor, 0.5f * 0.16f);
-			nextPos = lerp(*m_CurrentView, m_LockedAt, lerpFactor);
-			float moveLen = length(nextPos - *m_CurrentView);
-			if(moveLen > 0.0f)
-			{
-				float speedLerpFactor = std::min(1.0f, g_Config.m_SvMaxSmoothViewCamSpeed / moveLen);
-				nextPos = lerp(*m_CurrentView, nextPos, speedLerpFactor);
-			}
-
-			m_CurrentView = nextPos;
-		}
+			m_CurrentView = m_Target;
 	}
 
-	if(m_Smooth && m_CurrentView.has_value())
-		playerView = *m_CurrentView;
+	if(m_CurrentView)
+		PlayerView = *m_CurrentView;
 }
 
 void FixedViewCam::Reset(const void* pOwner)
 {
-	if(!m_Locked || pOwner != m_pOwner || (!pOwner && m_Moving))
+	if(m_pOwner != pOwner || m_Returning)
 		return;
 
 	m_pOwner = nullptr;
-	m_Locked = false;
-	m_Moving = true;
-	m_Returning = true;
-	m_ReturnTick = 0;
-	if(m_TrackRestoreTicks)
-		m_TrackReturnFrom = m_CurrentView.value_or(m_LockedAt);
+	m_OwnerTicks = 0;
+	if(m_CurrentView)
+	{
+		m_Returning = true;
+		m_ReturnTick = 0;
+		m_From = *m_CurrentView;
+	}
 }
