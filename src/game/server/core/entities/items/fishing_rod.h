@@ -37,6 +37,8 @@ class CEntityFishingRod : public CEntity
 		NUM_ROPE_POINTS = 8,
 	};
 
+	std::optional<vec2> m_WorkerTarget;
+	int m_CastTicks {};
 	bool m_FloatInWater {};
 	bool m_AutoMode {};
 	int m_LastAutoPullTick {};
@@ -47,11 +49,19 @@ class CEntityFishingRod : public CEntity
 	vec2 CalculateRodPoint(bool FacingRight, size_t Segment) const;
 	void UpdateRodEndPoint(const CCharacter* pChar);
 
+	void FishingTick(CPlayer* pPlayer, CProfession* pFisherman, GatheringNode* pNode, const char* pRodName);
+	void TickWorker(CCharacter* pChar);
+	bool PullRequested();
+	void RewardPlayer(CPlayer* pPlayer, CProfession* pFisherman, GatheringNode* pNode, int ItemID, int Value);
+
 public:
-	CEntityFishingRod(CGameWorld* pGameWorld, int ClientID, vec2 Position, vec2 Force, bool AutoMode);
+	static constexpr float LineLength = (NUM_ROPE_POINTS - 1) * 64.f;
+	static vec2 RodTip(vec2 Pos, bool FacingRight) { return Pos + vec2(FacingRight ? 160.f : -160.f, -40.f); }
+	bool Targets(vec2 Water) const { return m_WorkerTarget == Water; }
+
+	CEntityFishingRod(CGameWorld* pGameWorld, int ClientID, vec2 Position, vec2 Force, bool AutoMode, std::optional<vec2> WorkerTarget = std::nullopt);
 	~CEntityFishingRod() override;
 
-	void FishingTick(CPlayer* pPlayer, CProfession* pFisherman, GatheringNode* pNode, const char* pRodName);
 	bool IsWaitingState() const { return m_Fishing.m_State == FishingNow::WAITING; }
 
 	void Tick() override;

@@ -29,15 +29,17 @@ void EidolonCatalog::Load(IServer* pServer)
 	// Only read definitions at startup. No map or spawned entity is needed to browse jobs.
 	s_Sites.clear();
 	auto Nodes = Db::Query(Db::KindOfTable("tw_nodes_collecting"),
-		"SELECT ID,WorldID,Level,Name,Type,Properties FROM tw_nodes_collecting WHERE Type IN ('plant','ore') AND Health>0 AND SwitchID BETWEEN 1 AND 255 AND Name<>''").Result();
+		"SELECT ID,WorldID,Level,Name,Type,Properties FROM tw_nodes_collecting WHERE Type IN ('plant','ore','fish') AND Health>0 AND SwitchID BETWEEN 1 AND 255 AND Name<>''").Result();
 	while(Nodes.Next())
 	{
 		const int World = Nodes.GetInt("WorldID");
 		const int Level = RequiredLevel(pServer, World, Nodes.GetInt("Level"));
 		if(!Level)
 			continue;
-		const auto Task = Nodes.GetString("Type") == "ore" ? EEidolonTask::Mining : EEidolonTask::Harvesting;
-		CEidolonSite Site {Task, World, Nodes.GetInt("ID"), Level, Nodes.GetString("Name"), {}};
+		const auto Type = Nodes.GetString("Type");
+		const auto Task = Type == "fish" ? EEidolonTask::Fishing :
+			Type == "ore" ? EEidolonTask::Mining : EEidolonTask::Harvesting;
+		CEidolonSite Site {Task, World, Nodes.GetInt("ID"), Level, Nodes.GetString("Name"), {}, Nodes.GetInt("Level")};
 		GatheringNode Node;
 		if(!WorldDb::ReadDrops(Nodes.GetString("Properties"), Node))
 			continue;
@@ -55,7 +57,7 @@ void EidolonCatalog::Load(IServer* pServer)
 		const auto Bot = DataBotInfo::ms_aDataBot.find(Mobs.GetInt("BotID"));
 		if(!Level || Bot == DataBotInfo::ms_aDataBot.end())
 			continue;
-		CEidolonSite Site {EEidolonTask::Farming, World, Mobs.GetInt("ID"), Level, Bot->second.m_aNameBot, {}};
+		CEidolonSite Site {EEidolonTask::Farming, World, Mobs.GetInt("ID"), Level, Bot->second.m_aNameBot, {}, Mobs.GetInt("Level")};
 		MobBotInfo Mob {};
 		BotDb::ReadDrops(Mobs, Mob);
 		for(int i = 0; i < MAX_DROPPED_FROM_MOBS; ++i)

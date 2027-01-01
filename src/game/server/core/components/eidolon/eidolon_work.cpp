@@ -1,9 +1,11 @@
 #include "eidolon_work.h"
 #include "eidolon_search.h"
+#include "eidolon_manager.h"
 #include "eidolon_inventory.h"
 
 #include <engine/world_status.h>
 #include <game/server/core/entities/items/gathering_node.h>
+#include <game/server/core/entities/items/fishing_rod.h>
 #include <game/server/entities/character_bot.h>
 #include <game/server/gamecontext.h>
 
@@ -14,83 +16,105 @@ namespace EidolonWork
 		struct Job
 		{
 			EidolonInventory::Key m_Bag;
-			const CEidolonSite* m_pSite;
+			CEidolonSite m_Site;
 			int m_BotCID = -1;
 			bool m_Died {};
 			SearchTimer m_Search;
 			int m_NextHarvestHit {};
 			int m_SpawnRequestedAt {};
-			int m_MobTargetCID = -1;
+			std::optional<WorkTarget> m_Target;
 			std::optional<vec2> m_Goal;
-			vec2 m_WalkCheckpoint {};
-			int m_WalkCheckAt {};
+			ApproachProgress m_Approach;
 		};
 
 		// Indexed by owner slot, verified against the account on every world tick.
 		std::map<int, Job> s_Jobs;
 		std::map<std::pair<int, int>, int> s_Hunts;
 
-		bool DetectStalledWalk(Job& Work, vec2 Pos, int Now, int TickSpeed)
-		{
-			if(!Work.m_Goal || Work.m_MobTargetCID >= 0)
-			{
-				Work.m_WalkCheckAt = 0;
-				return false;
-			}
-			if(Now < Work.m_WalkCheckAt)
-				return false;
-
-			const bool Stalled = Work.m_WalkCheckAt && distance_squared(Pos, Work.m_WalkCheckpoint) < 32.f * 32.f;
-			Work.m_WalkCheckpoint = Pos;
-			Work.m_WalkCheckAt = Stalled ? 0 : Now + 6 * TickSpeed;
-			return Stalled;
-		}
-
 		void HarvestNode(Job& Work, CPlayerBot* pBot, CCharacterBotAI* pCharacter, CEntityGatheringNode& Node, int Now, int TickSpeed)
 		{
 			auto* pGS = pBot->GS();
 			const vec2 Pos = pCharacter->GetPos();
 			const vec2 NodePos = Node.GetPos();
-			if(distance_squared(Pos, NodePos) > 64.f * 64.f || !CanReach(pGS, Pos, NodePos))
-				return;
-
-			Work.m_Goal.reset();
+			pCharacter->SetAim(NodePos - Pos, true);
 			auto* pOwner = pBot->GetEidolonOwner();
 			if(!pOwner || Now < Work.m_NextHarvestHit || !EidolonInventory::Ready(Work.m_Bag))
 				return;
 
 			Work.m_NextHarvestHit = Now + TickSpeed;
 			const int Damage = GatherDamage(pOwner->Attributes().Value(AttributeIdentifier::DMG));
-			pCharacter->SetAim(NodePos - Pos, true);
 			pGS->CreateHammerHit(NodePos);
 			int ID, Amount;
 			if(Node.Harvest(Damage, ID, Amount))
 				EidolonInventory::Store(Work.m_Bag, {{ID, Amount}});
 		}
 
+		bool InRange(CCharacterBotAI* pCharacter, const WorkPoint& Point)
+		{
+			const vec2 Pos = pCharacter->GetPos();
+			const vec2 Target = Point.m_Target.m_Pos;
+			if(Point.m_Target.m_Bank)
+				return distance_squared(Pos, Point.m_Destination) <= 16.f * 16.f &&
+					pCharacter->IsGrounded() && CanCast(pCharacter->GS(), Pos, Target);
+
+			const float Range = Point.m_pNode ? 64.f : 80.f;
+			return distance_squared(Pos, Target) <= Range * Range && CanReach(pCharacter->GS(), Pos, Target);
+		}
+
 		void Search(Job& Work, CPlayerBot* pBot, CCharacterBotAI* pCharacter)
 		{
+			auto* pGS = pBot->GS();
 			const int Now = Instance::Server()->Tick();
 			const int TickSpeed = Instance::Server()->TickSpeed();
 			const vec2 Pos = pCharacter->GetPos();
-			const bool Stalled = DetectStalledWalk(Work, Pos, Now, TickSpeed);
+			bool Teleport = Work.m_Search.m_Waiting;
+			auto Point = FindPoint(pGS, Work.m_Site, Pos, Teleport, Work.m_Target);
 			Work.m_Goal.reset();
-			Work.m_MobTargetCID = -1;
+			Work.m_Target.reset();
 
-			const bool Teleport = Work.m_Search.m_Waiting;
-			const auto Point = Stalled ? std::nullopt : FindPoint(pBot->GS(), *Work.m_pSite, Pos, Teleport);
+			bool Arrived = Point && !Teleport && InRange(pCharacter, *Point);
+			if(Point && !Teleport && !Arrived)
+			{
+				const auto* pMob = pGS->GetPlayerChar(Point->m_Target.m_MobCID);
+				const float Distance = distance(Pos, Point->m_Destination);
+				if(Work.m_Approach.Stalled(Point->m_Target, Distance, pMob ? pMob->Health() : 0, Now, TickSpeed))
+				{
+					Teleport = true;
+					if(pMob)
+					{
+						if(auto Landing = FindLanding(pGS, Point->m_Target.m_Pos))
+							Point->m_Destination = *Landing;
+						else
+							Point.reset();
+					}
+				}
+			}
+			else
+				Work.m_Approach = {};
+
 			if(!Point)
 			{
+				Work.m_Approach = {};
 				Work.m_Search.Miss(Now, TickSpeed);
 				return;
 			}
 
 			Work.m_Search.Found(Now, TickSpeed);
 			if(Teleport)
+			{
 				pCharacter->PlaceAt(Point->m_Destination, pBot->GetMaskVisibleForClients());
-			Work.m_Goal = Point->m_Destination;
-			Work.m_MobTargetCID = Point->m_Target;
-			if(Point->m_pNode)
+				Arrived = InRange(pCharacter, *Point);
+				Work.m_Approach = {};
+			}
+			Work.m_Target = Point->m_Target;
+			if(Point->m_Target.m_MobCID >= 0 || !Arrived)
+				Work.m_Goal = Point->m_Destination;
+			else if(Point->m_Target.m_Bank)
+			{
+				if(!pCharacter->m_pFishingRod && EidolonInventory::Ready(Work.m_Bag))
+					Cast(pCharacter, Point->m_Target.m_Pos);
+			}
+			else if(Point->m_pNode)
 				HarvestNode(Work, pBot, pCharacter, *Point->m_pNode, Now, TickSpeed);
 		}
 
@@ -100,11 +124,11 @@ namespace EidolonWork
 			if(It == s_Jobs.end())
 				return;
 			const auto& Work = It->second;
-			const auto& Site = *Work.m_pSite;
+			const auto& Site = Work.m_Site;
 			if(Work.m_BotCID >= 0)
 			{
 				auto* pGS = static_cast<CGS*>(Instance::GameServer(Site.m_World));
-				auto* pBot = dynamic_cast<CPlayerBot*>(pGS->GetPlayer(Work.m_BotCID));
+				auto* pBot = pGS ? dynamic_cast<CPlayerBot*>(pGS->GetPlayer(Work.m_BotCID)) : nullptr;
 				if(pBot && IsWorker(pBot) && pBot->GetBotMobID() == CID)
 					pGS->DestroyPlayer(Work.m_BotCID);
 			}
@@ -136,7 +160,7 @@ namespace EidolonWork
 		{
 			auto* pServer = Instance::Server();
 			const int CID = pOwner->GetCID();
-			const int World = Work.m_pSite->m_World;
+			const int World = Work.m_Site.m_World;
 			const int ID = Work.m_Bag.m_Eidolon;
 			auto* pItem = pOwner->GetItem(ID);
 			const auto* pInfo = pItem->Info()->Eidolon();
@@ -158,8 +182,16 @@ namespace EidolonWork
 			if(Status != EWorldStatus::Ready)
 				return true;
 			auto* pWorld = static_cast<CGS*>(pServer->GameServer(World));
+			if(!pWorld)
+				return false;
 			if(Work.m_BotCID < 0)
 			{
+				if(Work.m_Site.m_Task == EEidolonTask::Fishing &&
+					!pWorld->Core()->EidolonManager()->FishingSpots().contains(Work.m_Site.m_Source))
+				{
+					pOwner->GS()->Chat(CID, "No fishing spot found for '{}' in this world.", Work.m_Site.m_Name);
+					return false;
+				}
 				auto* pBot = pWorld->CreateBot(TYPE_BOT_EIDOLON, pInfo->m_BotID, CID);
 				if(!pBot)
 				{
@@ -172,7 +204,7 @@ namespace EidolonWork
 			}
 			auto* pBot = dynamic_cast<CPlayerBot*>(pWorld->GetPlayer(Work.m_BotCID));
 			const bool SpawnTimedOut = pServer->Tick() - Work.m_SpawnRequestedAt > 10 * pServer->TickSpeed();
-			if(!IsWorker(pBot) || (!pBot->GetCharacter() && SpawnTimedOut))
+			if(!IsWorker(pBot) || pBot->GetBotMobID() != CID || pBot->m_EidolonItemID != ID || (!pBot->GetCharacter() && SpawnTimedOut))
 			{
 				pOwner->GS()->Chat(CID, "Eidolon could not spawn in the work world.");
 				return false;
@@ -184,7 +216,7 @@ namespace EidolonWork
 	const CEidolonSite* Current(int ClientID)
 	{
 		const auto It = s_Jobs.find(ClientID);
-		return It == s_Jobs.end() ? nullptr : It->second.m_pSite;
+		return It == s_Jobs.end() ? nullptr : &It->second.m_Site;
 	}
 
 	bool IsWorker(const CPlayerBot* pBot)
@@ -193,23 +225,37 @@ namespace EidolonWork
 			return false;
 		const auto It = s_Jobs.find(pBot->GetBotMobID());
 		return It != s_Jobs.end() && It->second.m_BotCID == pBot->GetCID() &&
-			It->second.m_pSite->m_World == pBot->GS()->GetWorldID();
+			It->second.m_Bag.m_Eidolon == pBot->m_EidolonItemID &&
+			It->second.m_Site.m_World == pBot->GS()->GetWorldID();
 	}
 
 	bool KeepActive(const CPlayerBot* pBot)
 	{
-		return IsWorker(pBot) || (pBot->GetBotType() == TYPE_BOT_MOB &&
+		return IsWorker(pBot) || (!s_Hunts.empty() && pBot->GetBotType() == TYPE_BOT_MOB &&
 			s_Hunts.contains({pBot->GS()->GetWorldID(), pBot->GetBotMobID()}));
 	}
 
-	bool CanHunt(const CPlayerBot* pBot, const CPlayerBot* pMob)
+	bool CanHunt(const CPlayerBot* pBot, CPlayerBot* pMob)
 	{
 		if(!pMob || !IsWorker(pBot) || pMob->GetBotType() != TYPE_BOT_MOB || pBot->GS() != pMob->GS())
 			return false;
-		const auto* pSite = Current(pBot->GetBotMobID());
-		const auto* pChar = pMob->GetCharacter();
-		return pSite->m_Task == EEidolonTask::Farming && pMob->GetBotMobID() == pSite->m_Source &&
-			pChar && !Occupied(pBot->GS(), pChar->GetPos());
+		const auto& Work = s_Jobs.at(pBot->GetBotMobID());
+		return !Work.m_Died && Work.m_Site.m_Task == EEidolonTask::Farming && Work.m_Target &&
+			Work.m_Target->m_MobCID == pMob->GetCID() && ValidMob(pMob, Work.m_Site.m_Source) &&
+			!Occupied(pBot->GS(), pMob->GetCharacter()->GetPos());
+	}
+
+	bool CatchFish(CPlayerBot* pBot, int Source, int ItemID, int Amount)
+	{
+		if(!IsWorker(pBot))
+			return false;
+		const auto& Work = s_Jobs.at(pBot->GetBotMobID());
+		if(Work.m_Died || Work.m_Site.m_Task != EEidolonTask::Fishing || Work.m_Site.m_Source != Source ||
+			!Work.m_Target || !Work.m_Target->m_Bank || Work.m_Goal || !pBot->GetCharacter() || !EidolonInventory::Ready(Work.m_Bag) ||
+			Occupied(pBot->GS(), pBot->GetCharacter()->GetPos()) || Occupied(pBot->GS(), Work.m_Target->m_Pos))
+			return false;
+		EidolonInventory::Store(Work.m_Bag, {{ItemID, Amount}});
+		return true;
 	}
 
 	void Start(CPlayer* pOwner, int ItemID, const CEidolonSite& Site)
@@ -220,7 +266,7 @@ namespace EidolonWork
 		pOwner->TryRemoveEidolon();
 		auto& Work = s_Jobs[CID];
 		Work.m_Bag = {pOwner->Account()->GetID(), ItemID};
-		Work.m_pSite = &Site;
+		Work.m_Site = Site;
 		if(Site.m_Task == EEidolonTask::Farming)
 			++s_Hunts[{Site.m_World, Site.m_Source}];
 	}
@@ -242,7 +288,7 @@ namespace EidolonWork
 		for(auto It = s_Jobs.begin(); It != s_Jobs.end();)
 		{
 			auto& [CID, Work] = *It++;
-			const int World = Work.m_pSite->m_World;
+			const int World = Work.m_Site.m_World;
 			auto* pGS = static_cast<CGS*>(pServer->GameServerPlayer(CID));
 			auto* pOwner = pGS ? pGS->GetPlayer(CID, true) : nullptr;
 			if(!pOwner || pOwner->Account()->GetID() != Work.m_Bag.m_Account)
@@ -265,17 +311,26 @@ namespace EidolonWork
 	{
 		auto& Work = s_Jobs.at(pBot->GetBotMobID());
 		if(Work.m_Search.Due(Instance::Server()->Tick()))
+		{
 			Search(Work, pBot, pCharacter);
+			if(auto* pRod = pCharacter->m_pFishingRod; pRod && (!Work.m_Target || Work.m_Goal || !pRod->Targets(Work.m_Target->m_Pos)))
+				pRod->MarkForDestroy();
+		}
+		const int MobCID = Work.m_Target ? Work.m_Target->m_MobCID : -1;
 		pBot->m_TargetPos = Work.m_Goal;
 		auto* pTarget = pCharacter->AI()->GetTarget();
-		if(Work.m_MobTargetCID < 0)
+		if(MobCID < 0)
 			pTarget->Reset();
 		if(!Work.m_Goal)
-			return;
-		if(Work.m_MobTargetCID >= 0)
 		{
-			auto* pMob = dynamic_cast<CPlayerBot*>(pBot->GS()->GetPlayer(Work.m_MobTargetCID));
-			if(!CanHunt(pBot, pMob))
+			if(pCharacter->m_Core.m_HookState == HOOK_GRABBED)
+				pCharacter->ResetHook();
+			return;
+		}
+		if(MobCID >= 0)
+		{
+			auto* pMob = dynamic_cast<CPlayerBot*>(pBot->GS()->GetPlayer(MobCID));
+			if(!ValidMob(pMob, Work.m_Site.m_Source))
 			{
 				pTarget->Reset();
 				pBot->m_TargetPos.reset();
@@ -284,10 +339,11 @@ namespace EidolonWork
 			}
 			const vec2 Pos = pMob->GetCharacter()->GetPos();
 			pBot->m_TargetPos = Pos;
-			pTarget->Set(Work.m_MobTargetCID, 100);
+			if(pTarget->GetCID() != MobCID)
+				pTarget->Set(MobCID, 100);
 			if(EidolonInventory::Ready(Work.m_Bag) && CanReach(pBot->GS(), pCharacter->GetPos(), Pos))
 			{
-				pCharacter->SetAim(Pos - pCharacter->GetPos());
+				pCharacter->SetAim(Pos - pCharacter->GetPos(), true);
 				pCharacter->SelectWeaponAtRandomInterval();
 				pCharacter->Fire();
 			}
@@ -312,7 +368,7 @@ namespace EidolonWork
 		{
 			const int KillerAccount = pKiller->Account()->GetID();
 			if(KillerAccount != Work.m_Bag.m_Account)
-				EidolonInventory::Deliver(Work.m_Bag, KillerAccount);
+				EidolonInventory::SendPenalty(Work.m_Bag, KillerAccount);
 		}
 	}
 

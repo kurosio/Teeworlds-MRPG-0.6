@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 
-enum class EEidolonTask { Harvesting, Mining, Farming };
+enum class EEidolonTask { Harvesting, Mining, Farming, Fishing };
 
 struct CEidolonSite
 {
@@ -13,6 +13,12 @@ struct CEidolonSite
 	int m_Level;
 	std::string m_Name;
 	std::vector<int> m_Drops;
+	int m_ProfessionLevel = m_Level;
+
+	bool Unlocked(int EidolonLevel, int ProfessionLevel) const
+	{
+		return EidolonLevel >= m_Level && ProfessionLevel >= m_ProfessionLevel;
+	}
 };
 
 class IServer;

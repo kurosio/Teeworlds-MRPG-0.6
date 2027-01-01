@@ -6,6 +6,7 @@
 #include <base/vmath.h>
 
 class CGS;
+class CPlayerBot;
 class CEntityGatheringNode;
 struct CEidolonSite;
 
@@ -23,16 +24,53 @@ namespace EidolonWork
 		return std::max(1, OwnerDamage / 10);
 	}
 
+	struct WorkTarget
+	{
+		vec2 m_Pos;
+		int m_MobCID = -1;
+		std::optional<vec2> m_Bank;
+
+		bool Matches(const WorkTarget& Other) const
+		{
+			return m_MobCID == Other.m_MobCID && (m_MobCID >= 0 || (m_Pos == Other.m_Pos && m_Bank == Other.m_Bank));
+		}
+	};
+
 	struct WorkPoint
 	{
 		vec2 m_Destination;
+		WorkTarget m_Target;
 		CEntityGatheringNode* m_pNode {};
-		int m_Target = -1;
 	};
 
 	bool Occupied(CGS* pGS, vec2 Pos);
+	bool ValidMob(CPlayerBot* pMob, int Source);
 	bool CanReach(CGS* pGS, vec2 Pos, vec2 Target);
-	std::optional<WorkPoint> FindPoint(CGS* pGS, const CEidolonSite& Site, vec2 From, bool Teleport);
+	std::optional<vec2> FindLanding(CGS* pGS, vec2 Target);
+	std::optional<WorkPoint> FindPoint(CGS* pGS, const CEidolonSite& Site, vec2 From, bool Teleport,
+		const std::optional<WorkTarget>& Preferred = std::nullopt);
+
+	struct ApproachProgress
+	{
+		std::optional<WorkTarget> m_Target;
+		float m_Distance {};
+		int m_Health {};
+		int m_LastProgress {};
+
+		bool Stalled(const WorkTarget& Target, float Distance, int Health, int Now, int TickSpeed)
+		{
+			constexpr float ProgressDistance = 32.f;
+			constexpr int TimeoutSeconds = 6;
+			if(!m_Target || !m_Target->Matches(Target) || m_Distance - Distance >= ProgressDistance || Health < m_Health)
+			{
+				m_Target = Target;
+				m_Distance = Distance;
+				m_Health = Health;
+				m_LastProgress = Now;
+			}
+			return Now - m_LastProgress >= TimeoutSeconds * TickSpeed;
+		}
+	};
 
 	struct SearchTimer
 	{

@@ -544,12 +544,24 @@ points stay in each player's inventory data.
 
 Apply `sql/upgrade_eidolon_inventory.sql` once to the shared database before upgrading an existing server.
 Fresh installations include the table in `mrpg_shared.sql`. The bag belongs to the account and equipment item ID.
-Each withdrawal writes the mailbox letter and debits the bag in one transaction. A player kill transfers
-one fifth of the total item count, rounded down across all stacks. Recall the worker to claim the balance by mail.
+Recall the worker and press **Collect items** to transfer the loot to your inventory. Items that do not fit
+remain in the bag. A player who kills another player's worker receives one fifth of the total item count
+by mail, rounded down across all stacks.
 
-The menu reads public collecting nodes (plant or ore) and non-boss mob groups with drops in default worlds at startup.
+The menu reads public collecting nodes (plant, ore or fish) and non-boss mob groups with drops in default worlds at startup.
 Configure `tw_nodes_collecting` with matching map switches for Harvesting and Mining. Farming uses `tw_bots_mobs`.
-The required Eidolon level is the higher of the world and source levels. The owner must stay online and keep the item equipped.
-Resource hits deal 10% of the owner's DMG once per second, rounded down with a minimum of one.
+The Eidolon must meet both the world and source level. The owner must meet the source level with Farmer
+for Harvesting, Miner for Mining, Fisherman for Fishing or the active combat class for Farming. The menu
+shows only available sites. The owner must stay online and keep the item equipped.
+Mining and Harvesting hits deal 10% of the owner's DMG once per second, rounded down with a minimum of one.
 Workers walk up to 1200 units and skip targets within 800 units of a player, including the owner.
 If no local target is free, the worker waits 10–20 seconds before looking for a safe landing in the same work world.
+
+If an Eidolon stops making progress for six seconds, it tries to teleport to a safe spot at its current target.
+Damage to a hunted mob counts as progress.
+
+For Fishing, set `tw_nodes_collecting.Type` to `fish` and match `SwitchID` to the water surface on the map.
+Place a `TILE_FISHING_MODE` tile on solid ground with a clear cast to that water. Both the bank and the
+water must be free of nearby players. The Eidolon brings its own rod, hooks automatically and uses the
+owner's Patience for each pull. It can keep pulling as long as it makes progress. The node's drops go
+to the Eidolon's bag. Player fishing bonuses and profession experience apply only to player catches.

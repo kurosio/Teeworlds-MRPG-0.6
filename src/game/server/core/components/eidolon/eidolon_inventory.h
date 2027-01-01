@@ -19,7 +19,8 @@ namespace EidolonInventory
 	bool KeepOpen(Key Bag);
 	void Store(Key Bag, Items Loot);
 	void Reload(Key Bag);
-	void Deliver(Key Bag, int Killer = 0);
+	void Claim(CPlayer* pPlayer, Key Bag);
+	void SendPenalty(Key Bag, int Killer);
 	bool Ready(Key Bag);
 	void Tick();
 }

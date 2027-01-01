@@ -17,6 +17,7 @@
 #include "core/command_processor.h"
 #include "core/tools/path_finder.h"
 #include "core/components/bots/bot_manager.h"
+#include "core/components/eidolon/eidolon_manager.h"
 #include "core/components/duties/duties_manager.h"
 #include "core/scenarios/managers/scenario_group_manager.h"
 #include "core/scenarios/managers/scenario_player_manager.h"
@@ -50,6 +51,7 @@ void CGS::ActivateWorld(std::unique_ptr<CWorldResources> pResources)
 {
 	m_pResources = std::move(pResources);
 	Core()->WorldManager()->InitCollectingNodes(std::move(m_pResources->m_Nodes));
+	Core()->EidolonManager()->InitFishing(this);
 	ForWorldHouses(m_WorldID, [](auto* pHouse) {
 		pHouse->GetDoorManager()->Attach();
 		pHouse->GetDecorationManager()->Init();
@@ -97,6 +99,7 @@ void CGS::DeactivateWorld()
 	m_JailPosition = {};
 	m_AllowedPVP = false;
 	mem_zero(m_aBroadcastStates, sizeof(m_aBroadcastStates));
+	Core()->EidolonManager()->ClearFishing();
 	m_pResources.reset();
 }
 

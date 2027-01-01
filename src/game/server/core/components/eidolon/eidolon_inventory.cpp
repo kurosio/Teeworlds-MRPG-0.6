@@ -2,6 +2,7 @@
 
 #include <engine/server/db/db_async.h>
 #include <game/server/gamecontext.h>
+#include <game/server/core/tools/db_async_context.h>
 
 namespace EidolonInventory
 {
@@ -27,9 +28,10 @@ namespace EidolonInventory
 	{
 		struct InventoryOperation
 		{
-			Items m_Items;
-			int m_Recipient {};
-			bool m_Penalty {};
+			Items m_Deposit;
+			int m_Killer {};
+			Items m_Claim;
+			std::shared_ptr<DbAsync::CContextBase> m_pClaimant;
 		};
 
 		struct Inventory
@@ -50,15 +52,8 @@ namespace EidolonInventory
 			bool m_Mailed {};
 		};
 
-		bool DebitLoot(Db::CTransaction& Tx, Key Bag, const Items& Payout, Items& Remaining, bool IsPenalty)
+		bool DebitLoot(Db::CTransaction& Tx, Key Bag, const Items& Payout, Items& Remaining)
 		{
-			if(!IsPenalty)
-			{
-				const auto Debit = Tx.Execute("DELETE FROM tw_eidolon_inventory "
-					"WHERE UserID=? AND EidolonID=? AND ItemID>0 AND Quantity>0", Db::Bind(Bag.m_Account, Bag.m_Eidolon));
-				return Debit.Ok() && Debit.AffectedRows() == Payout.size();
-			}
-
 			for(const auto& Entry : Payout)
 			{
 				const int ID = Entry.first;
@@ -76,28 +71,50 @@ namespace EidolonInventory
 			return true;
 		}
 
-		bool SendLoot(Db::CTransaction& Tx, Key Bag, const InventoryOperation& Op, Receipt& Result)
+		bool PayKiller(Db::CTransaction& Tx, Key Bag, int Killer, Receipt& Result)
 		{
-			auto& Remaining = Result.m_Items;
-			const auto Payout = Op.m_Penalty ? TakeShare(Remaining) : std::exchange(Remaining, Items{});
+			const auto Payout = TakeShare(Result.m_Items);
 			if(Payout.empty())
 				return true;
-			if(!DebitLoot(Tx, Bag, Payout, Remaining, Op.m_Penalty))
+			if(!DebitLoot(Tx, Bag, Payout, Result.m_Items))
 				return false;
 
 			CItemsContainer Attachments;
 			for(const auto& [ID, Count] : Payout)
 				Attachments.emplace_back(ID, Count);
 			const nlohmann::json Mail = {{"items", Attachments}};
-			const char* pDescription = Op.m_Penalty ? "Spoils from a defeated worker" : "Your collected resources";
 			Result.m_Mailed = Tx.Execute("INSERT INTO tw_accounts_mailbox (Name,Description,AttachedItems,UserID,Sender) "
-				"VALUES ('Eidolon loot',?,?,?,'Eidolon')", Db::Bind(pDescription, Mail.dump(), Op.m_Recipient)).Changed();
+				"VALUES ('Eidolon loot','Spoils from a defeated worker',?,?,'Eidolon')", Db::Bind(Mail.dump(), Killer)).Changed();
 			return Result.m_Mailed;
+		}
+
+		int Claimable(CPlayer* pPlayer, int ID, int Amount)
+		{
+			if(!pPlayer || !CItemDescription::Data().contains(ID))
+				return 0;
+			const auto* pItem = pPlayer->GetItem(ID);
+			const int Limit = pItem->Info()->IsStackable() ? std::numeric_limits<int>::max() : 1;
+			return std::clamp(Limit - std::max(0, pItem->GetValue()), 0, Amount);
+		}
+
+		void Receive(Key Bag, CPlayer* pPlayer, Items ItemsToGive)
+		{
+			if(pPlayer && pPlayer->Account()->GetID() == Bag.m_Account)
+			{
+				for(auto& [ID, Amount] : ItemsToGive)
+				{
+					const int Count = Claimable(pPlayer, ID, Amount);
+					if(Count && pPlayer->GetItem(ID)->Add(Count))
+						Amount -= Count;
+				}
+			}
+			// A disconnect or a newly occupied slot must not discard the withdrawal.
+			Store(Bag, std::move(ItemsToGive));
 		}
 
 		bool Apply(Db::CTransaction& Tx, Key Bag, const InventoryOperation& Op, Receipt& Result)
 		{
-			for(const auto& [ID, Amount] : Op.m_Items)
+			for(const auto& [ID, Amount] : Op.m_Deposit)
 			{
 				if(!Tx.Execute("INSERT INTO tw_eidolon_inventory (UserID,EidolonID,ItemID,Quantity) VALUES (?,?,?,?) "
 					"ON DUPLICATE KEY UPDATE Quantity=Quantity+VALUES(Quantity)",
@@ -107,7 +124,7 @@ namespace EidolonInventory
 
 			std::string Select = "SELECT ItemID,Quantity FROM tw_eidolon_inventory "
 				"WHERE UserID=? AND EidolonID=? AND ItemID>0 AND Quantity>0";
-			if(Op.m_Recipient)
+			if(Op.m_Killer || !Op.m_Claim.empty())
 				Select += " FOR UPDATE";
 			auto Rows = Tx.Execute(Select, Db::Bind(Bag.m_Account, Bag.m_Eidolon));
 			if(!Rows.Ok())
@@ -115,18 +132,28 @@ namespace EidolonInventory
 			while(Rows.Next())
 				Result.m_Items.emplace(Rows.GetInt("ItemID"), Rows.GetInt("Quantity"));
 
-			return !Op.m_Recipient || SendLoot(Tx, Bag, Op, Result);
+			if(Op.m_Killer)
+				return PayKiller(Tx, Bag, Op.m_Killer, Result);
+			for(const auto& [ID, Amount] : Op.m_Claim)
+			{
+				auto It = Result.m_Items.find(ID);
+				if(It == Result.m_Items.end() || It->second < Amount)
+					return false;
+				It->second -= Amount;
+			}
+			return DebitLoot(Tx, Bag, Op.m_Claim, Result.m_Items);
 		}
 
 		// Different pool connections may finish out of order. Queue a kill behind
 		// the last harvest and commit the debit and letter in the same transaction.
 		void Run(Key Bag)
 		{
-			const auto Op = s_Bags.at(Bag).m_Queue.front();
+			auto Op = std::move(s_Bags.at(Bag).m_Queue.front());
+			const auto pClaimant = std::move(Op.m_pClaimant);
 			auto Snapshot = std::make_shared<Receipt>();
 			Db::Transaction(Kind, [Bag, Op, Snapshot](Db::CTransaction& Tx) {
 				return Apply(Tx, Bag, Op, *Snapshot);
-			}).Then([Bag, Snapshot, Recipient = Op.m_Recipient](Db::CResultSet&& Result) {
+			}).Then([Bag, Snapshot, pClaimant, Granted = std::move(Op.m_Claim), Killer = Op.m_Killer](Db::CResultSet&& Result) mutable {
 				auto& State = s_Bags.at(Bag);
 				State.m_Queue.pop_front();
 				State.m_LastUse = Instance::Server()->Tick();
@@ -137,11 +164,13 @@ namespace EidolonInventory
 					dbg_msg("eidolon", "Inventory transaction failed (database error %d).", Result.Error().m_Code);
 				if(!State.m_Queue.empty())
 					Run(Bag);
+				if(pClaimant && Result.Ok())
+					Receive(Bag, pClaimant->GetPlayer(true), std::move(Granted));
 				auto* pGS = static_cast<CGS*>(Instance::GameServer());
 				if(!pGS)
 					return;
 				if(Snapshot->m_Mailed && Result.Ok())
-					pGS->ChatAccount(Recipient, "Eidolon loot has been sent to your mailbox.");
+					pGS->ChatAccount(Killer, "Eidolon loot has been sent to your mailbox.");
 				if(auto* pOwner = pGS->GetPlayerByUserID(Bag.m_Account))
 					pOwner->m_VotesData.UpdateVotesIf(MENU_EIDOLON);
 			});
@@ -186,9 +215,31 @@ namespace EidolonInventory
 			Enqueue(Bag, {});
 	}
 
-	void Deliver(Key Bag, int Killer)
+	void Claim(CPlayer* pPlayer, Key Bag)
 	{
-		Enqueue(Bag, {{}, Killer ? Killer : Bag.m_Account, Killer != 0});
+		if(!Ready(Bag) || !pPlayer || pPlayer->Account()->GetID() != Bag.m_Account)
+			return;
+
+		InventoryOperation Op;
+		for(const auto& [ID, Count] : s_Bags.at(Bag).m_Items)
+		{
+			const int Amount = Claimable(pPlayer, ID, Count);
+			if(Amount)
+				Op.m_Claim.emplace(ID, Amount);
+		}
+		if(Op.m_Claim.empty())
+		{
+			pPlayer->GS()->Chat(pPlayer->GetCID(), "No items can be collected right now.");
+			return;
+		}
+		Op.m_pClaimant = DbAsync::MakeContext(pPlayer->GetCID());
+		Enqueue(Bag, std::move(Op));
+	}
+
+	void SendPenalty(Key Bag, int Killer)
+	{
+		if(Killer > 0 && Killer != Bag.m_Account)
+			Enqueue(Bag, {{}, Killer});
 	}
 
 	void Tick()
@@ -224,6 +275,6 @@ namespace EidolonInventory
 				V.Add("{} x{}", It->second.GetName(), Count);
 		}
 		if(AllowClaim && !State.m_Items.empty() && State.m_Queue.empty())
-			V.AddOption("EIDOLON_CLAIM", Eidolon, "Send gathered items to my mailbox");
+			V.AddOption("EIDOLON_CLAIM", Eidolon, "Collect items");
 	}
 }

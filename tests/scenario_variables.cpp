@@ -16,6 +16,8 @@
 #include <game/server/core/components/eidolon/eidolon_inventory.h>
 #include <game/server/core/components/eidolon/eidolon_catalog.h>
 #include <game/server/core/components/eidolon/eidolon_search.h>
+#include <game/server/core/components/eidolon/eidolon_manager.h>
+#include <game/server/core/entities/items/fishing_rod.h>
 #include <game/server/core/entities/items/gathering_node.h>
 #include <game/server/core/components/inventory/attribute_data.h>
 #include <game/server/gamecontext.h>
@@ -196,35 +198,54 @@ class TestArenaMap final : public IMap
 {
 	CMapItemGroup m_Group {};
 	CMapItemLayerTilemap m_Layer {};
-	CTile m_Tile {};
+	CMapItemLayerTilemap m_SwitchLayer {};
+	std::vector<CTile> m_Tiles;
+	std::vector<CSwitchTileExtra> m_Switch;
 
 public:
-	TestArenaMap()
+	explicit TestArenaMap(bool Pond)
 	{
 		m_Group.m_NumLayers = 1;
 		m_Layer.m_Layer.m_Type = LAYERTYPE_TILES;
 		m_Layer.m_Flags = TILESLAYERFLAG_GAME;
-		m_Layer.m_Width = m_Layer.m_Height = 1;
+		m_Layer.m_Width = Pond ? 20 : 1;
+		m_Layer.m_Height = Pond ? 8 : 1;
+		m_Tiles.resize(m_Layer.m_Width * m_Layer.m_Height);
+		if(Pond)
+		{
+			m_Group.m_NumLayers = 2;
+			m_SwitchLayer = m_Layer;
+			m_SwitchLayer.m_Version = 3;
+			m_SwitchLayer.m_Flags = TILESLAYERFLAG_SWITCH;
+			m_SwitchLayer.m_Switch = 1;
+			m_Switch.resize(m_Tiles.size());
+			m_Tiles[3 * 20 + 2].m_Index = TILE_FISHING_MODE;
+			m_Tiles[4 * 20 + 2].m_Index = TILE_SOLID;
+			m_Tiles[5 * 20 + 10].m_Index = TILE_WATER;
+			m_Switch[5 * 20 + 10].m_Number = 7;
+		}
 	}
-	int GetDataSize(int Index) const override { return Index == 0 ? sizeof(m_Tile) : 0; }
-	void* GetData(int Index) override { return Index == 0 ? &m_Tile : nullptr; }
+	int GetDataSize(int Index) const override { return Index == 0 ? m_Tiles.size() * sizeof(CTile) : m_Switch.size() * sizeof(CSwitchTileExtra); }
+	void* GetData(int Index) override { return Index == 0 ? static_cast<void*>(m_Tiles.data()) : static_cast<void*>(m_Switch.data()); }
 	void* GetDataSwapped(int Index) override { return GetData(Index); }
 	const char* GetDataString(int) override { return nullptr; }
 	void UnloadData(int) override { }
-	int NumData() const override { return 1; }
+	int NumData() const override { return m_Group.m_NumLayers; }
 	int GetItemSize(int Index) override { return Index == 0 ? sizeof(m_Group) : sizeof(m_Layer); }
 	void* GetItem(int Index, int*, int*) override
 	{
-		return Index == 0 ? static_cast<void*>(&m_Group) : static_cast<void*>(&m_Layer);
+		if(Index == 0)
+			return &m_Group;
+		return Index == 1 ? &m_Layer : &m_SwitchLayer;
 	}
 	void GetType(int Type, int* pStart, int* pNum) override
 	{
 		*pStart = Type == MAPITEMTYPE_LAYER ? 1 : 0;
-		*pNum = Type == MAPITEMTYPE_GROUP || Type == MAPITEMTYPE_LAYER ? 1 : 0;
+		*pNum = Type == MAPITEMTYPE_LAYER ? m_Group.m_NumLayers : Type == MAPITEMTYPE_GROUP ? 1 : 0;
 	}
 	int FindItemIndex(int, int) override { return -1; }
 	void* FindItem(int, int) override { return nullptr; }
-	int NumItems() const override { return 2; }
+	int NumItems() const override { return 1 + m_Group.m_NumLayers; }
 };
 
 class TestCharacterHealth : public CCharacter
@@ -271,7 +292,7 @@ struct TestArena
 	TestArenaMap m_Map;
 	CGS m_Game;
 
-	TestArena()
+	explicit TestArena(bool Pond = false) : m_Map(Pond)
 	{
 		assert(m_pKernel->RegisterInterface<IServer>(m_pServer.get(), false));
 		assert(m_pKernel->RegisterInterface(m_pConsole.get(), false));
@@ -363,6 +384,19 @@ static void TestEidolonSearch()
 		assert(!Timer.m_Waiting && Timer.m_Next == 1575);
 	}
 
+	ApproachProgress Approach;
+	const WorkTarget Node {vec2(1000, 0)};
+	assert(!Approach.Stalled(Node, 1000.f, 0, 0, 50));
+	assert(!Approach.Stalled(Node, 990.f, 0, 150, 50));
+	assert(Approach.Stalled(Node, 1005.f, 0, 300, 50));
+	assert(!Approach.Stalled(Node, 950.f, 0, 300, 50));
+	assert(!Approach.Stalled(WorkTarget{vec2(1010, 0)}, 960.f, 0, 600, 50));
+
+	const WorkTarget Mob {vec2(1100, 0), 100};
+	assert(!Approach.Stalled(Mob, 1000.f, 10, 650, 50));
+	assert(!Approach.Stalled(WorkTarget{vec2(1140, 0), 100}, 1040.f, 9, 950, 50));
+	assert(Approach.Stalled(WorkTarget{vec2(1200, 0), 100}, 1100.f, 9, 1250, 50));
+
 	TestArena Arena;
 	auto* pGS = &Arena.m_Game;
 	GatheringNode Ore;
@@ -370,12 +404,18 @@ static void TestEidolonSearch()
 	Ore.Health = 10;
 	Ore.m_vItems.addElement(51, 100);
 	const CEidolonSite Site {EEidolonTask::Mining, 0, Ore.m_ID, 1, "Ore", {51}};
+	const CEidolonSite Advanced {EEidolonTask::Fishing, 1, 100, 50, "Lake", {51}, 10};
+	assert(!Advanced.Unlocked(49, 10) && !Advanced.Unlocked(50, 9));
+	assert(Advanced.Unlocked(50, 10) && Advanced.Unlocked(70, 20));
 	const vec2 Origin(16, 16);
 	CEntityGatheringNode Near(&pGS->m_World, &Ore, Origin + vec2(1200, 0), CEntityGatheringNode::GATHERING_NODE_ORE);
 	CEntityGatheringNode Far(&pGS->m_World, &Ore, Origin + vec2(3000, 0), CEntityGatheringNode::GATHERING_NODE_ORE);
 	auto Local = FindPoint(pGS, Site, Origin, false);
 	assert(Local && Local->m_pNode == &Near);
 	assert(!FindPoint(pGS, Site, Origin - vec2(1, 0), false));
+
+	const auto Preferred = FindPoint(pGS, Site, Far.GetPos(), true, Local->m_Target);
+	assert(Preferred && Preferred->m_pNode == &Near);
 
 	pGS->OnClientConnected(0);
 	auto* pPlayer = pGS->GetPlayer(0);
@@ -385,6 +425,8 @@ static void TestEidolonSearch()
 	assert(!FindPoint(pGS, Site, Origin, false));
 	auto Remote = FindPoint(pGS, Site, Origin, true);
 	assert(Remote && Remote->m_pNode == &Far && !Occupied(pGS, Remote->m_Destination));
+	const auto Unoccupied = FindPoint(pGS, Site, Origin, true, Local->m_Target);
+	assert(Unoccupied && Unoccupied->m_pNode == &Far);
 	int ID, Amount;
 	assert(Far.Harvest(10, ID, Amount));
 	assert(!FindPoint(pGS, Site, Origin, true));
@@ -393,9 +435,57 @@ static void TestEidolonSearch()
 	assert(FindPoint(pGS, Site, Origin, true));
 }
 
+static void TestEidolonFishing()
+{
+	using namespace EidolonWork;
+	TestArena Arena(true);
+	auto* pGS = &Arena.m_Game;
+	GatheringNode Fish;
+	Fish.m_ID = 123;
+	Fish.Health = 5;
+	Fish.m_vItems.addElement(51, 100);
+	assert(pGS->Collision()->AddCollectingNode("fish", 7, Fish));
+	auto* pManager = pGS->Core()->EidolonManager();
+	pManager->InitFishing(pGS);
+	const CEidolonSite Site {EEidolonTask::Fishing, 0, Fish.m_ID, 1, "Pond", {51}};
+	const vec2 Bank(80, 112);
+	const vec2 Water(336, 176);
+	auto Point = FindPoint(pGS, Site, Bank, false);
+	assert(Point && Point->m_Destination == Bank && Point->m_Target.m_Pos == Water);
+	assert(!CanCast(pGS, Bank + vec2(32, 0), Water));
+	assert(!FindPoint(pGS, Site, Bank + vec2(1201, 0), false));
+	assert(FindPoint(pGS, Site, Bank + vec2(1201, 0), true));
+	auto WrongSite = Site;
+	WrongSite.m_Source++;
+	assert(!FindPoint(pGS, WrongSite, Bank, true));
+
+	pGS->OnClientConnected(0);
+	auto* pPlayer = pGS->GetPlayer(0);
+	auto* pChar = new(0) CCharacter(&pGS->m_World);
+	pChar->Spawn(pPlayer, Water + vec2(800, 0));
+	TestPlayerCharacter::Attach(*pPlayer, pChar);
+	assert(!FindPoint(pGS, Site, Bank, true));
+	pChar->ChangePosition(Bank - vec2(800, 0));
+	assert(!FindPoint(pGS, Site, Bank, true));
+	pChar->ChangePosition(Bank - vec2(801, 0));
+	assert(FindPoint(pGS, Site, Bank, true));
+	pManager->ClearFishing();
+	assert(!FindPoint(pGS, Site, Bank, true));
+
+	auto* pOldRod = new CEntityFishingRod(&pGS->m_World, 0, Bank, vec2(0, 0), true, Water);
+	pChar->m_pFishingRod = new CEntityFishingRod(&pGS->m_World, 0, Bank, vec2(0, 0), true);
+	pOldRod->Tick();
+	assert(pOldRod->IsMarkedForDestroy());
+	delete pOldRod;
+	assert(pChar->m_pFishingRod);
+	delete pChar->m_pFishingRod;
+	assert(!pChar->m_pFishingRod);
+}
+
 static void TestEidolonAndCombat()
 {
 	TestEidolonSearch();
+	TestEidolonFishing();
 	TestArena Arena;
 	for(int Total = 0; Total <= 100; ++Total)
 	{

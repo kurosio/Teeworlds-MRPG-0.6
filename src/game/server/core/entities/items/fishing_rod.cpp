@@ -1,18 +1,21 @@
 #include "fishing_rod.h"
 
 #include <game/server/gamecontext.h>
+#include <game/server/playerbot.h>
+#include <game/server/core/components/eidolon/eidolon_fishing.h>
+#include <game/server/core/components/eidolon/eidolon_work.h>
 #include <game/server/entity_manager.h>
 #include <generated/server_data.h>
 
-CEntityFishingRod::CEntityFishingRod(CGameWorld* pGameWorld, int ClientID, vec2 Position, vec2 Force, bool AutoMode)
-	: CEntity(pGameWorld, CGameWorld::ENTTYPE_TOOLS, Position, 0, ClientID)
+CEntityFishingRod::CEntityFishingRod(CGameWorld* pGameWorld, int ClientID, vec2 Position, vec2 Force, bool AutoMode, std::optional<vec2> WorkerTarget)
+	: CEntity(pGameWorld, CGameWorld::ENTTYPE_TOOLS, Position, 0, ClientID), m_WorkerTarget(WorkerTarget)
 {
 	m_EndRodPoint = Position;
 	m_Rope.Init(NUM_ROPE_POINTS, Position, Force);
 	m_Fishing.m_State = FishingNow::WAITING;
 	m_Fishing.m_HookingTime = SERVER_TICK_SPEED * (5 + rand() % 14);
 	m_FloatInWater = false;
-	m_AutoMode = AutoMode;
+	m_AutoMode = AutoMode || m_WorkerTarget.has_value();
 	m_LastAutoPullTick = 0;
 
 	AddSnappingGroupIds(ROD, NUM_ROD_POINTS);
@@ -22,23 +25,16 @@ CEntityFishingRod::CEntityFishingRod(CGameWorld* pGameWorld, int ClientID, vec2 
 
 CEntityFishingRod::~CEntityFishingRod()
 {
-	if(auto* pChar = GS()->GetPlayerChar(m_ClientID))
+	if(auto* pChar = GS()->GetPlayerChar(m_ClientID); pChar && pChar->m_pFishingRod == this)
 		pChar->m_pFishingRod = nullptr;
 }
 
 vec2 CEntityFishingRod::CalculateRodPoint(bool FacingRight, size_t Segment) const
 {
-	static constexpr std::array<std::pair<vec2, vec2>, NUM_ROD_POINTS> s_aRodPositions = { {
-		{ vec2(0, 0),		vec2(100, -60) },
-		{ vec2(100, -60),	vec2(140, -50) },
-		{ vec2(140, -50),	vec2(160, -40) }
-	} };
-
-	if(Segment >= s_aRodPositions.size())
-		return m_Pos;
-
-	const auto& To = s_aRodPositions[Segment].second;
-	return FacingRight ? vec2(m_Pos.x + To.x, m_Pos.y + To.y) : vec2(m_Pos.x - To.x, m_Pos.y + To.y);
+	if(Segment == NUM_ROD_POINTS - 1)
+		return RodTip(m_Pos, FacingRight);
+	const vec2 Offset = Segment == 0 ? vec2(100, -60) : vec2(140, -50);
+	return m_Pos + vec2(FacingRight ? Offset.x : -Offset.x, Offset.y);
 }
 
 void CEntityFishingRod::UpdateRodEndPoint(const CCharacter* pChar)
@@ -54,7 +50,7 @@ void CEntityFishingRod::Tick()
 {
 	// check valid
 	auto* pChar = GS()->GetPlayerChar(m_ClientID);
-	if(!pChar || m_Rope.m_vPoints.size() < 2)
+	if(!pChar || pChar->m_pFishingRod != this || IsMarkedForDestroy() || m_Rope.m_vPoints.size() < 2)
 	{
 		MarkForDestroy();
 		return;
@@ -71,8 +67,15 @@ void CEntityFishingRod::Tick()
 	// away fish
 	if(m_Fishing.m_State == FishingNow::AWAY)
 	{
-		GS()->Chat(m_ClientID, "The fish got away!");
+		if(!m_WorkerTarget)
+			GS()->Chat(m_ClientID, "The fish got away!");
 		MarkForDestroy();
+		return;
+	}
+
+	if(m_WorkerTarget)
+	{
+		TickWorker(pChar);
 		return;
 	}
 
@@ -138,6 +141,54 @@ void CEntityFishingRod::Tick()
 	FishingTick(pPlayer, pFisherman, pNode, pRodName);
 }
 
+void CEntityFishingRod::TickWorker(CCharacter* pChar)
+{
+	auto* pBot = dynamic_cast<CPlayerBot*>(pChar->GetPlayer());
+	const vec2 Water = *m_WorkerTarget;
+	auto* pCollision = GS()->Collision();
+	auto* pNode = pCollision->GetFishNode(pCollision->GetSwitchTileNumber(Water).value_or(-1));
+	const auto* pSite = pBot ? EidolonWork::Current(pBot->GetBotMobID()) : nullptr;
+	const vec2 Pos = pChar->GetPos();
+	if(!pSite || pSite->m_Task != EEidolonTask::Fishing || !EidolonWork::IsWorker(pBot) ||
+		!pNode || pNode->m_ID != pSite->m_Source || pNode->m_vItems.isEmpty() ||
+		!pCollision->CheckPoint(Water, CCollision::COLFLAG_WATER) || !pChar->IsGrounded() ||
+		((Pos != m_Pos || !m_CastTicks) && !EidolonWork::CanCast(GS(), Pos, Water)))
+	{
+		MarkForDestroy();
+		return;
+	}
+
+	m_Pos = Pos;
+	m_EndRodPoint = RodTip(m_Pos, Water.x > m_Pos.x);
+	const float PreviousX = m_Rope.m_vPoints.back().x;
+	m_Rope.UpdatePhysics(pCollision, 3.f, 16.f, 64.f);
+	m_Rope.m_vPoints.front() = m_EndRodPoint;
+	auto& Float = m_Rope.m_vPoints.back();
+	const vec2 Surface = Water - vec2(0, 18);
+	const int CastDuration = std::max(1, Server()->TickSpeed() / 2);
+	if(m_CastTicks < CastDuration)
+	{
+		const float t = float(++m_CastTicks) / CastDuration;
+		Float = mix(m_EndRodPoint, Surface, t);
+		return;
+	}
+	if(!m_FloatInWater)
+	{
+		GS()->CreateSound(Water, SOUND_SFX_WATER);
+		m_FloatInWater = true;
+	}
+	Float = m_Fishing.m_State == FishingNow::PULLING ? vec2(PreviousX, Surface.y) : Surface;
+	FishingTick(pBot, nullptr, pNode, nullptr);
+}
+
+bool CEntityFishingRod::PullRequested()
+{
+	if(!m_WorkerTarget)
+		Server()->Input()->BlockInputGroup(m_ClientID, BLOCK_INPUT_FIRE);
+	return m_AutoMode ? Server()->Tick() - m_LastAutoPullTick >= Server()->TickSpeed() - 1 :
+		Server()->Input()->IsKeyClicked(m_ClientID, KEY_EVENT_FIRE);
+}
+
 void CEntityFishingRod::FishingTick(CPlayer* pPlayer, CProfession* pFisherman, GatheringNode* pNode, const char* pRodName)
 {
 	m_Fishing.m_HookingTime--;
@@ -147,7 +198,7 @@ void CEntityFishingRod::FishingTick(CPlayer* pPlayer, CProfession* pFisherman, G
 	{
 		if(m_Fishing.m_State == FishingNow::HOOKING)
 		{
-			const auto HookingNextTime = pPlayer->GetItem(itFishBait)->IsEquipped() ? 10 : 15;
+			const auto HookingNextTime = !m_WorkerTarget && pPlayer->GetItem(itFishBait)->IsEquipped() ? 10 : 15;
 			m_Fishing.m_State = FishingNow::WAITING;
 			m_Fishing.m_HookingTime = SERVER_TICK_SPEED * (3 + HookingNextTime);
 		}
@@ -170,8 +221,9 @@ void CEntityFishingRod::FishingTick(CPlayer* pPlayer, CProfession* pFisherman, G
 			GS()->CreateSound(lastPoint, SOUND_SFX_WATER);
 		}
 
-		GS()->Broadcast(m_ClientID, BroadcastPriority::GameInformation, 50, "Waiting for fish: '{}' | Rod: {} | Mode: {}",
-			pNode->Name, pRodName, m_AutoMode ? "Auto" : "Manual");
+		if(!m_WorkerTarget)
+			GS()->Broadcast(m_ClientID, BroadcastPriority::GameInformation, 50, "Waiting for fish: '{}' | Rod: {} | Mode: {}",
+				pNode->Name, pRodName, m_AutoMode ? "Auto" : "Manual");
 		return;
 	}
 
@@ -186,11 +238,7 @@ void CEntityFishingRod::FishingTick(CPlayer* pPlayer, CProfession* pFisherman, G
 			m_Rope.SetForce(vec2(0.f, 5.f));
 		}
 
-		// input key fire
-		Server()->Input()->BlockInputGroup(m_ClientID, BLOCK_INPUT_FIRE);
-		const bool ManualPull = !m_AutoMode && Server()->Input()->IsKeyClicked(m_ClientID, KEY_EVENT_FIRE);
-		const bool AutoPull = m_AutoMode && (Server()->Tick() - m_LastAutoPullTick) >= (Server()->TickSpeed() - 1);
-		if(ManualPull || AutoPull)
+		if(PullRequested())
 		{
 			m_Fishing.m_State = FishingNow::PULLING;
 			m_Fishing.m_Health = pNode->Health;
@@ -198,8 +246,9 @@ void CEntityFishingRod::FishingTick(CPlayer* pPlayer, CProfession* pFisherman, G
 			m_LastAutoPullTick = Server()->Tick();
 		}
 
-		const auto Sec = m_Fishing.m_HookingTime / Server()->TickSpeed();
-		GS()->Broadcast(m_ClientID, BroadcastPriority::GameInformation, 50, "Something's biting. Hook the fish! [{}s]", Sec);
+		if(!m_WorkerTarget)
+			GS()->Broadcast(m_ClientID, BroadcastPriority::GameInformation, 50, "Something's biting. Hook the fish! [{}s]",
+				m_Fishing.m_HookingTime / Server()->TickSpeed());
 		return;
 	}
 
@@ -214,13 +263,18 @@ void CEntityFishingRod::FishingTick(CPlayer* pPlayer, CProfession* pFisherman, G
 			m_Fishing.m_InterpolatedX = lastPoint.x;
 		}
 
-		// input key fire
-		Server()->Input()->BlockInputGroup(m_ClientID, BLOCK_INPUT_FIRE);
-		const bool ManualPull = !m_AutoMode && Server()->Input()->IsKeyClicked(m_ClientID, KEY_EVENT_FIRE);
-		const bool AutoPull = m_AutoMode && (Server()->Tick() - m_LastAutoPullTick) >= (Server()->TickSpeed() - 1);
-		if(ManualPull || AutoPull)
+		if(PullRequested())
 		{
-			const auto Damage = maximum(1, pPlayer->Attributes().Value(AttributeIdentifier::Patience));
+			auto* pFisher = m_WorkerTarget ? static_cast<CPlayerBot*>(pPlayer)->GetEidolonOwner() : pPlayer;
+			if(!pFisher)
+			{
+				MarkForDestroy();
+				return;
+			}
+			const auto Damage = maximum(1, pFisher->Attributes().Value(AttributeIdentifier::Patience));
+			// A worker with low Patience may need more than three automatic pulls.
+			if(m_WorkerTarget)
+				m_Fishing.m_HookingTime = Server()->TickSpeed() * 3;
 			m_Fishing.m_Health = maximum(m_Fishing.m_Health - Damage, 0);
 			m_LastAutoPullTick = Server()->Tick();
 
@@ -252,26 +306,22 @@ void CEntityFishingRod::FishingTick(CPlayer* pPlayer, CProfession* pFisherman, G
 			auto& lastPointRef = m_Rope.m_vPoints.back();
 			const auto ItemID = pNode->m_vItems.getRandomElement();
 			int Value = pNode->GetItemAmount(ItemID) + rand() % 2;
-			auto* pPlayerItem = pPlayer->GetItem(ItemID);
-			pPlayer->Account()->GetBonusManager().ApplyBonuses(MultiplierType::FishingDrop, &Value);
-			pFisherman->AddExperience(pNode->Level * 2);
-
-			// Module: double line chance
-			Chance DoubleLineChance(10.f);
-			if (pPlayer->GetItem(itDoubleLine)->IsEquipped() && DoubleLineChance())
+			if(m_WorkerTarget)
 			{
-				GS()->Chat(m_ClientID, "Double line activated! You caught double the fish!");
-				Value *= 2;
+				if(!EidolonWork::CatchFish(static_cast<CPlayerBot*>(pPlayer), pNode->m_ID, ItemID, Value))
+				{
+					MarkForDestroy();
+					return;
+				}
 			}
-
-			pPlayerItem->Add(Value);
-
-			// create design drop pickup
-			const auto DesignPos = vec2(m_EndRodPoint.x, m_EndRodPoint.y - 24.f);
-			GS()->EntityManager()->DesignRandomDrop(2 + rand() % 2, 8.0f, DesignPos, Server()->TickSpeed(), POWERUP_HEALTH, 0, CmaskOne(pPlayer->GetCID()));
+			else
+				RewardPlayer(pPlayer, pFisherman, pNode, ItemID, Value);
 			lastPointRef = m_EndRodPoint;
 			m_Fishing.m_State = FishingNow::SUCCESS;
 		}
+
+		if(m_WorkerTarget)
+			return;
 
 		// information
 		auto health = m_Fishing.m_Health;
@@ -283,13 +333,34 @@ void CEntityFishingRod::FishingTick(CPlayer* pPlayer, CProfession* pFisherman, G
 	}
 }
 
+void CEntityFishingRod::RewardPlayer(CPlayer* pPlayer, CProfession* pFisherman, GatheringNode* pNode, int ItemID, int Value)
+{
+	auto* pPlayerItem = pPlayer->GetItem(ItemID);
+	pPlayer->Account()->GetBonusManager().ApplyBonuses(MultiplierType::FishingDrop, &Value);
+	pFisherman->AddExperience(pNode->Level * 2);
+
+	// Module: double line chance
+	Chance DoubleLineChance(10.f);
+	if (pPlayer->GetItem(itDoubleLine)->IsEquipped() && DoubleLineChance())
+	{
+		GS()->Chat(m_ClientID, "Double line activated! You caught double the fish!");
+		Value *= 2;
+	}
+
+	pPlayerItem->Add(Value);
+
+	// create design drop pickup
+	const auto DesignPos = vec2(m_EndRodPoint.x, m_EndRodPoint.y - 24.f);
+	GS()->EntityManager()->DesignRandomDrop(2 + rand() % 2, 8.0f, DesignPos, Server()->TickSpeed(), POWERUP_HEALTH, 0, CmaskOne(pPlayer->GetCID()));
+}
+
 void CEntityFishingRod::Snap(int SnappingClient)
 {
 	if(NetworkClipped(SnappingClient))
 		return;
 
 	auto* pChar = GS()->GetPlayerChar(m_ClientID);
-	if(!pChar)
+	if(!pChar || pChar->m_pFishingRod != this || IsMarkedForDestroy())
 		return;
 
 	// initialize variables
@@ -298,7 +369,7 @@ void CEntityFishingRod::Snap(int SnappingClient)
 		return;
 
 	const auto curTick = Server()->Tick();
-	const bool facingRight = (pChar->m_LatestInput.m_TargetX > 0.f);
+	const bool facingRight = m_WorkerTarget ? m_WorkerTarget->x > m_Pos.x : pChar->m_LatestInput.m_TargetX > 0;
 
 	// draw fishingrod segments
 	const auto numSegments = minimum((*pvRodIds).size(), (size_t)NUM_ROD_POINTS);

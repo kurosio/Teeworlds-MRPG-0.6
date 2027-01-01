@@ -99,7 +99,28 @@ void CEidolonManager::OnPlayerProfessionExperience(CPlayer* pPlayer, CProfession
 
 namespace
 {
-	constexpr const char* s_aTasks[] = {"Harvesting", "Mining", "Farming"};
+	struct TaskInfo
+	{
+		const char* m_pName;
+		ProfessionIdentifier m_Profession;
+	};
+
+	constexpr TaskInfo s_aTasks[] = {
+		{"Harvesting", ProfessionIdentifier::Farmer},
+		{"Mining", ProfessionIdentifier::Miner},
+		{"Farming", ProfessionIdentifier::None},
+		{"Fishing", ProfessionIdentifier::Fisherman},
+	};
+
+	const CProfession* WorkProfession(CPlayer* pPlayer, EEidolonTask Task)
+	{
+		if(Task == EEidolonTask::Farming)
+		{
+			const auto* pClass = pPlayer->Account()->GetActiveProfession();
+			return pClass && pClass->IsProfessionType(PROFESSION_TYPE_WAR) ? pClass : nullptr;
+		}
+		return pPlayer->Account()->GetProfession(s_aTasks[static_cast<int>(Task)].m_Profession);
+	}
 
 	CPlayerItem* Equipped(CPlayer* pPlayer)
 	{
@@ -116,56 +137,64 @@ namespace
 		return pItem && ReadProgress(pItem, Data, Level, Experience, Points) ? Level : 0;
 	}
 
+	void ShowSite(int CID, int ItemID, int Index, const CEidolonSite& Site, const char* pJob)
+	{
+		const char* pWorld = Instance::Server()->GetWorldName(Site.m_World);
+		VoteWrapper Node(CID, VWF_STYLE_SIMPLE | VWF_UNIQUE, "Lv. {} | {} ({})", Site.m_Level, Site.m_Name, pWorld);
+		Node.Add("Requires Eidolon Lv. {} | {} Lv. {}", Site.m_Level, pJob, Site.m_ProfessionLevel);
+		Node.Add("Possible loot").BeginDepth();
+		for(int ID : Site.m_Drops)
+			Node.Add("{}", CItemDescription::Data().at(ID).GetName());
+		Node.EndDepth();
+		Node.AddOption("EIDOLON_START", MakeAnyList(Index, ItemID), "Send Eidolon here");
+	}
+
 	void ShowSites(CPlayer* pPlayer, int Task)
 	{
 		if(Task < 0 || Task >= (int)std::size(s_aTasks))
 			return;
-
 		const int CID = pPlayer->GetCID();
 		auto* pItem = Equipped(pPlayer);
 		const int Level = LevelOf(pItem);
-		const bool Busy = EidolonWork::Current(CID) != nullptr;
-		const bool CanWork = pItem && pItem->GetDurability() > 0 && !Busy;
-
-		VoteWrapper Header(CID, VWF_STYLE_DOUBLE | VWF_SEPARATE, "{}", s_aTasks[Task]);
+		const auto* pProfession = WorkProfession(pPlayer, static_cast<EEidolonTask>(Task));
+		VoteWrapper Header(CID, VWF_STYLE_DOUBLE | VWF_SEPARATE, "{}", s_aTasks[Task].m_pName);
 		if(!pItem)
 			Header.Add("Equip an Eidolon to send it to work.");
+		else if(EidolonWork::Current(CID))
+			Header.Add("Recall your Eidolon to choose another job.");
+		else if(pItem->GetDurability() <= 0)
+			Header.Add("Repair your Eidolon before sending it to work.");
+		else if(!pProfession)
+			Header.Add("Choose a profession before sending your Eidolon to work.");
 		else
 		{
-			Header.Add("Your Eidolon: level {}", Level);
-			Header.Add("Slots available as you level up Eidolon");
-			if(Busy)
-				Header.Add("Recall your Eidolon to choose another job.");
-			else if(pItem->GetDurability() <= 0)
-				Header.Add("Repair your Eidolon before sending it to work.");
-		}
-
-		const auto& Sites = EidolonCatalog::Sites();
-		bool HasSites = false;
-		for(int Index = 0; Index < (int)Sites.size(); ++Index)
-		{
-			const auto& Site = Sites[Index];
-			if((int)Site.m_Task != Task)
-				continue;
-			HasSites = true;
-
-			const bool Available = Level >= Site.m_Level;
-			if(Available)
+			const int JobLevel = pProfession->GetLevel();
+			const char* pJob = GetProfessionName(pProfession->GetProfessionID());
+			Header.Add("You | Eidolon Lv. {} | {} Lv. {}", Level, pJob, JobLevel);
+			Header.Add("Level up your Eidolon and profession to unlock more sites.");
+			const auto& Sites = EidolonCatalog::Sites();
+			const CEidolonSite* pNext = nullptr;
+			bool HasSites = false;
+			for(int Index = 0; Index < (int)Sites.size(); ++Index)
 			{
-				const char* pWorld = Instance::Server()->GetWorldName(Site.m_World);
-				VoteWrapper Node(CID, VWF_STYLE_SIMPLE | VWF_UNIQUE, "Lv. {} | {} ({})", Site.m_Level, Site.m_Name, pWorld);
-				if (pItem && Level < Site.m_Level)
-					Node.Add("Requires Eidolon level {}", Site.m_Level);
-				Node.Add("Possible loot").BeginDepth();
-				for (int ID : Site.m_Drops)
-					Node.Add("{}", CItemDescription::Data().at(ID).GetName());
-				Node.EndDepth();
-				if (CanWork && Available)
-					Node.AddOption("EIDOLON_START", MakeAnyList(Index, pItem->GetID()), "Send Eidolon here");
+				const auto& Site = Sites[Index];
+				if((int)Site.m_Task != Task)
+					continue;
+				if(!Site.Unlocked(Level, JobLevel))
+				{
+					if(!pNext)
+						pNext = &Site;
+					continue;
+				}
+
+				HasSites = true;
+				ShowSite(CID, pItem->GetID(), Index, Site, pJob);
 			}
+			if(!HasSites)
+				Header.Add("No work sites available.");
+			if(pNext)
+				Header.Add("Next | Eidolon Lv. {} | {} Lv. {}", pNext->m_Level, pJob, pNext->m_ProfessionLevel);
 		}
-		if(!HasSites)
-			Header.Add("No work sites available.");
 	}
 }
 
@@ -195,12 +224,14 @@ bool CEidolonManager::OnPlayerVoteCommand(CPlayer* pPlayer, const char* pCmd, co
 		else if(!EidolonInventory::Ready(Bag))
 			GS()->Chat(CID, "Wait for the inventory to load.");
 		else if(Cmd == "EIDOLON_CLAIM" && Index == pItem->GetID())
-			EidolonInventory::Deliver(Bag);
+			EidolonInventory::Claim(pPlayer, Bag);
 		else if(Cmd == "EIDOLON_START" && Index >= 0 && Index < (int)EidolonCatalog::Sites().size() &&
 			GetIfExists<int>(Extras, 1, -1) == pItem->GetID())
 		{
 			const auto& Site = EidolonCatalog::Sites()[Index];
-			if(pItem->GetDurability() > 0 && LevelOf(pItem) >= Site.m_Level && pPlayer->GetCharacter())
+			const auto* pProfession = WorkProfession(pPlayer, Site.m_Task);
+			if(pItem->GetDurability() > 0 && pPlayer->GetCharacter() && pProfession &&
+				Site.Unlocked(LevelOf(pItem), pProfession->GetLevel()))
 			{
 				EidolonWork::Start(pPlayer, pItem->GetID(), Site);
 				GS()->Chat(CID, "Eidolon preparing for work in {}.", Server()->GetWorldName(Site.m_World));
@@ -249,7 +280,7 @@ bool CEidolonManager::OnSendMenuVotes(CPlayer* pPlayer, int Menulist)
 			if(pEquipped && pEquipped->GetDurability() <= 0)
 				VJobs.Add("Repair your Eidolon before sending it to work.");
 			for(int i = 0; i < (int)std::size(s_aTasks); ++i)
-				VJobs.AddMenu(MENU_EIDOLON_WORK, i, "{}", s_aTasks[i]);
+				VJobs.AddMenu(MENU_EIDOLON_WORK, i, "{}", s_aTasks[i].m_pName);
 		}
 
 		if(pEquipped)
