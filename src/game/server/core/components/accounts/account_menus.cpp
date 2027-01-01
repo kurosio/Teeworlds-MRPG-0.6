@@ -1,3 +1,4 @@
+#include <game/server/core/components/accounts/profession_bonuses.h>
 #include <game/server/core/balance/tuning_store.h>
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
@@ -33,6 +34,10 @@ void CAccountManager::AddMenuProfessionUpgrades(CPlayer* pPlayer, CProfession* p
 
 	VoteWrapper VUpgrades(ClientID, VWF_SEPARATE_OPEN | VWF_STYLE_SIMPLE, "{} upgrades", pProfName);
 	{
+		const auto Specialty = ProfessionBonuses::Specialty(ProfID);
+		if(Specialty != AttributeIdentifier::Unknown)
+			VUpgrades.Add("Level bonus: +{} {} (+1 every {} levels, max +{})", ProfessionBonuses::Points(pProf->GetLevel()),
+				GS()->GetAttributeInfo(Specialty)->GetName(), ProfessionBonuses::LevelsPerPoint, ProfessionBonuses::MaxPoints);
 		for(const auto& ID : pProf->GetAttributes() | std::views::keys)
 		{
 			const auto* pAttribute = GS()->GetAttributeInfo(ID);
@@ -150,6 +155,13 @@ bool CAccountManager::OnSendMenuVotes(CPlayer* pPlayer, int Menulist)
 		VClassSelector.AddMenu(MENU_UPGRADES_ATTRIBUTES_DETAIL, "Player Attributes: Details");
 		if(const auto* pActiveProf = pPlayer->Account()->GetActiveProfession())
 		{
+			switch(ActiveProfID)
+			{
+			case ProfessionIdentifier::Tank: VClassSelector.Add("-{}% damage from monsters", ProfessionBonuses::CombatPercent); break;
+			case ProfessionIdentifier::Dps: VClassSelector.Add("+{}% weapon damage to monsters", ProfessionBonuses::CombatPercent); break;
+			case ProfessionIdentifier::Healer: VClassSelector.Add("+{}% skill healing", ProfessionBonuses::CombatPercent); break;
+			default: break;
+			}
 			for(const auto& [ID, Percent] : pActiveProf->GetAmplifiers())
 			{
 				const auto pAttributeName = GS()->GetAttributeInfo(ID)->GetName();
@@ -444,7 +456,7 @@ bool CAccountManager::OnPlayerVoteCommand(CPlayer* pPlayer, const char* pCmd, co
 
 		// check valid profession
 		auto* pProfession = pPlayer->Account()->GetProfession(ProfessionID);
-		if(!pProfession)
+		if(!pProfession || !pProfession->GetAttributes().contains(AttributeID))
 			return false;
 
 		// check valid attribute
@@ -486,7 +498,9 @@ bool CAccountManager::OnPlayerVoteCommand(CPlayer* pPlayer, const char* pCmd, co
 			return true;
 		}
 
-		// change class
+		const auto* pClass = pPlayer->Account()->GetProfession(ProfessionID);
+		if(!pClass || !pClass->IsProfessionType(PROFESSION_TYPE_WAR) || !pPlayer->GetCharacter())
+			return false;
 		pPlayer->Account()->ChangeProfession(ProfessionID);
 		pPlayer->GetCharacter()->UpdateEquippedStats();
 		pPlayer->m_VotesData.ResetExtraID();

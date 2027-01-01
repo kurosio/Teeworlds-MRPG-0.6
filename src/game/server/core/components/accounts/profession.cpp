@@ -1,3 +1,4 @@
+#include <game/server/core/components/accounts/profession_bonuses.h>
 #include <game/server/core/balance/tuning_store.h>
 #include "profession.h"
 
@@ -112,22 +113,29 @@ void CProfession::AddExperience(uint64_t Experience)
 
 	// notify listener & progress bar
 	if(m_Level > OldLevel)
+	{
+		const auto ID = ProfessionBonuses::Specialty(m_ProfessionID);
+		if(ID != AttributeIdentifier::Unknown && ProfessionBonuses::Points(OldLevel) != ProfessionBonuses::Points(m_Level))
+		{
+			pPlayer->Attributes().Invalidate();
+			pPlayer->Attributes().Refresh(ID);
+		}
 		g_EventListenerManager.Notify<IEventListener::PlayerProfessionLevelUp>(pPlayer, this, OldLevel, m_Level);
+	}
 	g_EventListenerManager.Notify<IEventListener::PlayerProfessionLeveling>(pPlayer, this, m_Level);
 	pPlayer->ProgressBar(pProfessionName, m_Level, m_Experience, ExperienceNeed, Experience);
 }
 
 bool CProfession::Upgrade(AttributeIdentifier ID, int Units, int PricePerUnit)
 {
-	if(!m_Attributes.contains(ID))
+	auto It = m_Attributes.find(ID);
+	if(It == m_Attributes.end() || Units <= 0 || PricePerUnit <= 0 || Units > m_UpgradePoint / PricePerUnit)
+		return false;
+	if(It->second > std::numeric_limits<int>::max() - Units)
 		return false;
 
-	const auto TotalPrice = Units * PricePerUnit;
-	if(m_UpgradePoint < TotalPrice)
-		return false;
-
-	m_Attributes[ID] += Units;
-	m_UpgradePoint -= TotalPrice;
+	It->second += Units;
+	m_UpgradePoint -= Units * PricePerUnit;
 	Save();
 	return true;
 }
@@ -143,14 +151,22 @@ void CProfession::ResetUpgrades()
 
 	const int InitialValue = m_ProfessionType == PROFESSION_TYPE_OTHER ? 1 : 0;
 	int RefundedPointsTotal = 0;
-	for(auto& [ID, CurrentValue] : m_Attributes)
+	for(const auto& [ID, CurrentValue] : m_Attributes)
 	{
-		if(CurrentValue > InitialValue)
-			RefundedPointsTotal += (CurrentValue - InitialValue) * GS()->GetAttributeInfo(ID)->GetUpgradePrice();
-		CurrentValue = InitialValue;
+		if(CurrentValue <= InitialValue)
+			continue;
+		const int Price = GS()->GetAttributeInfo(ID)->GetUpgradePrice();
+		const int64_t Refund = int64_t(CurrentValue - InitialValue) * Price;
+		if(Price < 0 || Refund > std::numeric_limits<int>::max() - RefundedPointsTotal)
+			return;
+		RefundedPointsTotal += static_cast<int>(Refund);
 	}
-	m_UpgradePoint += RefundedPointsTotal;
+	if(m_UpgradePoint > std::numeric_limits<int>::max() - RefundedPointsTotal)
+		return;
 
+	for(auto& [ID, CurrentValue] : m_Attributes)
+		CurrentValue = InitialValue;
+	m_UpgradePoint += RefundedPointsTotal;
 	pPlayer->Attributes().Invalidate();
 	for(const auto& [ID, Value] : m_Attributes)
 		pPlayer->Attributes().Refresh(ID);

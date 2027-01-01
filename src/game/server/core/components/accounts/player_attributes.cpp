@@ -1,3 +1,4 @@
+#include <game/server/core/components/accounts/profession_bonuses.h>
 #include "player_attributes.h"
 
 #include <game/server/core/balance/balance.h>
@@ -9,12 +10,18 @@ void CPlayerAttributes::Recalculate() const
 	for(auto& [ID, Attribute] : m_Attributes)
 		Attribute.m_Raw = 0;
 
-	const auto AddItem = [this](const CPlayerItem& Item)
+	const auto AddValue = [this](AttributeIdentifier ID, int Value)
+	{
+		auto& Raw = m_Attributes[ID].m_Raw;
+		Raw = static_cast<int>(std::clamp<int64_t>(int64_t(Raw) + Value, 0, std::numeric_limits<int>::max()));
+	};
+
+	const auto AddItem = [&](const CPlayerItem& Item)
 	{
 		if(Item.GetDurability() <= 0 || !Item.Info()->HasAttributes())
 			return;
 		for(const auto& Attribute : Item.Info()->GetAttributes())
-			m_Attributes[Attribute.GetID()].m_Raw += Item.GetEnchantAttributeValue(Attribute.GetID());
+			AddValue(Attribute.GetID(), Item.GetEnchantAttributeValue(Attribute.GetID()));
 	};
 
 	const auto& Items = CPlayerItem::Data()[m_Player.GetCID()];
@@ -40,28 +47,29 @@ void CPlayerAttributes::Recalculate() const
 	{
 		AddSlots(Profession.GetEquippedSlots());
 		for(const auto& [ID, Value] : Profession.GetAttributes())
-			m_Attributes[ID].m_Raw += Value;
+			AddValue(ID, Value);
 	};
 
 	auto* pAccount = m_Player.Account();
 	AddSlots(pAccount->GetEquippedSlots());
-	if(auto* pActive = pAccount->GetActiveProfession())
+	if(auto* pActive = pAccount->GetActiveProfession(); pActive && pActive->IsProfessionType(PROFESSION_TYPE_WAR))
 	{
 		AddProfession(*pActive);
 		// Secondary professions do not receive the active profession's multiplier.
 		for(const auto& [ID, Amplifier] : pActive->GetAmplifiers())
 		{
 			if(Amplifier > 0.f)
-			{
-				int& Raw = m_Attributes[ID].m_Raw;
-				Raw += translate_to_percent_rest(Raw, Amplifier);
-			}
+				AddValue(ID, translate_to_percent_rest(m_Attributes[ID].m_Raw, Amplifier));
 		}
 	}
 	for(auto& Profession : pAccount->GetProfessions())
 	{
-		if(Profession.IsProfessionType(PROFESSION_TYPE_OTHER))
-			AddProfession(Profession);
+		if(!Profession.IsProfessionType(PROFESSION_TYPE_OTHER))
+			continue;
+		AddProfession(Profession);
+		const auto ID = ProfessionBonuses::Specialty(Profession.GetProfessionID());
+		if(ID != AttributeIdentifier::Unknown)
+			AddValue(ID, ProfessionBonuses::Points(Profession.GetLevel()));
 	}
 	m_Dirty = false;
 }

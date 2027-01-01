@@ -1,3 +1,4 @@
+#include <game/server/core/components/accounts/profession_bonuses.h>
 #include <game/server/core/balance/tuning_store.h>
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
@@ -1166,6 +1167,9 @@ bool CCharacter::TakeDamage(vec2 Force, int Damage, int FromCID, int Weapon, int
 		Damage = static_cast<int>(std::clamp<int64_t>(FromCID == m_ClientID ? Total / 2 : Total, 1, std::numeric_limits<int>::max()));
 	}
 
+	if(WeaponHit && !pFrom->IsBot() && m_pPlayer->IsBot() && static_cast<CPlayerBot*>(m_pPlayer)->IsCombatMob())
+		Damage = ProfessionBonuses::WeaponDamageToMob(Damage, pFrom->Account()->GetActiveProfessionID());
+
 	// skip empty damage
 	if(!Damage)
 		return false;
@@ -1220,6 +1224,8 @@ bool CCharacter::TakeDamage(vec2 Force, int Damage, int FromCID, int Weapon, int
 		if(MobEffect)
 			Damage = std::min(Damage, std::max(1, MaxHealth / 100));
 		Damage = m_MobDamageBudget.Consume(Damage, MaxHealth, Server()->Tick(), Server()->TickSpeed(), BossHit);
+		if(MonsterHit)
+			Damage = ProfessionBonuses::IncomingMobDamage(Damage, m_pPlayer->Account()->GetActiveProfessionID());
 		if(Damage <= 0)
 			return false;
 	}
