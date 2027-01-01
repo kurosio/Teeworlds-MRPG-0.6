@@ -43,12 +43,12 @@ namespace EidolonWork
 		CEntityGatheringNode* m_pNode {};
 	};
 
-	bool Occupied(CGS* pGS, vec2 Pos);
+	bool Occupied(CGS* pGS, vec2 Pos, int OwnerCID = -1);
 	bool ValidMob(CPlayerBot* pMob, int Source);
 	bool CanReach(CGS* pGS, vec2 Pos, vec2 Target);
-	std::optional<vec2> FindLanding(CGS* pGS, vec2 Target);
+	std::optional<vec2> FindLanding(CGS* pGS, vec2 Target, int OwnerCID = -1);
 	std::optional<WorkPoint> FindPoint(CGS* pGS, const CEidolonSite& Site, vec2 From, bool Teleport,
-		const std::optional<WorkTarget>& Preferred = std::nullopt);
+		const std::optional<WorkTarget>& Preferred = std::nullopt, int OwnerCID = -1);
 
 	struct ApproachProgress
 	{

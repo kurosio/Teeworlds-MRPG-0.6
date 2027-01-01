@@ -68,7 +68,7 @@ namespace EidolonWork
 			const int TickSpeed = Instance::Server()->TickSpeed();
 			const vec2 Pos = pCharacter->GetPos();
 			bool Teleport = Work.m_Search.m_Waiting;
-			auto Point = FindPoint(pGS, Work.m_Site, Pos, Teleport, Work.m_Target);
+			auto Point = FindPoint(pGS, Work.m_Site, Pos, Teleport, Work.m_Target, pBot->GetBotMobID());
 			Work.m_Goal.reset();
 			Work.m_Target.reset();
 
@@ -82,7 +82,7 @@ namespace EidolonWork
 					Teleport = true;
 					if(pMob)
 					{
-						if(auto Landing = FindLanding(pGS, Point->m_Target.m_Pos))
+						if(auto Landing = FindLanding(pGS, Point->m_Target.m_Pos, pBot->GetBotMobID()))
 							Point->m_Destination = *Landing;
 						else
 							Point.reset();
@@ -242,7 +242,7 @@ namespace EidolonWork
 		const auto& Work = s_Jobs.at(pBot->GetBotMobID());
 		return !Work.m_Died && Work.m_Site.m_Task == EEidolonTask::Farming && Work.m_Target &&
 			Work.m_Target->m_MobCID == pMob->GetCID() && ValidMob(pMob, Work.m_Site.m_Source) &&
-			!Occupied(pBot->GS(), pMob->GetCharacter()->GetPos());
+			!Occupied(pBot->GS(), pMob->GetCharacter()->GetPos(), pBot->GetBotMobID());
 	}
 
 	bool CatchFish(CPlayerBot* pBot, int Source, int ItemID, int Amount)
@@ -252,7 +252,8 @@ namespace EidolonWork
 		const auto& Work = s_Jobs.at(pBot->GetBotMobID());
 		if(Work.m_Died || Work.m_Site.m_Task != EEidolonTask::Fishing || Work.m_Site.m_Source != Source ||
 			!Work.m_Target || !Work.m_Target->m_Bank || Work.m_Goal || !pBot->GetCharacter() || !EidolonInventory::Ready(Work.m_Bag) ||
-			Occupied(pBot->GS(), pBot->GetCharacter()->GetPos()) || Occupied(pBot->GS(), Work.m_Target->m_Pos))
+			Occupied(pBot->GS(), pBot->GetCharacter()->GetPos(), pBot->GetBotMobID()) ||
+			Occupied(pBot->GS(), Work.m_Target->m_Pos, pBot->GetBotMobID()))
 			return false;
 		EidolonInventory::Store(Work.m_Bag, {{ItemID, Amount}});
 		return true;
