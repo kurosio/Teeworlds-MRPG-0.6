@@ -232,7 +232,7 @@ bool CMmoController::OnSendMenuVotes(CPlayer* pPlayer, int Menulist) const
 		VPersonal.AddMenu(MENU_EQUIPMENT, "\u26B0 Equipments");
 		VPersonal.AddMenu(MENU_MODULES, "\u26B1 Modules");
 		VPersonal.AddMenu(MENU_INVENTORY, "\u205C Inventory");
-		VPersonal.AddMenu(MENU_EIDOLON, "Eidolon");
+		VPersonal.AddMenu(MENU_EIDOLON, "\u2657 Eidolon");
 		VoteWrapper::AddEmptyline(ClientID);
 
 		// Group & Social

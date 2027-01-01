@@ -120,17 +120,20 @@ namespace
 	{
 		if(Task < 0 || Task >= (int)std::size(s_aTasks))
 			return;
+
 		const int CID = pPlayer->GetCID();
 		auto* pItem = Equipped(pPlayer);
 		const int Level = LevelOf(pItem);
 		const bool Busy = EidolonWork::Current(CID) != nullptr;
 		const bool CanWork = pItem && pItem->GetDurability() > 0 && !Busy;
+
 		VoteWrapper Header(CID, VWF_STYLE_DOUBLE | VWF_SEPARATE, "{}", s_aTasks[Task]);
 		if(!pItem)
 			Header.Add("Equip an Eidolon to send it to work.");
 		else
 		{
 			Header.Add("Your Eidolon: level {}", Level);
+			Header.Add("Slots available as you level up Eidolon");
 			if(Busy)
 				Header.Add("Recall your Eidolon to choose another job.");
 			else if(pItem->GetDurability() <= 0)
@@ -146,18 +149,20 @@ namespace
 				continue;
 			HasSites = true;
 
-			const bool Available = CanWork && Level >= Site.m_Level;
-			const int Flags = VWF_STYLE_SIMPLE | (Available ? VWF_SEPARATE : VWF_CLOSED);
-			const char* pWorld = Instance::Server()->GetWorldName(Site.m_World);
-			VoteWrapper Node(CID, Flags, "Lv. {} | {} ({})", Site.m_Level, Site.m_Name, pWorld);
-			if(pItem && Level < Site.m_Level)
-				Node.Add("Requires Eidolon level {}", Site.m_Level);
-			Node.Add("Possible loot").BeginDepth();
-			for(int ID : Site.m_Drops)
-				Node.Add("{}", CItemDescription::Data().at(ID).GetName());
-			Node.EndDepth();
+			const bool Available = Level >= Site.m_Level;
 			if(Available)
-				Node.AddOption("EIDOLON_START", MakeAnyList(Index, pItem->GetID()), "Send Eidolon here");
+			{
+				const char* pWorld = Instance::Server()->GetWorldName(Site.m_World);
+				VoteWrapper Node(CID, VWF_STYLE_SIMPLE | VWF_UNIQUE, "Lv. {} | {} ({})", Site.m_Level, Site.m_Name, pWorld);
+				if (pItem && Level < Site.m_Level)
+					Node.Add("Requires Eidolon level {}", Site.m_Level);
+				Node.Add("Possible loot").BeginDepth();
+				for (int ID : Site.m_Drops)
+					Node.Add("{}", CItemDescription::Data().at(ID).GetName());
+				Node.EndDepth();
+				if (CanWork && Available)
+					Node.AddOption("EIDOLON_START", MakeAnyList(Index, pItem->GetID()), "Send Eidolon here");
+			}
 		}
 		if(!HasSites)
 			Header.Add("No work sites available.");
