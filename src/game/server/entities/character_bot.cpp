@@ -7,7 +7,7 @@
 
 #include "ai_core/actor_ai.h"
 #include "ai_core/npc_ai.h"
-#include <game/server/core/components/eidolon/eidolon_ai.h>
+#include "ai_core/eidolon_ai.h"
 #include "ai_core/mob_ai.h"
 #include "ai_core/quest_mob_ai.h"
 #include "ai_core/quest_npc_ai.h"

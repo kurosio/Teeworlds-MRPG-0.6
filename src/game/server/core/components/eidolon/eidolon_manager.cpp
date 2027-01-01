@@ -162,7 +162,7 @@ void CEidolonManager::OnTick()
 bool CEidolonManager::OnPlayerVoteCommand(CPlayer* pPlayer, const char* pCmd, const std::vector<std::any>& Extras, int, const char*)
 {
 	const std::string_view Cmd(pCmd);
-	if(Cmd != "EIDOLON_START" && Cmd != "EIDOLON_RECALL" && Cmd != "EIDOLON_CLAIM")
+	if(Cmd != "EIDOLON_START" && Cmd != "EIDOLON_RECALL" && Cmd != "EIDOLON_CLAIM" && Cmd != "EIDOLON_RELOAD_BAG")
 		return false;
 	const int CID = pPlayer->GetCID();
 	auto* pItem = Equipped(pPlayer);
@@ -172,7 +172,9 @@ bool CEidolonManager::OnPlayerVoteCommand(CPlayer* pPlayer, const char* pCmd, co
 	{
 		const EidolonInventory::Key Bag {pPlayer->Account()->GetID(), pItem->GetID()};
 		const int Index = GetIfExists<int>(Extras, 0, -1);
-		if(!EidolonInventory::Ready(Bag))
+		if(Cmd == "EIDOLON_RELOAD_BAG" && Index == pItem->GetID())
+			EidolonInventory::Reload(Bag);
+		else if(!EidolonInventory::Ready(Bag))
 			GS()->Chat(CID, "Wait for the inventory to load.");
 		else if(Cmd == "EIDOLON_CLAIM" && Index == pItem->GetID())
 			EidolonInventory::Deliver(Bag);

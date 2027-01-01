@@ -18,6 +18,7 @@ namespace EidolonInventory
 	void Show(CPlayer* pPlayer, int Eidolon, bool AllowClaim);
 	bool KeepOpen(Key Bag);
 	void Store(Key Bag, Items Loot);
+	void Reload(Key Bag);
 	void Deliver(Key Bag, int Killer = 0);
 	bool Ready(Key Bag);
 	void Tick();

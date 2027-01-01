@@ -1,6 +1,6 @@
 #include "get_valid_ai_util.h"
 
-#include <game/server/core/components/eidolon/eidolon_ai.h>
+#include "eidolon_ai.h"
 #include "mob_ai.h"
 #include "npc_ai.h"
 #include "quest_mob_ai.h"

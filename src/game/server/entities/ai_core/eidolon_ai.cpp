@@ -1,5 +1,5 @@
 #include "eidolon_ai.h"
-#include "eidolon_work.h"
+#include <game/server/core/components/eidolon/eidolon_work.h>
 
 #include <game/server/entities/character_bot.h>
 #include <game/server/gamecontext.h>

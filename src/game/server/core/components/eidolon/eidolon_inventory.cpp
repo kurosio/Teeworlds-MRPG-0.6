@@ -60,33 +60,46 @@ namespace EidolonInventory
 					Db::Bind(Bag.m_Account, Bag.m_Eidolon, ID, Amount)).Ok())
 					return false;
 			}
-			auto Rows = Tx.Execute("SELECT ItemID,Quantity FROM tw_eidolon_inventory WHERE UserID=? AND EidolonID=? FOR UPDATE",
-				Db::Bind(Bag.m_Account, Bag.m_Eidolon));
+			const auto Keys = Db::Bind(Bag.m_Account, Bag.m_Eidolon);
+			constexpr auto Select = "SELECT ItemID,Quantity FROM tw_eidolon_inventory "
+				"WHERE UserID=? AND EidolonID=? AND ItemID>0 AND Quantity>0";
+			auto Rows = Tx.Execute(Op.m_Recipient ? std::string(Select) + " FOR UPDATE" : Select, Keys);
 			if(!Rows.Ok())
 				return false;
 			while(Rows.Next())
 				Snapshot.emplace(Rows.GetInt("ItemID"), Rows.GetInt("Quantity"));
-			if(!Op.m_Recipient)
+			if(!Op.m_Recipient || Snapshot.empty())
 				return true;
 
 			const auto Payout = Op.m_Penalty ? TakeShare(Snapshot) : std::exchange(Snapshot, Items{});
 			if(Payout.empty())
 				return true;
+			if(!Op.m_Penalty)
+			{
+				auto Debit = Tx.Execute("DELETE FROM tw_eidolon_inventory "
+					"WHERE UserID=? AND EidolonID=? AND ItemID>0 AND Quantity>0", Keys);
+				if(!Debit.Ok() || Debit.AffectedRows() != Payout.size())
+					return false;
+			}
+			else
+			{
+				for(const auto& [ID, Count] : Payout)
+				{
+					const int Left = Snapshot.at(ID);
+					auto Debit = Left > 0 ?
+						Tx.Execute("UPDATE tw_eidolon_inventory SET Quantity=? WHERE UserID=? AND EidolonID=? AND ItemID=?",
+							Db::Bind(Left, Bag.m_Account, Bag.m_Eidolon, ID)) :
+						Tx.Execute("DELETE FROM tw_eidolon_inventory WHERE UserID=? AND EidolonID=? AND ItemID=?",
+							Db::Bind(Bag.m_Account, Bag.m_Eidolon, ID));
+					if(!Debit.Changed())
+						return false;
+					if(!Left)
+						Snapshot.erase(ID);
+				}
+			}
 			CItemsContainer Attachments;
 			for(const auto& [ID, Count] : Payout)
-			{
 				Attachments.emplace_back(ID, Count);
-				const int Left = Snapshot.contains(ID) ? Snapshot.at(ID) : 0;
-				auto Debit = Left ?
-					Tx.Execute("UPDATE tw_eidolon_inventory SET Quantity=? WHERE UserID=? AND EidolonID=? AND ItemID=?",
-						Db::Bind(Left, Bag.m_Account, Bag.m_Eidolon, ID)) :
-					Tx.Execute("DELETE FROM tw_eidolon_inventory WHERE UserID=? AND EidolonID=? AND ItemID=?",
-						Db::Bind(Bag.m_Account, Bag.m_Eidolon, ID));
-				if(!Debit.Changed())
-					return false;
-				if(!Left)
-					Snapshot.erase(ID);
-			}
 			const nlohmann::json Mail = {{"items", Attachments}};
 			Result.m_Mailed = Tx.Execute("INSERT INTO tw_accounts_mailbox (Name,Description,AttachedItems,UserID,Sender) "
 				"VALUES ('Eidolon loot',?,?,?,'Eidolon')",
@@ -106,11 +119,12 @@ namespace EidolonInventory
 			}).Then([Bag, Snapshot, Recipient = Op.m_Recipient](Db::CResultSet&& Result) {
 				auto& State = s_Bags.at(Bag);
 				State.m_Queue.pop_front();
+				State.m_LastUse = Instance::Server()->Tick();
 				State.m_Failed = !Result.Ok();
 				if(Result.Ok())
 					State.m_Items = std::move(Snapshot->m_Items);
 				else
-					dbg_msg("eidolon", "Inventory transaction failed. Check shared database migration.");
+					dbg_msg("eidolon", "Inventory transaction failed (database error %d).", Result.Error().m_Code);
 				if(!State.m_Queue.empty())
 					Run(Bag);
 				auto* pGS = static_cast<CGS*>(Instance::GameServer());
@@ -150,8 +164,16 @@ namespace EidolonInventory
 
 	void Store(Key Bag, Items Loot)
 	{
+		std::erase_if(Loot, [](const auto& Entry) { return Entry.first <= 0 || Entry.second <= 0; });
 		if(!Loot.empty())
 			Enqueue(Bag, {std::move(Loot)});
+	}
+
+	void Reload(Key Bag)
+	{
+		const auto It = s_Bags.find(Bag);
+		if(It == s_Bags.end() || (It->second.m_Failed && It->second.m_Queue.empty()))
+			Enqueue(Bag, {});
 	}
 
 	void Deliver(Key Bag, int Killer)
@@ -175,15 +197,15 @@ namespace EidolonInventory
 		if(!s_Bags.contains(Bag))
 			Enqueue(Bag, {});
 		auto& State = s_Bags.at(Bag);
-		if(State.m_Failed)
+		if(State.m_Failed && State.m_Queue.empty())
 		{
-			V.Add("Inventory unavailable.");
+			V.AddOption("EIDOLON_RELOAD_BAG", Eidolon, "Inventory unavailable. Retry loading");
 			return;
 		}
 		State.m_LastUse = Instance::Server()->Tick();
 		if(!State.m_Queue.empty())
 			V.Add("Updating inventory...");
-		if(State.m_Items.empty())
+		else if(State.m_Items.empty())
 			V.Add("No resources yet.");
 		for(const auto& [ID, Count] : State.m_Items)
 		{

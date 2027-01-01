@@ -22,6 +22,8 @@ namespace EidolonWork
 			int m_Started {};
 			int m_Target = -1;
 			std::optional<vec2> m_Goal;
+			vec2 m_WalkCheckpoint {};
+			int m_WalkCheckAt {};
 		};
 
 		// Indexed by owner slot, verified against the account on every world tick.
@@ -34,10 +36,26 @@ namespace EidolonWork
 			const int Now = Instance::Server()->Tick();
 			const int Speed = Instance::Server()->TickSpeed();
 			const bool Teleport = Work.m_Search.m_Waiting;
+			const bool WalkingToNode = Work.m_Goal && Work.m_Target < 0;
 			Work.m_Goal.reset();
 			Work.m_Target = -1;
 
-			const auto Point = FindPoint(pGS, *Work.m_pSite, pCharacter->GetPos(), Teleport);
+			const vec2 Pos = pCharacter->GetPos();
+			if(!WalkingToNode)
+				Work.m_WalkCheckAt = 0;
+			else if(Now >= Work.m_WalkCheckAt)
+			{
+				if(Work.m_WalkCheckAt && distance_squared(Pos, Work.m_WalkCheckpoint) < 32.f * 32.f)
+				{
+					Work.m_Search.Miss(Now, Speed);
+					Work.m_WalkCheckAt = 0;
+					return;
+				}
+				Work.m_WalkCheckpoint = Pos;
+				Work.m_WalkCheckAt = Now + 6 * Speed;
+			}
+
+			const auto Point = FindPoint(pGS, *Work.m_pSite, Pos, Teleport);
 			if(!Point)
 			{
 				Work.m_Search.Miss(Now, Speed);
@@ -170,26 +188,35 @@ namespace EidolonWork
 		{
 			auto& [CID, Work] = *It++;
 			const int World = Work.m_pSite->m_World;
-			const auto Status = pServer->PrepareWorld(World); // also keeps the map resident
-			const bool InventoryOpen = EidolonInventory::KeepOpen(Work.m_Bag);
 			auto* pGS = static_cast<CGS*>(pServer->GameServerPlayer(CID));
 			auto* pOwner = pGS ? pGS->GetPlayer(CID, true) : nullptr;
 			if(!pOwner || pOwner->Account()->GetID() != Work.m_Bag.m_Account)
 			{
-				if(!pServer->IsClientChangingWorld(CID))
+				if(pServer->IsClientChangingWorld(CID))
+				{
+					pServer->PrepareWorld(World);
+					EidolonInventory::KeepOpen(Work.m_Bag);
+				}
+				else
 					Stop(CID, nullptr);
 				continue;
 			}
 			const int ID = Work.m_Bag.m_Eidolon;
 			auto* pItem = pOwner->GetItem(ID);
 			const auto* pInfo = pItem->Info()->Eidolon();
-			if(!InventoryOpen || Work.m_Ended || !pInfo || !pItem->HasItem() || !pItem->IsEquipped() || pItem->GetDurability() <= 0 ||
-				Status == EWorldStatus::Failed)
+			const bool InventoryOpen = EidolonInventory::KeepOpen(Work.m_Bag);
+			if(!InventoryOpen || Work.m_Ended || !pInfo || !pItem->HasItem() ||
+				pOwner->GetEquippedSlotItemID(ItemType::EquipEidolon) != ID || pItem->GetDurability() <= 0)
 			{
 				if(!InventoryOpen)
 					pOwner->GS()->Chat(CID, "Eidolon inventory unavailable. Work stopped.");
-				else if(Status == EWorldStatus::Failed)
-					pOwner->GS()->Chat(CID, "Cannot load the work world.");
+				Stop(CID, pOwner);
+				continue;
+			}
+			const auto Status = pServer->PrepareWorld(World); // also keeps the map resident
+			if(Status == EWorldStatus::Failed)
+			{
+				pOwner->GS()->Chat(CID, "Cannot load the work world.");
 				Stop(CID, pOwner);
 				continue;
 			}
@@ -242,7 +269,7 @@ namespace EidolonWork
 			const vec2 Pos = pMob->GetCharacter()->GetPos();
 			pBot->m_TargetPos = Pos;
 			pTarget->Set(Work.m_Target, 100);
-			if(CanReach(pBot->GS(), pCharacter->GetPos(), Pos))
+			if(EidolonInventory::Ready(Work.m_Bag) && CanReach(pBot->GS(), pCharacter->GetPos(), Pos))
 			{
 				pCharacter->SetAim(Pos - pCharacter->GetPos());
 				pCharacter->SelectWeaponAtRandomInterval();
