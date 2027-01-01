@@ -141,28 +141,19 @@ void CProfession::ResetUpgrades()
 		return;
 	}
 
-	// reset by all attributes
+	const int InitialValue = m_ProfessionType == PROFESSION_TYPE_OTHER ? 1 : 0;
 	int RefundedPointsTotal = 0;
 	for(auto& [ID, CurrentValue] : m_Attributes)
 	{
-		int InitialValue = (m_ProfessionType == PROFESSION_TYPE_OTHER ? 1 : 0);
 		if(CurrentValue > InitialValue)
-		{
-			int PointsToRefund = CurrentValue - InitialValue;
-			auto* pAttInfo = GS()->GetAttributeInfo(ID);
-
-			PointsToRefund *= pAttInfo->GetUpgradePrice();
-			m_UpgradePoint += PointsToRefund;
-			RefundedPointsTotal += PointsToRefund;
-			CurrentValue = InitialValue;
-
-			// update player by raw attribute
-			auto TotalAttribute = pPlayer->GetTotalRawAttributeValue(ID);
-			pPlayer->UpdateTotalAttributeValue(ID, TotalAttribute);
-		}
-		else if(CurrentValue < InitialValue)
-			CurrentValue = InitialValue;
+			RefundedPointsTotal += (CurrentValue - InitialValue) * GS()->GetAttributeInfo(ID)->GetUpgradePrice();
+		CurrentValue = InitialValue;
 	}
+	m_UpgradePoint += RefundedPointsTotal;
+
+	pPlayer->Attributes().Invalidate();
+	for(const auto& [ID, Value] : m_Attributes)
+		pPlayer->Attributes().Refresh(ID);
 
 	// information
 	if(RefundedPointsTotal > 0)

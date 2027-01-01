@@ -253,7 +253,7 @@ bool CSkill::Use()
 				continue;
 
 			// restore ammo
-			const int RealAmmo = 10 + pSearchPl->GetTotalAttributeValue(AttributeIdentifier::Ammo);
+			const int RealAmmo = pSearchPl->Attributes().MaxAmmo();
 			const int RestoreAmmo = translate_to_percent_rest(RealAmmo, clamp(RestoreAmmoPct, 30, 100));
 
 			for(int j = WEAPON_GUN; j <= WEAPON_LASER; j++)
@@ -337,7 +337,7 @@ bool CSkill::Use()
 		// initialize perks
 		const auto Radius = 160.f + GetMod(SkillMod::Radius);
 		const int Lifetime = (8 + GetMod(SkillMod::Lifetime)) * SERVER_TICK_SPEED;
-		const auto Damage = maximum(1, pPlayer->GetTotalAttributeValue(AttributeIdentifier::DMG));
+		const auto Damage = maximum(1, pPlayer->Attributes().Value(AttributeIdentifier::DMG));
 
 		// create skill
 		GS()->EntityManager()->GravityDisruption(ClientID, PlayerPosition, Radius, Lifetime, Damage, &m_pEntSkillPtrs);
@@ -378,7 +378,7 @@ bool CSkill::Use()
 		// initialize perks
 		const auto Radius = 180.f + GetMod(SkillMod::Radius);
 		const int Lifetime = (8 + GetMod(SkillMod::Lifetime)) * SERVER_TICK_SPEED;
-		const auto Damage = maximum(1, translate_to_percent_rest(pPlayer->GetTotalAttributeValue(AttributeIdentifier::DMG), 5.0f));
+		const auto Damage = maximum(1, translate_to_percent_rest(pPlayer->Attributes().Value(AttributeIdentifier::DMG), 5.0f));
 
 		// create skill
 		GS()->EntityManager()->FlameWall(ClientID, PlayerPosition, Radius, Lifetime, Damage, 0.3f);
@@ -396,7 +396,7 @@ bool CSkill::Use()
 		const auto NumShots = 1 + GetMod(SkillMod::BonusIncreaseValue);
 		const auto Radius = 100.f + GetMod(SkillMod::Radius);
 		const auto NumExplosion = round_to_int(Radius / 25.f);
-		const auto Damage = maximum(1, pPlayer->GetTotalAttributeValue(AttributeIdentifier::DMG));
+		const auto Damage = maximum(1, pPlayer->Attributes().Value(AttributeIdentifier::DMG));
 
 		// create skill
 		GS()->EntityManager()->Bow(ClientID, Damage, NumShots, Radius, NumExplosion, &m_pEntSkillPtrs);

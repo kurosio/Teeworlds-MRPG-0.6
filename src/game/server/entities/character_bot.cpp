@@ -44,6 +44,7 @@ bool CCharacterBotAI::Spawn(CPlayer* pPlayer, vec2 Pos)
 	if (!CCharacter::Spawn(pPlayer, Pos))
 		return false;
 
+	m_RespawnedPos = Pos;
 	m_pBotPlayer = static_cast<CPlayerBot*>(pPlayer);
 	const int BotType = m_pBotPlayer->GetBotType();
 	const int MobID = m_pBotPlayer->GetBotMobID();

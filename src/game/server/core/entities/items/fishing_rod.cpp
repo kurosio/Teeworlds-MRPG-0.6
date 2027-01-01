@@ -220,7 +220,7 @@ void CEntityFishingRod::FishingTick(CPlayer* pPlayer, CProfession* pFisherman, G
 		const bool AutoPull = m_AutoMode && (Server()->Tick() - m_LastAutoPullTick) >= (Server()->TickSpeed() - 1);
 		if(ManualPull || AutoPull)
 		{
-			const auto Damage = maximum(1, pPlayer->GetTotalAttributeValue(AttributeIdentifier::Patience));
+			const auto Damage = maximum(1, pPlayer->Attributes().Value(AttributeIdentifier::Patience));
 			m_Fishing.m_Health = maximum(m_Fishing.m_Health - Damage, 0);
 			m_LastAutoPullTick = Server()->Tick();
 

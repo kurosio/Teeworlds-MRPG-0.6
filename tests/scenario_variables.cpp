@@ -12,6 +12,7 @@
 #include <engine/map.h>
 #include <game/mapitems.h>
 #include <game/server/core/components/crafting/craft_data.h>
+#include <game/server/core/components/inventory/attribute_data.h>
 #include <game/server/gamecontext.h>
 #include <game/server/entities/character_bot.h>
 #include <scenarios/base/scenario_base.h>
@@ -334,6 +335,56 @@ struct TestArena
 			m_Game.GetPlayer(ClientID)->KillCharacter(WEAPON_WORLD);
 	}
 };
+
+static void TestPlayerAttributes()
+{
+	TestArena Arena;
+	Arena.m_Game.OnClientConnected(0);
+	auto* pPlayer = Arena.m_Game.GetPlayer(0);
+	auto& Attributes = pPlayer->Attributes();
+	assert(Attributes.MaxAmmo() == 10);
+	assert(!Attributes.Chance(AttributeIdentifier::HP));
+
+	auto* pAccount = pPlayer->Account();
+	auto& Professions = pAccount->GetProfessions();
+	Professions = {CTankProfession(), CFarmerProfession()};
+	const auto Key = [](AttributeIdentifier ID) { return std::to_string(static_cast<int>(ID)); };
+	nlohmann::json Tank, Farmer;
+	Tank["attributes"][Key(AttributeIdentifier::HP)] = 100;
+	Tank["attributes"][Key(AttributeIdentifier::Ammo)] = 4;
+	Tank["attributes"][Key(AttributeIdentifier::GunDMG)] = 9;
+	Farmer["attributes"][Key(AttributeIdentifier::HP)] = 20;
+	Professions[0].Init(0, Tank.dump());
+	Professions[1].Init(0, Farmer.dump());
+	pAccount->SetProfessionRaw(ProfessionIdentifier::Tank);
+	Attributes.Invalidate();
+	assert(Attributes.Refresh(AttributeIdentifier::HP) == 135);
+	assert(pPlayer->GetMaxHealth() == Balance::Get().GetAttributeBase(AttributeIdentifier::HP) + 135);
+	Attributes.Refresh(AttributeIdentifier::Ammo);
+	Attributes.Refresh(AttributeIdentifier::GunDMG);
+	assert(Attributes.MaxAmmo() == 14);
+	assert(Attributes.WeaponDamage(WEAPON_GUN) == 9);
+	assert(Attributes.WeaponDamage(WEAPON_GAME) == 0);
+
+	pAccount->SetProfessionRaw(ProfessionIdentifier::None);
+	Attributes.Invalidate();
+	assert(Attributes.Refresh(AttributeIdentifier::HP) == 20);
+	assert(Attributes.Refresh(AttributeIdentifier::Ammo) == 0);
+	assert(Attributes.MaxAmmo() == 10);
+	assert(Attributes.Refresh(AttributeIdentifier::GunDMG) == 0);
+
+	CAttributeDescription::CreateElement(AttributeIdentifier::HP)->Init("HP", 0, {});
+	Professions[1].ResetUpgrades();
+	assert(Attributes.Value(AttributeIdentifier::HP) == 1);
+
+	CPlayerBot Bot(&Arena.m_Game, MAX_PLAYERS, 51, 0, TYPE_BOT_NPC);
+	const int BotHealth = Bot.GetTotalRawAttributeValue(AttributeIdentifier::HP);
+	assert(BotHealth > 0);
+	assert(Bot.Attributes().Refresh(AttributeIdentifier::HP) == BotHealth);
+	CAttributeDescription::Data().erase(AttributeIdentifier::HP);
+	Arena.m_Game.DestroyPlayer(0);
+	CAccountData::ms_aData.erase(0);
+}
 
 static void TestDynamics(const char* pBlueprint)
 {
@@ -1618,6 +1669,7 @@ int main(int argc, const char** argv)
 		assert(CScenarioExpr::Parse("1000 % 300")->Eval(Expr) == 100);
 		assert(!CScenarioExpr::Parse("pct(25)").has_value());
 	}
+	TestPlayerAttributes();
 	TestDynamics(argv[1]);
 	TestSpawnOrder(argv[2]);
 	TestMobPositions(argv[3]);

@@ -87,7 +87,7 @@ bool CPickup::ApplyTo(CCharacter* pChar, int Type, int Subtype)
 
 	else if (Type == POWERUP_WEAPON && (Subtype == WEAPON_SHOTGUN || Subtype == WEAPON_GRENADE || Subtype == WEAPON_LASER))
 	{
-		const int Ammo = 10 + pPlayer->GetTotalAttributeValue(AttributeIdentifier::Ammo);
+		const int Ammo = pPlayer->Attributes().MaxAmmo();
 		Picked = pChar->GiveWeapon(Subtype, translate_to_percent_rest(Ammo, 40));
 		Sound = Subtype == WEAPON_GRENADE ? SOUND_PICKUP_GRENADE : SOUND_PICKUP_SHOTGUN;
 	}

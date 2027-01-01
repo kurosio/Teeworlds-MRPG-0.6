@@ -11,7 +11,7 @@ CAttackTeleport::CAttackTeleport(CGameWorld *pGameWorld, vec2 Pos, CPlayer* pPla
 	if(Direction.has_value())
 		m_Direction = *Direction;
 	else
-		m_Direction = (m_pPlayer ? vec2(m_pPlayer->m_pLastInput->m_TargetX, m_pPlayer->m_pLastInput->m_TargetY) : vec2(0, 0));
+		m_Direction = (m_pPlayer ? vec2(m_pPlayer->m_LastInput.m_TargetX, m_pPlayer->m_LastInput.m_TargetY) : vec2(0, 0));
 	m_SkillBonus = SkillBonus;
 	m_LifeSpan = Server()->TickSpeed();
 	GameWorld()->InsertEntity(this);
@@ -56,7 +56,7 @@ void CAttackTeleport::Tick()
 			GS()->CreateSound(pOwnerChar->GetPos(), SOUND_NINJA_FIRE);
 
 			// damage for players
-			const auto currentDmgSize = m_pPlayer->GetTotalAttributeValue(AttributeIdentifier::DMG);
+			const auto currentDmgSize = m_pPlayer->Attributes().Value(AttributeIdentifier::DMG);
 			const int maxDmgSize = maximum(1, translate_to_percent_rest(currentDmgSize, clamp(m_SkillBonus, 1, 30)));
 
 			for(int i = 0; i < MAX_CLIENTS; i++)
@@ -110,7 +110,7 @@ void CAttackTeleport::Tick()
 			{
 				CPlayer* pNextPlayer = nullptr;
 				CCharacter* pNextChar = nullptr;
-				const auto currentDmgSize = m_pPlayer->GetTotalAttributeValue(AttributeIdentifier::DMG);
+				const auto currentDmgSize = m_pPlayer->Attributes().Value(AttributeIdentifier::DMG);
 				const int maxDmgSize = maximum(1, translate_to_percent_rest(currentDmgSize, clamp(m_SkillBonus, 1, 30)));
 
 				// try get next player

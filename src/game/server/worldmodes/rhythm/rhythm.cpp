@@ -165,8 +165,7 @@ void CGameControllerRhythm::Tick()
 				pPlayer->LockedView().Reset();
 
 			// update input
-			if(pPlayer->m_pLastInput)
-				ProcessPlayerInput(ClientID, *pPlayer->m_pLastInput, CurrentTick);
+			ProcessPlayerInput(ClientID, pPlayer->m_LastInput, CurrentTick);
 		}
 
 		UpdateScoreBroadcasts();

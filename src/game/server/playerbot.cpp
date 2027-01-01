@@ -337,7 +337,7 @@ int CPlayerBot::GetTotalRawAttributeValue(AttributeIdentifier ID) const
 	if(m_BotType == TYPE_BOT_EIDOLON)
 	{
 		const auto* pOwner = GetEidolonOwner();
-		AttributeValue = CalculateAttribute(ID, pOwner->GetTotalAttributeValue(AttributeIdentifier::EidolonPWR), false);
+		AttributeValue = CalculateAttribute(ID, pOwner->Attributes().Value(AttributeIdentifier::EidolonPWR), false);
 	}
 	else if(m_BotType == TYPE_BOT_MOB)
 	{

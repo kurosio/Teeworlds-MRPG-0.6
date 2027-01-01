@@ -36,8 +36,8 @@ void CAccountManager::AddMenuProfessionUpgrades(CPlayer* pPlayer, CProfession* p
 		for(const auto& ID : pProf->GetAttributes() | std::views::keys)
 		{
 			const auto* pAttribute = GS()->GetAttributeInfo(ID);
-			const int AttributeSize = pPlayer->GetTotalAttributeValue(ID);
-			const auto PercentOpt = pPlayer->GetTotalAttributeChance(ID);
+			const int AttributeSize = pPlayer->Attributes().Value(ID);
+			const auto PercentOpt = pPlayer->Attributes().Chance(ID);
 
 			char aBuf[64] {};
 			if(PercentOpt)
@@ -408,13 +408,13 @@ void CAccountManager::ShowPlayerAttributesByGroup(CPlayer* pPlayer, std::string_
 	{
 		if(pInfo->IsGroup(Group))
 		{
-			if(const auto PercentOpt = pPlayer->GetTotalAttributeChance(ID))
+			if(const auto PercentOpt = pPlayer->Attributes().Chance(ID))
 			{
 				VGroup.Add("{}: {~.2}%", pInfo->GetName(), (*PercentOpt));
 				continue;
 			}
 
-			const int AttributeSize = pPlayer->GetTotalAttributeValue(ID);
+			const int AttributeSize = pPlayer->Attributes().Value(ID);
 			VGroup.Add("{}: {}", pInfo->GetName(), AttributeSize);
 		}
 	}

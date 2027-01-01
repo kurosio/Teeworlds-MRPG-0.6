@@ -128,7 +128,7 @@ private:
 
 	void GetFormatedName(char* aBuffer, int BufferSize) override;
 	int GetLevel() const;
-	Mood GetMoodState() const override;
+	Mood GetMoodState() const;
 	const char* GetStatus() const;
 
 	void TryRespawn() override;

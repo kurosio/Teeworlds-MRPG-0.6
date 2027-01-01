@@ -201,7 +201,7 @@ bool CWarehouseManager::OnPlayerVoteCommand(CPlayer* pPlayer, const char* pCmd, 
 			return true;
 		}
 
-		auto EnduranceValue = pPlayer->GetTotalAttributeValue(AttributeIdentifier::ProductCapacity);
+		auto EnduranceValue = pPlayer->Attributes().Value(AttributeIdentifier::ProductCapacity);
 		auto MaxCanTake = g_Config.m_SvWarehouseProductsCanTake + EnduranceValue;
 
 		// check is player has maximum products

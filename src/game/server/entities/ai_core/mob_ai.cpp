@@ -117,7 +117,7 @@ void CMobAI::OnRewardPlayer(CPlayer* pPlayer, vec2 Force) const
 
 	// drop item's
 	{
-		const float LuckyScale = 1.0f + pPlayer->GetTotalAttributeChance(AttributeIdentifier::LuckyDropItem).value_or(0.f) / 100.0f;
+		const float LuckyScale = 1.0f + pPlayer->Attributes().Chance(AttributeIdentifier::LuckyDropItem).value_or(0.f) / 100.0f;
 		auto* pGuild = pPlayer->Account()->GetGuild();
 		const float GuildDropChanceBonus = pGuild ? float(GUILD_PROGRESSION_PERCENT_PER_LEVEL * pGuild->GetProgressionLevel(GuildProgression::MobDropChance)) : 0.0f;
 
@@ -216,11 +216,11 @@ void CMobAI::Process()
 	// Wander radius is independent of the active radius: if it is not set (0),
 	// the teleport-back limit is off.
 	if (m_pMobInfo->m_LimitMoving && m_pMobInfo->m_WanderRadius > 0.f
-		&& distance(m_pCharacter->m_RespawnedPos, m_pCharacter->m_Core.m_Pos) > m_pMobInfo->m_WanderRadius)
+		&& distance(m_pCharacter->SpawnPosition(), m_pCharacter->m_Core.m_Pos) > m_pMobInfo->m_WanderRadius)
 	{
 		GS()->CreateBirthdayEffect(m_pCharacter->m_Core.m_Pos);
 		GS()->EntityManager()->FlyingPoint(m_pCharacter->m_Core.m_Pos, m_ClientID, vec2(0.5f, 0.5f), WEAPON_LASER);
-		m_pCharacter->ChangePosition(m_pCharacter->m_RespawnedPos);
+		m_pCharacter->ChangePosition(m_pCharacter->SpawnPosition());
 	}
 
 	// update — the mob becomes active only inside its field of view (active radius).
