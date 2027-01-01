@@ -1,3 +1,4 @@
+#include <game/server/core/components/accounts/profession_bonuses.h>
 #include "skill_data.h"
 #include "skill_db.h"
 
@@ -184,12 +185,17 @@ bool CSkill::Use()
 	const int ManaCost = maximum(1, translate_to_percent_rest(pPlayer->GetMaxMana(), Info()->GetManaCostPct()));
 	const vec2 PlayerPosition = pChar->GetPos();
 
+	const auto HealingAmount = [&] {
+		const int Heal = ManaCost + translate_to_percent_rest(ManaCost, (float)GetMod(SkillMod::BonusIncreasePct));
+		return pPlayer->IsBot() ? Heal : ProfessionBonuses::Healing(Heal, pPlayer->Account()->GetActiveProfessionID());
+	};
+
 	// Cure I
 	if(IsActivated(pChar, ManaCost, SKILL_CURE))
 	{
 		// initialize perks
 		const auto Radius = 500.f + GetMod(SkillMod::Radius);
-		const auto Heal = ManaCost + translate_to_percent_rest(ManaCost, (float)GetMod(SkillMod::BonusIncreasePct));
+		const auto Heal = HealingAmount();
 		const bool PerkCureAlly = GetMod(SkillMod::CureAlly) > 0;
 
 		// is not perk cudre ally
@@ -409,7 +415,7 @@ bool CSkill::Use()
 		// initialize perks
 		const int NumCastClicked = 15 - GetMod(SkillMod::CastClick);
 		const int Lifetime = (8 + GetMod(SkillMod::Lifetime)) * SERVER_TICK_SPEED;
-		const auto HealPerTick = ManaCost + translate_to_percent_rest(ManaCost, (float)GetMod(SkillMod::BonusIncreasePct));
+		const auto HealPerTick = HealingAmount();
 
 		// skill lambda
 		auto FuncExecuteHealingRift = [this, Lifetime, HealPerTick](int CID, vec2 Pos, EntGroupWeakPtr* pSkillTracker)
@@ -429,7 +435,7 @@ bool CSkill::Use()
 		const int NumCastClicked = 15 - GetMod(SkillMod::CastClick);
 		const float Radius = 240.f + (float)GetMod(SkillMod::Radius);
 		const int Lifetime = (8 + GetMod(SkillMod::Lifetime)) * SERVER_TICK_SPEED;
-		const auto HealPerTick = ManaCost + translate_to_percent_rest(ManaCost, (float)GetMod(SkillMod::BonusIncreasePct));
+		const auto HealPerTick = HealingAmount();
 
 		// skill lambda
 		auto FuncExecuteHealingAura = [this, Radius, Lifetime, HealPerTick](int CID, vec2 Pos, EntGroupWeakPtr* pSkillTracker)
@@ -449,7 +455,7 @@ bool CSkill::Use()
 		const int NumCastClicked = 20 - GetMod(SkillMod::CastClick);
 		const float Radius = 240.f + (float)GetMod(SkillMod::Radius);
 		const int Lifetime = (8 + GetMod(SkillMod::Lifetime)) * SERVER_TICK_SPEED;
-		const auto HealPerPulse = ManaCost + translate_to_percent_rest(ManaCost, (float)GetMod(SkillMod::BonusIncreasePct));
+		const auto HealPerPulse = HealingAmount();
 
 		// skill lambda
 		auto FuncExecuteHealingRift = [this, Lifetime, HealPerPulse, Radius](int CID, vec2 Pos, EntGroupWeakPtr* pSkillTracker)

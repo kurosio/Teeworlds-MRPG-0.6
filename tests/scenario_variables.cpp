@@ -11,6 +11,7 @@
 #include <engine/shared/world_detail.h>
 #include <engine/map.h>
 #include <game/mapitems.h>
+#include <game/server/core/components/accounts/profession_bonuses.h>
 #include <game/server/core/components/crafting/craft_data.h>
 #include <game/server/core/components/inventory/attribute_data.h>
 #include <game/server/gamecontext.h>
@@ -338,6 +339,17 @@ struct TestArena
 
 static void TestPlayerAttributes()
 {
+	using P = ProfessionIdentifier;
+	static_assert(ProfessionBonuses::IncomingMobDamage(100, P::Tank) == 90);
+	static_assert(ProfessionBonuses::IncomingMobDamage(1, P::Tank) == 1);
+	static_assert(ProfessionBonuses::IncomingMobDamage(100, P::Dps) == 100);
+	static_assert(ProfessionBonuses::WeaponDamageToMob(100, P::Dps) == 110);
+	static_assert(ProfessionBonuses::WeaponDamageToMob(100, P::Healer) == 100);
+	static_assert(ProfessionBonuses::Healing(100, P::Healer) == 110);
+	static_assert(ProfessionBonuses::Healing(100, P::Tank) == 100);
+	static_assert(ProfessionBonuses::Points(9) == 0 && ProfessionBonuses::Points(10) == 1);
+	static_assert(ProfessionBonuses::Points(1000) == 10);
+
 	TestArena Arena;
 	Arena.m_Game.OnClientConnected(0);
 	auto* pPlayer = Arena.m_Game.GetPlayer(0);
@@ -376,6 +388,17 @@ static void TestPlayerAttributes()
 	CAttributeDescription::CreateElement(AttributeIdentifier::HP)->Init("HP", 0, {});
 	Professions[1].ResetUpgrades();
 	assert(Attributes.Value(AttributeIdentifier::HP) == 1);
+
+	assert(!Professions[0].Upgrade(AttributeIdentifier::HP, -1, 1));
+	assert(!Professions[0].Upgrade(AttributeIdentifier::HP, std::numeric_limits<int>::max(), 5));
+	Professions = {CFarmerProfession(), CMinerProfession(), CFishermanProfession(), CLoaderProfession()};
+	for(int i = 0; i < 4; ++i)
+		Professions[i].Init(0, nlohmann::json{{"level", 10 * (i + 1)}}.dump());
+	Attributes.Invalidate();
+	assert(Attributes.Refresh(AttributeIdentifier::Extraction) == 2);
+	assert(Attributes.Refresh(AttributeIdentifier::Efficiency) == 3);
+	assert(Attributes.Refresh(AttributeIdentifier::Patience) == 4);
+	assert(Attributes.Refresh(AttributeIdentifier::ProductCapacity) == 5);
 
 	CPlayerBot Bot(&Arena.m_Game, MAX_PLAYERS, 51, 0, TYPE_BOT_NPC);
 	const int BotHealth = Bot.GetTotalRawAttributeValue(AttributeIdentifier::HP);

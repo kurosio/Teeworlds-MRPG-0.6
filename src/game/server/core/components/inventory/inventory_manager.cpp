@@ -53,11 +53,10 @@ void CInventoryManager::OnPreInit()
 			const auto AttributeID = (AttributeIdentifier)Items.GetInt(aAttributeID);
 			const auto AttributeValue = Items.GetInt(aAttributeValue);
 
-			if(AttributeID >= AttributeIdentifier::DMG && AttributeValue > 0)
-			{
-				CAttribute Attribute(AttributeID, AttributeValue);
-				aContainerAttributes.emplace_back(Attribute);
-			}
+			if(AttributeID < AttributeIdentifier::DMG || AttributeID >= AttributeIdentifier::ATTRIBUTES_NUM || AttributeValue <= 0)
+				continue;
+			if(std::ranges::find(aContainerAttributes, AttributeID, &CAttribute::GetID) == aContainerAttributes.end())
+				aContainerAttributes.emplace_back(AttributeID, AttributeValue);
 		}
 
 		CItemDescription(ItemID).Init(Name, Description, GroupSet, TypeSet, FlagsSet, InitialPrice, aContainerAttributes, Data, ScenarioData, ScenarioMode);
