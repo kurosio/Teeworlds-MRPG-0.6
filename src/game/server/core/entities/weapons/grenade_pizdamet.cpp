@@ -50,7 +50,7 @@ void CEntityGrenadePizdamet::Tick()
 	// destroy and explosion
 	if(pTargetChar != nullptr || GS()->Collision()->CheckPoint(m_Pos))
 	{
-		const auto totalDmg = pOwner->GetCharacter()->GetTotalDamageByWeapon(WEAPON_GRENADE);
+		const auto totalDmg = pOwner->Attributes().WeaponDamage(WEAPON_GRENADE);
 		GS()->CreateRandomRadiusExplosion(2, 96.f, m_Pos, m_ClientID, WEAPON_GRENADE, totalDmg);
 		MarkForDestroy();
 	}

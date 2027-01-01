@@ -65,7 +65,7 @@ void CAccountData::ChangeProfession(ProfessionIdentifier Profession)
 
 int CAccountData::GetGoldCapacity() const
 {
-	const auto TotalByAttribute = GetPlayer()->GetTotalAttributeValue(AttributeIdentifier::GoldCapacity);
+	const auto TotalByAttribute = GetPlayer()->Attributes().Value(AttributeIdentifier::GoldCapacity);
 	return DEFAULT_MAX_PLAYER_BAG_GOLD + TotalByAttribute;
 }
 

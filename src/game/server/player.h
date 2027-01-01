@@ -4,6 +4,7 @@
 #define GAME_SERVER_PLAYER_H
 
 #include "core/components/accounts/account_data.h"
+#include "core/components/accounts/player_attributes.h"
 #include "core/components/inventory/item_data.h"
 #include "core/components/quests/quest_data.h"
 #include "core/components/skills/skill_data.h"
@@ -20,23 +21,10 @@ class CPlayer
 {
 	MACRO_ALLOC_POOL_ID()
 
-	struct StructLatency
-	{
-		int m_Accum;
-		int m_AccumMin;
-		int m_AccumMax;
-		int m_Avg;
-		int m_Min;
-		int m_Max;
-	};
-
-	struct StructLastAction
-	{
-		int m_TargetX;
-		int m_TargetY;
-	};
-
-	int m_ShowHealthNicknameTick;
+	CPlayerAttributes m_Attributes {*this};
+	int m_MinLatency {};
+	int m_LatencySample {1000};
+	int m_ShowHealthNicknameTick {};
 	ScenarioBase* m_pCutsceneVote {};
 	int64_t m_CutsceneVoteRefreshTick {};
 	int m_CutsceneVoteYes {}, m_CutsceneVoteActive {};
@@ -60,9 +48,6 @@ protected:
 	bool m_LastInputInit {};
 	int64_t m_LastPlaytime {};
 	FixedViewCam m_FixedView {};
-	std::map<AttributeIdentifier, int> m_aStats {};
-	mutable bool m_AttributesDirty { true };
-	mutable std::unordered_map<AttributeIdentifier, int> m_CachedRawAttributes {};
 
 public:
 	CGS* GS() const { return m_pGS; }
@@ -71,15 +56,13 @@ public:
 	class CCameraInfo
 	{
 		friend class CCharacter;
-		bool m_HasCameraInfo;
-		float m_Zoom;
-		int m_Deadzone;
-		int m_FollowFactor;
+		float m_Zoom {1.f};
+		int m_Deadzone {};
+		int m_FollowFactor {};
 
 	public:
 		void Write(const CNetMsg_Cl_CameraInfo *pMsg)
 		{
-			m_HasCameraInfo = true;
 			m_Zoom = pMsg->m_Zoom / 1000.0f;
 			m_Deadzone = pMsg->m_Deadzone;
 			m_FollowFactor = pMsg->m_FollowFactor;
@@ -91,7 +74,6 @@ public:
 	int m_aPlayerTick[NUM_TICK]{};
 	char m_aRotateClanBuffer[128]{};
 	char m_aInitialClanBuffer[128]{};
-	Mood m_MoodState{};
 	int m_ActiveCraftGroupID{};
 	CElementBox m_CurrentRandomItem {};
 	std::unique_ptr<MotdMenu> m_pMotdMenu{};
@@ -99,11 +81,9 @@ public:
 	std::optional<ItemType> m_InventoryItemTypeFilter{};
 	std::optional<int> m_GroupFilter{};
 	std::optional<int> m_SubgroupFilter {};
-	int m_CurrencyCasinoItemID{};
+	int m_CurrencyCasinoItemID {itGold};
 
 	char m_aLastMsg[256]{};
-	StructLatency m_Latency;
-	StructLastAction m_LatestActivity;
 
 	/* ==========================================================
 		VAR AND OBJECTS PLAYER MMO
@@ -116,16 +96,16 @@ public:
 	CTuningParams m_PrevTuningParams;
 	CTuningParams m_NextTuningParams;
 
-	bool m_WantSpawn;
-	bool m_ActivatedGroupColour;
-	int m_TickActivatedGroupColour;
+	bool m_WantSpawn {true};
+	bool m_ActivatedGroupColour {};
+	int m_TickActivatedGroupColour {};
 	std::optional<int> m_EidolonCID;
 
 	/* ==========================================================
 		FUNCTIONS PLAYER ENGINE
 	========================================================== */
 public:
-	CNetObj_PlayerInput* m_pLastInput;
+	CNetObj_PlayerInput m_LastInput {};
 
 	CPlayer(CGS* pGS, int ClientID);
 	virtual ~CPlayer();
@@ -139,8 +119,8 @@ public:
 	virtual int GetTeam() const;
 	virtual	int GetCurrentWorldID() const;
 	virtual const CTeeInfo& GetTeeInfo() const;
-	virtual int GetMaxHealth() const;
-	virtual int GetMaxMana() const;
+	virtual int GetMaxHealth() const { return m_Attributes.MaxHealth(); }
+	virtual int GetMaxMana() const { return m_Attributes.MaxMana(); }
 	virtual	int GetHealth() const { return GetSharedData().m_Health; }
 	virtual	int GetMana() const { return GetSharedData().m_Mana; }
 
@@ -149,14 +129,11 @@ public:
 	virtual ESnappingPriority IsActiveForClient(int ClientID) const { return ESnappingPriority::High; }
 	virtual std::optional<int> GetEquippedSlotItemID(ItemType EquipID) const;
 	virtual bool IsEquippedSlot(ItemType EquipID) const;
-	virtual int GetTotalRawAttributeValue(AttributeIdentifier ID) const;
-	void InvalidateAttributeCache() const { m_AttributesDirty = true; }
-	void RecalculateRawAttributeCache() const;
-	std::optional<float> GetTotalAttributeChance(AttributeIdentifier ID) const;
 	virtual void UpdateSharedCharacterData(int Health, int Mana);
 
-	int GetTotalAttributeValue(AttributeIdentifier AttributeID) const;
-	void UpdateTotalAttributeValue(AttributeIdentifier AttributeID, int Value) { m_aStats[AttributeID] = Value; }
+	CPlayerAttributes& Attributes() { return m_Attributes; }
+	const CPlayerAttributes& Attributes() const { return m_Attributes; }
+	virtual int GetTotalRawAttributeValue(AttributeIdentifier ID) const { return m_Attributes.RawValue(ID); }
 	void FormatBroadcastBasicStats(char* pBuffer, int Size, const char* pAppendStr = "\0") const;
 
 	bool IsGuestLogin() const { return !GetSharedData().m_GuestLogin.empty(); }
@@ -167,7 +144,6 @@ public:
 	virtual void FakeSnap();
 	virtual bool IsActive() const { return true; }
 	virtual void PrepareRespawnTick();
-	virtual Mood GetMoodState() const { return Mood::Normal; }
 
 	void RefreshClanTagString();
 

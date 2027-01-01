@@ -21,7 +21,7 @@ CProjectile::CProjectile(CGameWorld *pGameWorld, int Type, int Owner, vec2 Pos, 
 	m_InitDir = InitDir;
 
 	const auto* pOwnerChar = GS()->GetPlayerChar(m_Owner);
-	m_Damage = pOwnerChar ? pOwnerChar->GetTotalDamageByWeapon(m_Weapon) : 0;
+	m_Damage = pOwnerChar ? pOwnerChar->GetPlayer()->Attributes().WeaponDamage(m_Weapon) : 0;
 
 	GameWorld()->InsertEntity(this);
 }

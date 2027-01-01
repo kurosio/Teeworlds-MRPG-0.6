@@ -37,6 +37,7 @@ class CCharacterBotAI : public CCharacter
 	int m_StuckCount{};
 	int m_PrevDirection{};
 	vec2 m_LastPos{};
+	vec2 m_RespawnedPos {};
 
 	// combat
 	int m_StrafeDirection{};
@@ -57,6 +58,7 @@ class CCharacterBotAI : public CCharacter
 	ska::unordered_map<int, int> m_aDamageByPlayer{};
 
 public:
+	vec2 SpawnPosition() const { return m_RespawnedPos; }
 	CCharacterBotAI(CGameWorld* pWorld);
 
 	CBaseAI* AI() const { return m_pAI.get(); }

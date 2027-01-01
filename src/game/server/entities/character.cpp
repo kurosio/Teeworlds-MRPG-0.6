@@ -50,16 +50,14 @@ static bool HasScenarioFlagForPlayer(const CGS* pGS, int ClientID, ScenarioBase:
 }
 
 CCharacter::CCharacter(CGameWorld* pWorld)
-	: CEntity(pWorld, CGameWorld::ENTTYPE_CHARACTER, vec2(0, 0), ms_PhysSize)
+	: CEntity(pWorld, CGameWorld::ENTTYPE_CHARACTER, vec2(0, 0), ms_PhysSize),
+	  m_pTilesHandler(std::make_unique<CTileHandler>(pWorld->GS()->Collision(), this))
 {
-	m_pTilesHandler = new CTileHandler(pWorld->GS()->Collision(), this);
 }
 
 CCharacter::~CCharacter()
 {
 	CEntityGravityGun::Stop(this);
-	delete m_pTilesHandler;
-	m_pMultipleOrbit = nullptr;
 	GS()->m_World.m_Core.m_apCharacters[m_pPlayer->GetCID()] = nullptr;
 }
 
@@ -85,7 +83,6 @@ bool CCharacter::Spawn(CPlayer* pPlayer, vec2 Pos)
 
 	m_Pos = Pos;
 	m_PrevPos = Pos;
-	m_RespawnedPos = Pos;
 	m_Core.Reset();
 	m_Core.Init(&GS()->m_World.m_Core, GS()->Collision());
 	m_Core.m_ActiveWeapon = WEAPON_HAMMER;
@@ -107,7 +104,6 @@ bool CCharacter::Spawn(CPlayer* pPlayer, vec2 Pos)
 		if(!Spawned)
 			return false;
 
-		m_pPlayer->m_MoodState = m_pPlayer->GetMoodState();
 		GS()->Core()->QuestManager()->Update(m_pPlayer);
 		GS()->Core()->QuestManager()->TryAcceptNextQuestChainAll(m_pPlayer);
 		m_pPlayer->m_VotesData.UpdateCurrentVotes();
@@ -236,7 +232,7 @@ void CCharacter::HandleReload()
 void CCharacter::SetAttackSpeedReloadTimer(int Weapon, float WeaponDelayFactor)
 {
 	constexpr int DefaultSpeed = 1000;
-	const auto SpeedMultiplier = m_pPlayer->GetTotalAttributeChance(AttributeIdentifier::AttackSPD).value_or(100.0f) / 100.0f;
+	const auto SpeedMultiplier = m_pPlayer->Attributes().Chance(AttributeIdentifier::AttackSPD).value_or(100.0f) / 100.0f;
 	const int Speed = maximum(1, round_to_int((float)DefaultSpeed * SpeedMultiplier));
 	const int BaseReload = g_pData->m_Weapons.m_aId[Weapon].m_Firedelay * Server()->TickSpeed() / Speed;
 	m_ReloadTimer = maximum(1, round_to_int((float)BaseReload * WeaponDelayFactor));
@@ -279,7 +275,7 @@ void CCharacter::FireWeapon()
 	const vec2 MouseTarget = vec2(m_LatestInput.m_TargetX, m_LatestInput.m_TargetY);
 	const vec2 Direction = normalize(MouseTarget);
 	const vec2 ProjStartPos = m_Pos + Direction * GetRadius() * 0.75f;
-	const auto TotalWeaponDamage = GetTotalDamageByWeapon(m_Core.m_ActiveWeapon);
+	const auto TotalWeaponDamage = m_pPlayer->Attributes().WeaponDamage(m_Core.m_ActiveWeapon);
 	switch(m_Core.m_ActiveWeapon)
 	{
 		case WEAPON_HAMMER: FireHammer(Direction, ProjStartPos, TotalWeaponDamage); break;
@@ -420,7 +416,7 @@ void CCharacter::HandleWeapons()
 	{
 		{
 			constexpr int DefaultSpeed = 100;
-			const auto SpeedMultiplier = m_pPlayer->GetTotalAttributeChance(AttributeIdentifier::AmmoRegen).value_or(100.f) / 100.f;
+			const auto SpeedMultiplier = m_pPlayer->Attributes().Chance(AttributeIdentifier::AmmoRegen).value_or(100.f) / 100.f;
 			const auto Speed = (float)DefaultSpeed * SpeedMultiplier;
 			const auto AmmoRegenTime = 500 / round_to_int(Speed);
 			if(m_Core.m_aWeapons[m_Core.m_ActiveWeapon].m_AmmoRegenStart < 0)
@@ -431,7 +427,7 @@ void CCharacter::HandleWeapons()
 
 		if(m_Core.m_aWeapons[m_Core.m_ActiveWeapon].m_AmmoRegenStart <= Server()->Tick())
 		{
-			const int RealAmmo = 10 + m_pPlayer->GetTotalAttributeValue(AttributeIdentifier::Ammo);
+			const int RealAmmo = m_pPlayer->Attributes().MaxAmmo();
 			m_Core.m_aWeapons[m_Core.m_ActiveWeapon].m_Ammo = minimum(m_Core.m_aWeapons[m_Core.m_ActiveWeapon].m_Ammo + 1, RealAmmo);
 			m_Core.m_aWeapons[m_Core.m_ActiveWeapon].m_AmmoRegenStart = -1;
 		}
@@ -464,7 +460,7 @@ void CCharacter::HandleNinja()
 			if(distance(pChar->m_Core.m_Pos, m_Core.m_Pos) < Radius)
 			{
 				if(pChar->GetPlayer()->GetCID() != m_ClientID && pChar->IsAllowedPVP(m_ClientID))
-					pChar->TakeDamage(vec2(0, -10.0f), GetTotalDamageByWeapon(WEAPON_NINJA), m_ClientID, WEAPON_NINJA);
+					pChar->TakeDamage(vec2(0, -10.0f), m_pPlayer->Attributes().WeaponDamage(WEAPON_NINJA), m_ClientID, WEAPON_NINJA);
 			}
 		}
 	}
@@ -483,7 +479,7 @@ void CCharacter::HandleHookActions()
 		{
 			if(m_pPlayer->GetItem(itPoisonHook)->IsEquipped())
 			{
-				const auto DmgSize = maximum(1, translate_to_percent_rest(m_pPlayer->GetTotalAttributeValue(AttributeIdentifier::DMG), 5));
+				const auto DmgSize = maximum(1, translate_to_percent_rest(m_pPlayer->Attributes().Value(AttributeIdentifier::DMG), 5));
 				pHookedPlayer->GetCharacter()->TakeDamage({}, DmgSize, m_ClientID, WEAPON_GAME);
 			}
 		}
@@ -523,14 +519,6 @@ void CCharacter::AddMultipleOrbit(bool Projectile, int Amount, int Type, int Sub
 	m_pMultipleOrbit->Add(Projectile, Amount, Type, Projectile ? 0 : Subtype, OrbitType);
 }
 
-void CCharacter::RemoveMultipleOrbit(bool Projectile, int Amount, int Type, int Subtype, int OrbitType) const
-{
-	if(!m_pMultipleOrbit)
-		return;
-
-	m_pMultipleOrbit->Remove(Projectile, Amount, Type, Projectile ? 0 : Subtype, OrbitType);
-}
-
 bool CCharacter::GiveWeapon(int WeaponID, int Ammo)
 {
 	if(WeaponID < WEAPON_HAMMER || WeaponID > WEAPON_NINJA)
@@ -547,7 +535,7 @@ bool CCharacter::GiveWeapon(int WeaponID, int Ammo)
 	}
 
 	// check max ammo
-	const int MaxAmmo = 10 + m_pPlayer->GetTotalAttributeValue(AttributeIdentifier::Ammo);
+	const int MaxAmmo = m_pPlayer->Attributes().MaxAmmo();
 	if(m_Core.m_aWeapons[WeaponID].m_Ammo >= MaxAmmo)
 		return false;
 
@@ -1119,23 +1107,6 @@ void CCharacter::ApplyMoveRestrictions()
 	m_Core.m_vDoorHitSet.clear();
 }
 
-int CCharacter::GetTotalDamageByWeapon(int Weapon) const
-{
-	int Damage = 0;
-
-	switch(Weapon)
-	{
-		case WEAPON_GUN: Damage += m_pPlayer->GetTotalAttributeValue(AttributeIdentifier::GunDMG); break;
-		case WEAPON_SHOTGUN: Damage += m_pPlayer->GetTotalAttributeValue(AttributeIdentifier::ShotgunDMG); break;
-		case WEAPON_GRENADE: Damage += m_pPlayer->GetTotalAttributeValue(AttributeIdentifier::GrenadeDMG); break;
-		case WEAPON_LASER: Damage += m_pPlayer->GetTotalAttributeValue(AttributeIdentifier::RifleDMG); break;
-		case WEAPON_HAMMER: Damage += m_pPlayer->GetTotalAttributeValue(AttributeIdentifier::HammerDMG); break;
-		default: break;
-	}
-
-	return Damage;
-}
-
 CPlayer* CCharacter::GetLastPlayerAttacker(int Timeout) const
 {
 	if(m_pPlayer->m_aPlayerTick[LastDamage] > (Server()->Tick() - Server()->TickSpeed() * Timeout))
@@ -1190,7 +1161,7 @@ bool CCharacter::TakeDamage(vec2 Force, int Damage, int FromCID, int Weapon, int
 	}
 	else if(WeaponHit)
 	{
-		const int AttributeDamage = pFrom->GetTotalAttributeValue(AttributeIdentifier::DMG);
+		const int AttributeDamage = pFrom->Attributes().Value(AttributeIdentifier::DMG);
 		const int64_t Total = static_cast<int64_t>(Damage) + AttributeDamage;
 		Damage = static_cast<int>(std::clamp<int64_t>(FromCID == m_ClientID ? Total / 2 : Total, 1, std::numeric_limits<int>::max()));
 	}
@@ -1201,7 +1172,7 @@ bool CCharacter::TakeDamage(vec2 Force, int Damage, int FromCID, int Weapon, int
 
 	const int BaseDamage = Damage;
 	const auto TryVampirism = [&](int InflictedDamage) {
-		const auto Chance = pFrom->GetTotalAttributeChance(AttributeIdentifier::Vampirism).value_or(0.f);
+		const auto Chance = pFrom->Attributes().Chance(AttributeIdentifier::Vampirism).value_or(0.f);
 		if(Chance > random_float(100.0f))
 		{
 			const int Recovery = maximum(1, InflictedDamage / 2);
@@ -1222,7 +1193,7 @@ bool CCharacter::TakeDamage(vec2 Force, int Damage, int FromCID, int Weapon, int
 			TryVampirism(Damage);
 
 		// miss out on damage
-		const auto ChanceLucky = m_pPlayer->GetTotalAttributeChance(AttributeIdentifier::Lucky).value_or(0.f);
+		const auto ChanceLucky = m_pPlayer->Attributes().Chance(AttributeIdentifier::Lucky).value_or(0.f);
 		if(ChanceLucky > random_float(100.0f))
 		{
 			GS()->SendEmoticon(m_pPlayer->GetCID(), EMOTICON_HEARTS);
@@ -1230,10 +1201,10 @@ bool CCharacter::TakeDamage(vec2 Force, int Damage, int FromCID, int Weapon, int
 		}
 
 		// high-crit players receive constant critical hits from mobs
-		const auto ChanceCrit = pFrom->GetTotalAttributeChance(AttributeIdentifier::Crit).value_or(0.f);
+		const auto ChanceCrit = pFrom->Attributes().Chance(AttributeIdentifier::Crit).value_or(0.f);
 		if(ChanceCrit > random_float(100.0f))
 		{
-			const int CritAttributeDMG = maximum(pFrom->GetTotalAttributeValue(AttributeIdentifier::CritDMG), 1);
+			const int CritAttributeDMG = maximum(pFrom->Attributes().Value(AttributeIdentifier::CritDMG), 1);
 			CritDamage = static_cast<int>(std::min<int64_t>(CritAttributeDMG / 2 + static_cast<int64_t>(rand() % CritAttributeDMG),
 				std::numeric_limits<int>::max()));
 			pFrom->GetCharacter()->SetEmote(EMOTE_ANGRY, 2, true);
@@ -1367,7 +1338,7 @@ void CCharacter::Snap(int SnappingClient)
 	{
 		if(m_Core.m_aWeapons[m_Core.m_ActiveWeapon].m_Ammo > 0)
 		{
-			const int MaximumAmmo = 10 + m_pPlayer->GetTotalAttributeValue(AttributeIdentifier::Ammo);
+			const int MaximumAmmo = m_pPlayer->Attributes().MaxAmmo();
 			const int AmmoPercent = translate_to_percent(MaximumAmmo, m_Core.m_aWeapons[m_Core.m_ActiveWeapon].m_Ammo, 10.0f);
 			pCharacter->m_AmmoCount = clamp(AmmoPercent, 1, 10);
 		}
@@ -1983,12 +1954,12 @@ void CCharacter::UpdateEquippedStats(std::optional<int> UpdatedItemID)
 			}
 		}
 
-		// check and limit ammo
-		int totalRealAmmo = 10 + m_pPlayer->GetTotalAttributeValue(AttributeIdentifier::Ammo);
-		m_Core.m_aWeapons[WEAPON_GUN].m_Ammo = minimum(m_Core.m_aWeapons[WEAPON_GUN].m_Ammo, totalRealAmmo);
-		m_Core.m_aWeapons[WEAPON_SHOTGUN].m_Ammo = minimum(m_Core.m_aWeapons[WEAPON_SHOTGUN].m_Ammo, totalRealAmmo);
-		m_Core.m_aWeapons[WEAPON_GRENADE].m_Ammo = minimum(m_Core.m_aWeapons[WEAPON_GRENADE].m_Ammo, totalRealAmmo);
-		m_Core.m_aWeapons[WEAPON_LASER].m_Ammo = minimum(m_Core.m_aWeapons[WEAPON_LASER].m_Ammo, totalRealAmmo);
+		const int MaxAmmo = m_pPlayer->Attributes().MaxAmmo();
+		for(int Weapon = WEAPON_GUN; Weapon <= WEAPON_LASER; ++Weapon)
+		{
+			int& Ammo = m_Core.m_aWeapons[Weapon].m_Ammo;
+			Ammo = minimum(Ammo, MaxAmmo);
+		}
 	}
 }
 
@@ -2181,7 +2152,7 @@ void CCharacter::TryActivateChainLightning(int ByItemId, std::optional<int> Dama
 
 	if(m_pPlayer->GetItem(ByItemId)->IsEquipped() || m_pPlayer->GetItem(itRingPerfectLightning)->IsEquipped())
 	{
-		const auto totalDamage = DamageOpt ? *DamageOpt : m_pPlayer->GetTotalAttributeValue(AttributeIdentifier::DMG);
+		const auto totalDamage = DamageOpt ? *DamageOpt : m_pPlayer->Attributes().Value(AttributeIdentifier::DMG);
 		const auto totalChainDamage = translate_to_percent_rest(totalDamage, 20);
 
 		new CEntityTeslaSerpent(&GS()->m_World, m_ClientID, m_Pos, random_range_pos(vec2 {}, 128.f), totalChainDamage, 500.f, 8, 0.7f);

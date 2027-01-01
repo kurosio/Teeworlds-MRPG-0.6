@@ -104,7 +104,7 @@ bool CEntityGatheringNode::TakeDamage(CPlayer* pPlayer)
 	}
 
 	// damage
-	int Damage = maximum(1, pPlayer->GetTotalAttributeValue(AttributeID));
+	int Damage = maximum(1, pPlayer->Attributes().Value(AttributeID));
 	m_CurrentHealth -= Damage;
 	GS()->CreateSound(m_Pos, SoundId);
 

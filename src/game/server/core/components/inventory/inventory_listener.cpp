@@ -56,10 +56,9 @@ void CInventoryListener::OnPlayerProfessionUpgrade(CPlayer* pPlayer, int Attribu
 	if(!pPlayer)
 		return;
 
-	pPlayer->InvalidateAttributeCache();
+	pPlayer->Attributes().Invalidate();
 	const auto Attribute = static_cast<AttributeIdentifier>(AttributeID);
-	const int Value = pPlayer->GetTotalRawAttributeValue(Attribute);
-	pPlayer->UpdateTotalAttributeValue(Attribute, Value);
+	const int Value = pPlayer->Attributes().Refresh(Attribute);
 	if(g_AccountListener.TrackingData().UpdateAttribute(pPlayer, Attribute, Value))
 		g_AccountListener.TrackingData().SaveAttributes();
 }
@@ -158,12 +157,11 @@ void CInventoryListener::UpdateAttributes(CPlayer* pPlayer, CPlayerItem* pItem)
 	if(!pPlayer)
 		return;
 
-	pPlayer->InvalidateAttributeCache();
+	pPlayer->Attributes().Invalidate();
 	bool Changed = false;
 	auto Update = [&](AttributeIdentifier ID)
 	{
-		const int Value = pPlayer->GetTotalRawAttributeValue(ID);
-		pPlayer->UpdateTotalAttributeValue(ID, Value);
+		const int Value = pPlayer->Attributes().Refresh(ID);
 		Changed |= g_AccountListener.TrackingData().UpdateAttribute(pPlayer, ID, Value);
 	};
 

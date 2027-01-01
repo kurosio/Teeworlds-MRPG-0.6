@@ -5,6 +5,7 @@
 
 #include <game/server/core/balance/mob_scaling.h>
 #include <map>
+#include <memory>
 
 #include <game/server/entity.h>
 
@@ -76,7 +77,7 @@ class CCharacter : public CEntity
 	void HandleTilesImpl(int Index);
 
 protected:
-	CTileHandler* m_pTilesHandler {};
+	std::unique_ptr<CTileHandler> m_pTilesHandler;
 	int m_LastDamageByClient {};
 	MobScaling::DamageBudget m_MobDamageBudget;
 	bool m_Alive {};
@@ -127,7 +128,6 @@ public:
 	int m_MoveRestrictions {};
 	std::map<const void*, unsigned> m_CinematicOwners;
 	bool m_ScenarioMovementDisabled {};
-	vec2 m_RespawnedPos{};
 	vec2 m_PrevPos {};
 
 	// constructors
@@ -135,7 +135,7 @@ public:
 	~CCharacter() override;
 
 	CPlayer *GetPlayer() const { return m_pPlayer; }
-	CTileHandler *GetTiles() const { return m_pTilesHandler; }
+	CTileHandler *GetTiles() const { return m_pTilesHandler.get(); }
 
 	void Tick() override;
 	void TickDeferred() override;
@@ -178,7 +178,6 @@ public:
 	CPlayer* GetHookedPlayer() const;
 	void SetDoorHit(int ID = TEAM_ALL);
 
-	const char* GetZonename() const { return m_Zonename.c_str(); }
 	void SetSafeFlags(int Flags = SAFEFLAG_DAMAGE_DISABLED | SAFEFLAG_HAMMER_HIT_DISABLED | SAFEFLAG_COLLISION_DISABLED | SAFEFLAG_HOOK_HIT_DISABLED) { m_SafeTickFlags = Flags; }
 	virtual bool IsAllowedPVP(int FromID) const;
 	bool IsAlive() const { return m_Alive; }
@@ -194,14 +193,12 @@ public:
 	int Mana() const { return m_Mana; }
 	int Health() const { return m_Health; }
 	void AddMultipleOrbit(bool Projectile, int Amount, int PickupType, int Subtype, int OrbitType);
-	void RemoveMultipleOrbit(bool Projectile, int Amount, int PickupType, int Subtype, int OrbitType) const;
 	virtual bool GiveWeapon(int Weapon, int Ammo);
 	bool RemoveWeapon(int Weapon);
 	void ChangePosition(vec2 NewPos);
 	void UpdateEquippedStats(std::optional<int> UpdatedItemID = std::nullopt);
 	vec2 GetMousePos() const;
 	CPlayer* GetLastPlayerAttacker(int Timeout) const;
-	int GetTotalDamageByWeapon(int Weapon) const;
 
 private:
 	void TryActivateChainLightning(int EquippedItemId, std::optional<int> DamageOpt);

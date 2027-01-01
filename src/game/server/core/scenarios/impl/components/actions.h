@@ -378,7 +378,7 @@ private:
 				pChr->IncreaseMana(pPlayer->GetMaxMana());
 			if(m_RestoreAmmo)
 			{
-				const int MaxAmmo = 10 + pPlayer->GetTotalAttributeValue(AttributeIdentifier::Ammo);
+				const int MaxAmmo = pPlayer->Attributes().MaxAmmo();
 				for(int Weapon = WEAPON_GUN; Weapon < NUM_WEAPONS; Weapon++)
 					pChr->GiveWeapon(Weapon, MaxAmmo);
 			}

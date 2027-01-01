@@ -992,7 +992,7 @@ void CEntityManager::HealingRift(int ClientID, vec2 Position, float RiftRadius, 
 				// serpent
 				std::vector<vec2> currentSerpentTargets;
 				std::vector<CCharacter*> potentialTargets;
-				const auto totalDamage = pOwner->GetTotalAttributeValue(AttributeIdentifier::DMG);
+				const auto totalDamage = pOwner->Attributes().Value(AttributeIdentifier::DMG);
 				const auto vEntities = GS()->m_World.FindEntities(centerPos, riftRadius * 2.0f, 8, CGameWorld::ENTTYPE_CHARACTER);
 				for(auto* pEnt : vEntities)
 				{

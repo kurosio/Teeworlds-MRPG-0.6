@@ -19,10 +19,9 @@ void MobScaling::Roster::Add(CPlayer *pPlayer)
 	if(!pPlayer || pPlayer->IsBot() || pPlayer->GetTeam() == TEAM_SPECTATORS || !pPlayer->IsAuthed() || !pPlayer->Account()->IsReadyToPlay())
 		return;
 	using A = AttributeIdentifier;
-	const auto Chance = [&](A ID, double Default = 0.) { return pPlayer->GetTotalAttributeChance(ID).value_or(Default) / 100.; };
-	const double BaseHit = std::max(1, pPlayer->GetTotalAttributeValue(A::DMG)) +
-		Chance(A::Crit) * std::max(1, pPlayer->GetTotalAttributeValue(A::CritDMG));
-	constexpr A aWeaponDamage[] = {A::HammerDMG, A::GunDMG, A::ShotgunDMG, A::GrenadeDMG, A::RifleDMG};
+	const auto Chance = [&](A ID, double Default = 0.) { return pPlayer->Attributes().Chance(ID).value_or(Default) / 100.; };
+	const double BaseHit = std::max(1, pPlayer->Attributes().Value(A::DMG)) +
+		Chance(A::Crit) * std::max(1, pPlayer->Attributes().Value(A::CritDMG));
 	double BestDps = BaseHit;
 	for(int Weapon = WEAPON_HAMMER; Weapon <= WEAPON_LASER; ++Weapon)
 	{
@@ -30,7 +29,7 @@ void MobScaling::Roster::Add(CPlayer *pPlayer)
 		if(!Item || pPlayer->GetItem(*Item)->GetDurability() <= 0)
 			continue;
 		const double Delay = std::max(1, g_pData->m_Weapons.m_aId[Weapon].m_Firedelay);
-		const double Hit = BaseHit + std::max(0, pPlayer->GetTotalAttributeValue(aWeaponDamage[Weapon - WEAPON_HAMMER]));
+		const double Hit = BaseHit + std::max(0, pPlayer->Attributes().WeaponDamage(Weapon));
 		constexpr double CombatUptime = .35;
 		BestDps = std::max(BestDps, Hit * std::max(1., Chance(A::AttackSPD, 100.)) * CombatUptime * 1000. / Delay);
 	}

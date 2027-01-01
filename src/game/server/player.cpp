@@ -4,8 +4,7 @@
 #include "player.h"
 #include "broadcast_format.h"
 #include <base/color.h>
-
-#include <game/server/core/balance/balance.h>
+#include <utility>
 
 #include "gamecontext.h"
 #include "worldmodes/dungeon/dungeon.h"
@@ -34,21 +33,13 @@
 
 MACRO_ALLOC_POOL_ID_IMPL(CPlayer, MAX_CLIENTS * ENGINE_MAX_WORLDS + MAX_CLIENTS)
 
-IServer* CPlayer::Server() const { return m_pGS->Server(); };
+IServer* CPlayer::Server() const { return m_pGS->Server(); }
 
 CPlayer::CPlayer(CGS* pGS, int ClientID) : m_pGS(pGS), m_ClientID(ClientID)
 {
 	m_aPlayerTick[Die] = Server()->Tick();
 	m_aPlayerTick[Respawn] = Server()->Tick() + Server()->TickSpeed();
-	m_ShowHealthNicknameTick = 0;
-	m_CurrencyCasinoItemID = itGold;
-
-	m_WantSpawn = true;
-	m_Afk = false;
-	m_pLastInput = new CNetObj_PlayerInput({ 0 });
-	m_LastInputInit = false;
 	m_LastPlaytime = time_get();
-	m_MoodState = Mood::Normal;
 	m_PrevTuningParams = *pGS->Tuning();
 	m_NextTuningParams = m_PrevTuningParams;
 	m_Cooldown.Init(ClientID);
@@ -71,7 +62,6 @@ CPlayer::~CPlayer()
 		delete m_pCharacter;
 		m_pCharacter = nullptr;
 	}
-	delete m_pLastInput;
 }
 
 void CPlayer::GetFormatedName(char* aBuffer, int BufferSize)
@@ -121,28 +111,12 @@ void CPlayer::Tick()
 	const int TickSpeed = Server()->TickSpeed();
 	const int CurrentTick = Server()->Tick();
 
-	// do latency stuff
-	{
-		int Latency = Server()->GetClientLatency(m_ClientID);
-		if(Latency > 0)
-		{
-			m_Latency.m_Accum += Latency;
-			m_Latency.m_AccumMax = maximum(m_Latency.m_AccumMax, Latency);
-			m_Latency.m_AccumMin = minimum(m_Latency.m_AccumMin, Latency);
-		}
-		// each second
-		if(CurrentTick % TickSpeed == 0)
-		{
-			m_Latency.m_Avg = m_Latency.m_Accum / TickSpeed;
-			m_Latency.m_Max = m_Latency.m_AccumMax;
-			m_Latency.m_Min = m_Latency.m_AccumMin;
-			m_Latency.m_Accum = 0;
-			m_Latency.m_AccumMin = 1000;
-			m_Latency.m_AccumMax = 0;
-		}
-
-		Server()->SetClientScore(m_ClientID, Account()->GetLevel());
-	}
+	const int Latency = Server()->GetClientLatency(m_ClientID);
+	if(Latency > 0)
+		m_LatencySample = minimum(m_LatencySample, Latency);
+	if(CurrentTick % TickSpeed == 0)
+		m_MinLatency = std::exchange(m_LatencySample, 1000);
+	Server()->SetClientScore(m_ClientID, Account()->GetLevel());
 
 	if(m_pCharacter)
 	{
@@ -187,7 +161,7 @@ void CPlayer::PostTick()
 	{
 		// update latency value
 		if(Server()->ClientIngame(m_ClientID))
-			GetSharedData().m_Ping = m_Latency.m_Min;
+			GetSharedData().m_Ping = m_MinLatency;
 
 		// handlers
 		HandleTuningParams();
@@ -443,7 +417,7 @@ void CPlayer::Snap(int SnappingClient)
 		pPlayerInfo->m_Local = localClient;
 		pPlayerInfo->m_ClientId = m_ClientID;
 		pPlayerInfo->m_Team = GetTeam();
-		pPlayerInfo->m_Latency = (SnappingClient == -1 ? m_Latency.m_Min : GetSharedData().m_Ping);
+		pPlayerInfo->m_Latency = (SnappingClient == -1 ? m_MinLatency : GetSharedData().m_Ping);
 		pPlayerInfo->m_Score = Account()->GetLevel();
 
 		// ddnet player
@@ -489,7 +463,7 @@ void CPlayer::FakeSnap()
 	// player info
 	if(auto* pPlayerInfo = Server()->SnapNewItem<CNetObj_PlayerInfo>(FakeID))
 	{
-		pPlayerInfo->m_Latency = m_Latency.m_Min;
+		pPlayerInfo->m_Latency = m_MinLatency;
 		pPlayerInfo->m_Local = 1;
 		pPlayerInfo->m_ClientId = FakeID;
 		pPlayerInfo->m_Score = -9999;
@@ -640,11 +614,11 @@ void CPlayer::OnDirectInput(CNetObj_PlayerInput* pNewInput)
 		m_ViewPos = vec2(pNewInput->m_TargetX, pNewInput->m_TargetY);
 
 	// parse event keys
-	Server()->Input()->ParseInputClickedKeys(m_ClientID, pNewInput, m_pLastInput);
+	Server()->Input()->ParseInputClickedKeys(m_ClientID, pNewInput, &m_LastInput);
 	if(m_pCharacter)
 	{
 		const int ActiveWeapon = m_pCharacter->m_Core.m_ActiveWeapon;
-		Server()->Input()->ProcessCharacterInput(m_ClientID, ActiveWeapon, pNewInput, m_pLastInput);
+		Server()->Input()->ProcessCharacterInput(m_ClientID, ActiveWeapon, pNewInput, &m_LastInput);
 	}
 
 	// Reset input when chatting
@@ -683,13 +657,13 @@ void CPlayer::OnDirectInput(CNetObj_PlayerInput* pNewInput)
 	}
 
 	// Check for activity (ignore aim-only cursor movement)
-	bool BeforeInput = mem_comp(pNewInput, m_pLastInput, offsetof(CNetObj_PlayerInput, m_TargetX)) != 0;
-	bool AfterInput = mem_comp(&pNewInput->m_TargetY + 1, &m_pLastInput->m_TargetY + 1,
+	bool BeforeInput = mem_comp(pNewInput, &m_LastInput, offsetof(CNetObj_PlayerInput, m_TargetX)) != 0;
+	bool AfterInput = mem_comp(&pNewInput->m_TargetY + 1, &m_LastInput.m_TargetY + 1,
 		sizeof(CNetObj_PlayerInput) - offsetof(CNetObj_PlayerInput, m_TargetY) - sizeof(int)) != 0;
 	if(BeforeInput || AfterInput)
 	{
 		if(m_LastInputInit) m_LastPlaytime = time_get();
-		*m_pLastInput = *pNewInput;
+		m_LastInput = *pNewInput;
 		m_LastInputInit = true;
 	}
 }
@@ -738,30 +712,11 @@ void CPlayer::UpdateSharedCharacterData(int Health, int Mana)
 	TempData.m_Mana = Mana;
 }
 
-int CPlayer::GetTotalAttributeValue(AttributeIdentifier AttributeID) const
-{
-	return m_aStats.contains(AttributeID) ? m_aStats.at(AttributeID) : 0;
-}
-
 bool CPlayer::IsAuthed() const
 {
 	if(CAccountManager::IsActive(m_ClientID))
 		return Account()->GetID() > 0;
 	return false;
-}
-
-int CPlayer::GetMaxHealth() const
-{
-	auto DefaultHP = Balance::Get().GetAttributeBase(AttributeIdentifier::HP) + GetTotalAttributeValue(AttributeIdentifier::HP);
-	Account()->GetBonusManager().ApplyBonuses(MultiplierType::Health, &DefaultHP);
-	return DefaultHP;
-}
-
-int CPlayer::GetMaxMana() const
-{
-	auto DefaultMP = Balance::Get().GetAttributeBase(AttributeIdentifier::MP) + GetTotalAttributeValue(AttributeIdentifier::MP);
-	Account()->GetBonusManager().ApplyBonuses(MultiplierType::Mana, &DefaultMP);
-	return DefaultMP;
 }
 
 int64_t CPlayer::GetAfkTime() const
@@ -1025,116 +980,6 @@ bool CPlayer::IsEquippedSlot(ItemType EquipID) const
 	return ItemIdOpt.has_value();
 }
 
-
-void CPlayer::RecalculateRawAttributeCache() const
-{
-	m_CachedRawAttributes.clear();
-
-	const auto AddAttributeValue = [this](AttributeIdentifier ID, int Value)
-	{
-		if(Value != 0)
-			m_CachedRawAttributes[ID] += Value;
-	};
-
-	const auto AddItemEnchantStats = [this, &AddAttributeValue](const CPlayerItem& PlayerItem)
-	{
-		if(!PlayerItem.HasItem() || !PlayerItem.Info()->HasAttributes() || PlayerItem.GetDurability() <= 0)
-			return;
-
-		for(const auto& AttributeInfo : PlayerItem.Info()->GetAttributes())
-			AddAttributeValue(AttributeInfo.GetID(), PlayerItem.GetEnchantAttributeValue(AttributeInfo.GetID()));
-	};
-
-	// counting by modules
-	const auto& vPlayerItems = CPlayerItem::Data()[m_ClientID];
-	for(const auto& [ItemID, PlayerItem] : vPlayerItems)
-	{
-		if(PlayerItem.HasItem() && PlayerItem.Info()->IsEquipmentModules() && PlayerItem.IsEquipped())
-			AddItemEnchantStats(PlayerItem);
-	}
-
-	// lambda for counting by equipment slots
-	auto AddSlotItemEnchantStats = [&](const std::optional<int>& ItemIdOpt)
-	{
-		if(!ItemIdOpt || !vPlayerItems.contains(*ItemIdOpt))
-			return;
-
-		const auto& PlayerItem = vPlayerItems.at(*ItemIdOpt);
-		if(PlayerItem.HasItem() && PlayerItem.Info()->IsEquipmentSlot())
-			AddItemEnchantStats(PlayerItem);
-	};
-
-	// counting by shared equipment slots
-	for(const auto& [Type, ItemIdOpt] : Account()->GetEquippedSlots().getSlots())
-		AddSlotItemEnchantStats(ItemIdOpt);
-
-	// counting by active profession
-	auto* pActiveProfession = Account()->GetActiveProfession();
-	if(pActiveProfession)
-	{
-		for(const auto& [Type, ItemIdOpt] : pActiveProfession->GetEquippedSlots().getSlots())
-			AddSlotItemEnchantStats(ItemIdOpt);
-
-		for(const auto& [ID, Value] : pActiveProfession->GetAttributes())
-			AddAttributeValue(ID, Value);
-
-		for(const auto& [ID, Amplifier] : pActiveProfession->GetAmplifiers())
-		{
-			if(Amplifier > 0.0f)
-				AddAttributeValue(ID, translate_to_percent_rest(m_CachedRawAttributes[ID], Amplifier));
-		}
-	}
-
-	// counting by other professions
-	for(auto& Prof : Account()->GetProfessions())
-	{
-		if(Prof.IsProfessionType(PROFESSION_TYPE_OTHER))
-		{
-			for(const auto& [Type, ItemIdOpt] : Prof.GetEquippedSlots().getSlots())
-				AddSlotItemEnchantStats(ItemIdOpt);
-
-			for(const auto& [ID, Value] : Prof.GetAttributes())
-				AddAttributeValue(ID, Value);
-		}
-	}
-}
-
-int CPlayer::GetTotalRawAttributeValue(AttributeIdentifier ID) const
-{
-	if(m_AttributesDirty)
-	{
-		RecalculateRawAttributeCache();
-		m_AttributesDirty = false;
-	}
-
-	const auto It = m_CachedRawAttributes.find(ID);
-	return It != m_CachedRawAttributes.end() ? It->second : 0;
-}
-
-std::optional<float> CPlayer::GetTotalAttributeChance(AttributeIdentifier ID) const
-{
-	// collect chance sum
-	int totalValue = GetTotalAttributeValue(ID);
-	auto Result = CAttributeDescription::CalculateChance(ID, totalValue);
-	if(!Result)
-		return std::nullopt;
-
-	// prepare result
-	static const std::unordered_map<AttributeIdentifier, float> s_AttributeBaseValues =
-	{
-		{ AttributeIdentifier::AttackSPD, 100.f },
-		{ AttributeIdentifier::AmmoRegen, 100.f },
-		{ AttributeIdentifier::Vampirism, 5.0f },
-		{ AttributeIdentifier::Crit, 5.0f },
-		{ AttributeIdentifier::Lucky, 5.0f },
-		{ AttributeIdentifier::LuckyDropItem, 0.0f },
-	};
-
-	auto it = s_AttributeBaseValues.find(ID);
-	float base = (it != s_AttributeBaseValues.end()) ? it->second : 0.f;
-	float max = Balance::Get().GetAttributeCap(ID);
-	return std::min(base + (*Result), max);
-}
 
 void CPlayer::ShowHealthNickname(int Sec)
 {

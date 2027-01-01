@@ -92,7 +92,7 @@ bool CGameControllerDefault::OnCharacterSpawn(CCharacter* pChr)
 	pChr->IncreaseMana(SpawnMana);
 
 	// Weapons
-	const int MaximumAmmo = 10 + pChr->GetPlayer()->GetTotalAttributeValue(AttributeIdentifier::Ammo);
+	const int MaximumAmmo = pChr->GetPlayer()->Attributes().MaxAmmo();
 	pChr->GiveWeapon(WEAPON_HAMMER, -1);
 	for(int i = WEAPON_GUN; i < NUM_WEAPONS - 1; i++)
 		pChr->GiveWeapon(i, MaximumAmmo);
@@ -108,8 +108,8 @@ bool CGameControllerDefault::OnCharacterBotSpawn(CCharacterBotAI* pChr)
 	g_EventListenerManager.Notify<IEventListener::Type::CharacterSpawn>(pChr->GetPlayer());
 
 	auto* pPlayerBot = dynamic_cast<CPlayerBot*>(pChr->GetPlayer());
-	const int MaxStartHP = pPlayerBot->GetTotalAttributeValue(AttributeIdentifier::HP);
-	const int MaxStartMP = pPlayerBot->GetTotalAttributeValue(AttributeIdentifier::MP);
+	const int MaxStartHP = pPlayerBot->Attributes().Value(AttributeIdentifier::HP);
+	const int MaxStartMP = pPlayerBot->Attributes().Value(AttributeIdentifier::MP);
 	pPlayerBot->InitBasicStats(MaxStartHP, MaxStartMP, MaxStartHP, MaxStartMP);
 
 	pChr->IncreaseHealth(MaxStartHP);

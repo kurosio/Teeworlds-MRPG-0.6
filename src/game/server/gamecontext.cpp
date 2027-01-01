@@ -1402,7 +1402,7 @@ bool CGS::IsClientMRPG(int ClientID) const
 void* CGS::GetLastInput(int ClientID) const
 {
 	CPlayer* pPlayer = GetPlayer(ClientID);
-	return pPlayer ? (void*)pPlayer->m_pLastInput : nullptr;
+	return pPlayer ? &pPlayer->m_LastInput : nullptr;
 }
 
 int CGS::GetClientVersion(int ClientID) const
