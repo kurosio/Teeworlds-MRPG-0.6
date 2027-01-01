@@ -25,7 +25,7 @@ namespace EidolonInventory
 
 	namespace
 	{
-		struct Pending
+		struct InventoryOperation
 		{
 			Items m_Items;
 			int m_Recipient {};
@@ -35,7 +35,7 @@ namespace EidolonInventory
 		struct Inventory
 		{
 			Items m_Items;
-			std::deque<Pending> m_Queue;
+			std::deque<InventoryOperation> m_Queue;
 			int m_LastUse {};
 			bool m_Failed {};
 		};
@@ -50,9 +50,53 @@ namespace EidolonInventory
 			bool m_Mailed {};
 		};
 
-		bool Apply(Db::CTransaction& Tx, Key Bag, const Pending& Op, Receipt& Result)
+		bool DebitLoot(Db::CTransaction& Tx, Key Bag, const Items& Payout, Items& Remaining, bool IsPenalty)
 		{
-			auto& Snapshot = Result.m_Items;
+			if(!IsPenalty)
+			{
+				const auto Debit = Tx.Execute("DELETE FROM tw_eidolon_inventory "
+					"WHERE UserID=? AND EidolonID=? AND ItemID>0 AND Quantity>0", Db::Bind(Bag.m_Account, Bag.m_Eidolon));
+				return Debit.Ok() && Debit.AffectedRows() == Payout.size();
+			}
+
+			for(const auto& Entry : Payout)
+			{
+				const int ID = Entry.first;
+				const int Left = Remaining.at(ID);
+				const auto Debit = Left > 0 ?
+					Tx.Execute("UPDATE tw_eidolon_inventory SET Quantity=? WHERE UserID=? AND EidolonID=? AND ItemID=?",
+						Db::Bind(Left, Bag.m_Account, Bag.m_Eidolon, ID)) :
+					Tx.Execute("DELETE FROM tw_eidolon_inventory WHERE UserID=? AND EidolonID=? AND ItemID=?",
+						Db::Bind(Bag.m_Account, Bag.m_Eidolon, ID));
+				if(!Debit.Changed())
+					return false;
+				if(Left == 0)
+					Remaining.erase(ID);
+			}
+			return true;
+		}
+
+		bool SendLoot(Db::CTransaction& Tx, Key Bag, const InventoryOperation& Op, Receipt& Result)
+		{
+			auto& Remaining = Result.m_Items;
+			const auto Payout = Op.m_Penalty ? TakeShare(Remaining) : std::exchange(Remaining, Items{});
+			if(Payout.empty())
+				return true;
+			if(!DebitLoot(Tx, Bag, Payout, Remaining, Op.m_Penalty))
+				return false;
+
+			CItemsContainer Attachments;
+			for(const auto& [ID, Count] : Payout)
+				Attachments.emplace_back(ID, Count);
+			const nlohmann::json Mail = {{"items", Attachments}};
+			const char* pDescription = Op.m_Penalty ? "Spoils from a defeated worker" : "Your collected resources";
+			Result.m_Mailed = Tx.Execute("INSERT INTO tw_accounts_mailbox (Name,Description,AttachedItems,UserID,Sender) "
+				"VALUES ('Eidolon loot',?,?,?,'Eidolon')", Db::Bind(pDescription, Mail.dump(), Op.m_Recipient)).Changed();
+			return Result.m_Mailed;
+		}
+
+		bool Apply(Db::CTransaction& Tx, Key Bag, const InventoryOperation& Op, Receipt& Result)
+		{
 			for(const auto& [ID, Amount] : Op.m_Items)
 			{
 				if(!Tx.Execute("INSERT INTO tw_eidolon_inventory (UserID,EidolonID,ItemID,Quantity) VALUES (?,?,?,?) "
@@ -60,52 +104,18 @@ namespace EidolonInventory
 					Db::Bind(Bag.m_Account, Bag.m_Eidolon, ID, Amount)).Ok())
 					return false;
 			}
-			const auto Keys = Db::Bind(Bag.m_Account, Bag.m_Eidolon);
-			constexpr auto Select = "SELECT ItemID,Quantity FROM tw_eidolon_inventory "
+
+			std::string Select = "SELECT ItemID,Quantity FROM tw_eidolon_inventory "
 				"WHERE UserID=? AND EidolonID=? AND ItemID>0 AND Quantity>0";
-			auto Rows = Tx.Execute(Op.m_Recipient ? std::string(Select) + " FOR UPDATE" : Select, Keys);
+			if(Op.m_Recipient)
+				Select += " FOR UPDATE";
+			auto Rows = Tx.Execute(Select, Db::Bind(Bag.m_Account, Bag.m_Eidolon));
 			if(!Rows.Ok())
 				return false;
 			while(Rows.Next())
-				Snapshot.emplace(Rows.GetInt("ItemID"), Rows.GetInt("Quantity"));
-			if(!Op.m_Recipient || Snapshot.empty())
-				return true;
+				Result.m_Items.emplace(Rows.GetInt("ItemID"), Rows.GetInt("Quantity"));
 
-			const auto Payout = Op.m_Penalty ? TakeShare(Snapshot) : std::exchange(Snapshot, Items{});
-			if(Payout.empty())
-				return true;
-			if(!Op.m_Penalty)
-			{
-				auto Debit = Tx.Execute("DELETE FROM tw_eidolon_inventory "
-					"WHERE UserID=? AND EidolonID=? AND ItemID>0 AND Quantity>0", Keys);
-				if(!Debit.Ok() || Debit.AffectedRows() != Payout.size())
-					return false;
-			}
-			else
-			{
-				for(const auto& [ID, Count] : Payout)
-				{
-					const int Left = Snapshot.at(ID);
-					auto Debit = Left > 0 ?
-						Tx.Execute("UPDATE tw_eidolon_inventory SET Quantity=? WHERE UserID=? AND EidolonID=? AND ItemID=?",
-							Db::Bind(Left, Bag.m_Account, Bag.m_Eidolon, ID)) :
-						Tx.Execute("DELETE FROM tw_eidolon_inventory WHERE UserID=? AND EidolonID=? AND ItemID=?",
-							Db::Bind(Bag.m_Account, Bag.m_Eidolon, ID));
-					if(!Debit.Changed())
-						return false;
-					if(!Left)
-						Snapshot.erase(ID);
-				}
-			}
-			CItemsContainer Attachments;
-			for(const auto& [ID, Count] : Payout)
-				Attachments.emplace_back(ID, Count);
-			const nlohmann::json Mail = {{"items", Attachments}};
-			Result.m_Mailed = Tx.Execute("INSERT INTO tw_accounts_mailbox (Name,Description,AttachedItems,UserID,Sender) "
-				"VALUES ('Eidolon loot',?,?,?,'Eidolon')",
-				Db::Bind(Op.m_Penalty ? "Spoils from a defeated worker" : "Your collected resources",
-					Mail.dump(), Op.m_Recipient)).Changed();
-			return Result.m_Mailed;
+			return !Op.m_Recipient || SendLoot(Tx, Bag, Op, Result);
 		}
 
 		// Different pool connections may finish out of order. Queue a kill behind
@@ -137,7 +147,7 @@ namespace EidolonInventory
 			});
 		}
 
-		void Enqueue(Key Bag, Pending Op)
+		void Enqueue(Key Bag, InventoryOperation Op)
 		{
 			auto& State = s_Bags[Bag];
 			State.m_LastUse = Instance::Server()->Tick();

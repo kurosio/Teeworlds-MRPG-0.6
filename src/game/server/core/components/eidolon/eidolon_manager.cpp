@@ -123,31 +123,44 @@ namespace
 		const int CID = pPlayer->GetCID();
 		auto* pItem = Equipped(pPlayer);
 		const int Level = LevelOf(pItem);
-		VoteWrapper V(CID, VWF_SEPARATE_OPEN, "{} | Eidolon level {}", s_aTasks[Task], Level);
-		const auto& Sites = EidolonCatalog::Sites();
-		int Count = 0;
-		for(int i = 0; i < (int)Sites.size(); ++i)
+		const bool Busy = EidolonWork::Current(CID) != nullptr;
+		const bool CanWork = pItem && pItem->GetDurability() > 0 && !Busy;
+		VoteWrapper Header(CID, VWF_STYLE_DOUBLE | VWF_SEPARATE, "{}", s_aTasks[Task]);
+		if(!pItem)
+			Header.Add("Equip an Eidolon to send it to work.");
+		else
 		{
-			const auto& Site = Sites[i];
+			Header.Add("Your Eidolon: level {}", Level);
+			if(Busy)
+				Header.Add("Recall your Eidolon to choose another job.");
+			else if(pItem->GetDurability() <= 0)
+				Header.Add("Repair your Eidolon before sending it to work.");
+		}
+
+		const auto& Sites = EidolonCatalog::Sites();
+		bool HasSites = false;
+		for(int Index = 0; Index < (int)Sites.size(); ++Index)
+		{
+			const auto& Site = Sites[Index];
 			if((int)Site.m_Task != Task)
 				continue;
-			++Count;
+			HasSites = true;
+
+			const bool Available = CanWork && Level >= Site.m_Level;
+			const int Flags = VWF_STYLE_SIMPLE | (Available ? VWF_SEPARATE : VWF_CLOSED);
 			const char* pWorld = Instance::Server()->GetWorldName(Site.m_World);
-			if(pItem && Level >= Site.m_Level && pItem->GetDurability() > 0 && !EidolonWork::Current(CID))
-				V.AddOption("EIDOLON_START", MakeAnyList(i, pItem->GetID()), "{} ({}) | Level {}", Site.m_Name, pWorld, Site.m_Level);
-			else
-				V.Add("{} ({}) | Level {}", Site.m_Name, pWorld, Site.m_Level);
-			std::string Drops;
+			VoteWrapper Node(CID, Flags, "Lv. {} | {} ({})", Site.m_Level, Site.m_Name, pWorld);
+			if(pItem && Level < Site.m_Level)
+				Node.Add("Requires Eidolon level {}", Site.m_Level);
+			Node.Add("Possible loot").BeginDepth();
 			for(int ID : Site.m_Drops)
-			{
-				if(!Drops.empty())
-					Drops += ", ";
-				Drops += CItemDescription::Data().at(ID).GetName();
-			}
-			V.Add("  - ({~})", Drops.c_str());
+				Node.Add("{}", CItemDescription::Data().at(ID).GetName());
+			Node.EndDepth();
+			if(Available)
+				Node.AddOption("EIDOLON_START", MakeAnyList(Index, pItem->GetID()), "Send Eidolon here");
 		}
-		if(!Count)
-			V.Add("No work sites available.");
+		if(!HasSites)
+			Header.Add("No work sites available.");
 	}
 }
 

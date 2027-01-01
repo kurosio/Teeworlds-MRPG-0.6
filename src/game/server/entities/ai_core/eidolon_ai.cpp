@@ -25,7 +25,11 @@ bool CEidolonAI::CanDamage(CPlayer* pFrom)
 	if(!pFrom)
 		return false;
 	if(EidolonWork::IsWorker(m_pPlayer))
-		return !pFrom->IsBot() || EidolonWork::CanHunt(m_pPlayer, static_cast<CPlayerBot*>(pFrom));
+	{
+		if(!pFrom->IsBot())
+			return pFrom->GetCID() != m_pPlayer->GetBotMobID();
+		return EidolonWork::CanHunt(m_pPlayer, static_cast<CPlayerBot*>(pFrom));
+	}
 
 	const auto* pOwner = m_pPlayer->GetEidolonOwner();
 	const auto* pOwnerCharacter = pOwner ? pOwner->GetCharacter() : nullptr;
