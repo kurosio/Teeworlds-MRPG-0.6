@@ -423,6 +423,9 @@ static void TestEidolonSearch()
 	pChar->Spawn(pPlayer, Near.GetPos() - vec2(800, 0));
 	TestPlayerCharacter::Attach(*pPlayer, pChar);
 	assert(!FindPoint(pGS, Site, Origin, false));
+	assert(Occupied(pGS, Near.GetPos()) && Occupied(pGS, Near.GetPos(), 1) && !Occupied(pGS, Near.GetPos(), 0));
+	const auto Owned = FindPoint(pGS, Site, Origin, false, std::nullopt, 0);
+	assert(Owned && Owned->m_pNode == &Near);
 	auto Remote = FindPoint(pGS, Site, Origin, true);
 	assert(Remote && Remote->m_pNode == &Far && !Occupied(pGS, Remote->m_Destination));
 	const auto Unoccupied = FindPoint(pGS, Site, Origin, true, Local->m_Target);
@@ -467,6 +470,8 @@ static void TestEidolonFishing()
 	assert(!FindPoint(pGS, Site, Bank, true));
 	pChar->ChangePosition(Bank - vec2(800, 0));
 	assert(!FindPoint(pGS, Site, Bank, true));
+	assert(Occupied(pGS, Bank, 1) && !Occupied(pGS, Bank, 0));
+	assert(FindPoint(pGS, Site, Bank, true, std::nullopt, 0));
 	pChar->ChangePosition(Bank - vec2(801, 0));
 	assert(FindPoint(pGS, Site, Bank, true));
 	pManager->ClearFishing();

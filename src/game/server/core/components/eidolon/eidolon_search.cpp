@@ -8,10 +8,12 @@
 
 namespace EidolonWork
 {
-	bool Occupied(CGS* pGS, vec2 Pos)
+	bool Occupied(CGS* pGS, vec2 Pos, int OwnerCID)
 	{
 		for(int i = 0; i < MAX_PLAYERS; ++i)
 		{
+			if(i == OwnerCID)
+				continue;
 			auto* pChar = pGS->GetPlayerChar(i);
 			if(pChar && BlocksPoint(distance_squared(Pos, pChar->GetPos())))
 				return true;
@@ -38,7 +40,7 @@ namespace EidolonWork
 			(!pCollision->IntersectLine(Pos, Target, &Hit, nullptr) || distance_squared(Hit, Target) <= 4.f * 4.f);
 	}
 
-	std::optional<vec2> FindLanding(CGS* pGS, vec2 Target)
+	std::optional<vec2> FindLanding(CGS* pGS, vec2 Target, int OwnerCID)
 	{
 		std::optional<vec2> Fallback;
 		auto* pCollision = pGS->Collision();
@@ -48,7 +50,7 @@ namespace EidolonWork
 			const bool Grounded = pCollision->CheckPoint(Pos + vec2(0, 19));
 			if((!Grounded && Fallback) ||
 				pCollision->TestBox(Pos, vec2(28,28), CCollision::COLFLAG_SOLID | CCollision::COLFLAG_DEATH) ||
-				!CanReach(pGS, Pos, Target) || Occupied(pGS, Pos))
+				!CanReach(pGS, Pos, Target) || Occupied(pGS, Pos, OwnerCID))
 				continue;
 			if(Grounded)
 				return Pos;
@@ -58,7 +60,7 @@ namespace EidolonWork
 	}
 
 	static std::optional<WorkPoint> FindBank(CGS* pGS, int Source, vec2 From, float RadiusSquared,
-		const std::optional<WorkTarget>& Preferred)
+		const std::optional<WorkTarget>& Preferred, int OwnerCID)
 	{
 		const auto& Spots = pGS->Core()->EidolonManager()->FishingSpots();
 		auto It = Spots.find(Source);
@@ -69,8 +71,8 @@ namespace EidolonWork
 		{
 			const vec2 Bank = *Preferred->m_Bank;
 			const vec2 Water = Preferred->m_Pos;
-			if(distance_squared(From, Bank) <= RadiusSquared && !Occupied(pGS, Bank) &&
-				!Occupied(pGS, Water) && CanCast(pGS, Bank, Water))
+			if(distance_squared(From, Bank) <= RadiusSquared && !Occupied(pGS, Bank, OwnerCID) &&
+				!Occupied(pGS, Water, OwnerCID) && CanCast(pGS, Bank, Water))
 				return WorkPoint{Bank, *Preferred};
 		}
 
@@ -83,7 +85,7 @@ namespace EidolonWork
 			const float CastDistance = distance_squared(Bank, Water);
 			if(Dist > BestDistance || (Dist == BestDistance && CastDistance >= BestCast))
 				continue;
-			if(Occupied(pGS, Bank) || Occupied(pGS, Water) || !CanCast(pGS, Bank, Water))
+			if(Occupied(pGS, Bank, OwnerCID) || Occupied(pGS, Water, OwnerCID) || !CanCast(pGS, Bank, Water))
 				continue;
 			Best = WorkPoint{Bank, {Water, -1, Bank}};
 			BestDistance = Dist;
@@ -93,13 +95,13 @@ namespace EidolonWork
 	}
 
 	std::optional<WorkPoint> FindPoint(CGS* pGS, const CEidolonSite& Site, vec2 From, bool Teleport,
-		const std::optional<WorkTarget>& Preferred)
+		const std::optional<WorkTarget>& Preferred, int OwnerCID)
 	{
 		const bool Hunt = Site.m_Task == EEidolonTask::Farming;
 		const int Type = Hunt ? CGameWorld::ENTTYPE_CHARACTER : CGameWorld::ENTTYPE_GATHERING_NODE;
 		const float RadiusSquared = Teleport ? std::numeric_limits<float>::max() : WalkingRadiusSquared;
 		if(Site.m_Task == EEidolonTask::Fishing)
-			return FindBank(pGS, Site.m_Source, From, RadiusSquared, Preferred);
+			return FindBank(pGS, Site.m_Source, From, RadiusSquared, Preferred, OwnerCID);
 
 		if(Hunt && Preferred && !Teleport)
 		{
@@ -107,7 +109,7 @@ namespace EidolonWork
 			if(ValidMob(pMob, Site.m_Source))
 			{
 				const vec2 Pos = pMob->GetCharacter()->GetPos();
-				if(distance_squared(From, Pos) <= RadiusSquared && !Occupied(pGS, Pos))
+				if(distance_squared(From, Pos) <= RadiusSquared && !Occupied(pGS, Pos, OwnerCID))
 					return WorkPoint{Pos, {Pos, pMob->GetCID()}};
 			}
 		}
@@ -136,11 +138,11 @@ namespace EidolonWork
 				if(!pNode || pNode->m_ID != Site.m_Source)
 					continue;
 			}
-			if(Occupied(pGS, Pos))
+			if(Occupied(pGS, Pos, OwnerCID))
 				continue;
 			if(Teleport || !Hunt)
 			{
-				auto Free = FindLanding(pGS, Pos);
+				auto Free = FindLanding(pGS, Pos, OwnerCID);
 				if(!Free)
 					continue;
 				Point.m_Destination = *Free;
