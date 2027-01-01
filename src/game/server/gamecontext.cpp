@@ -24,7 +24,7 @@
 #include "core/components/achievements/achievement_listener.h"
 #include "core/components/inventory/inventory_listener.h"
 #include "core/components/announce/announce_listener.h"
-#include "core/components/eidolons/eidolon_info_data.h"
+#include "core/components/eidolon/eidolon_info_data.h"
 #include "core/tools/vote_optional.h"
 #include "core/tools/vote_wrapper.h"
 

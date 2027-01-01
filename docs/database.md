@@ -539,3 +539,17 @@ The number references `tw_bots_info.ID`. Restart the server after changing
 the shared definitions. Check the eidolon log if a companion is missing.
 Invalid definitions cannot summon a bot. Level, experience and upgrade
 points stay in each player's inventory data.
+
+## Eidolon work
+
+Apply `sql/upgrade_eidolon_inventory.sql` once to the shared database before upgrading an existing server.
+Fresh installations include the table in `mrpg_shared.sql`. The bag belongs to the account and equipment item ID.
+Each withdrawal writes the mailbox letter and debits the bag in one transaction. A player kill transfers
+one fifth of the total item count, rounded down across all stacks. Recall the worker to claim the balance by mail.
+
+The menu reads public collecting nodes (plant or ore) and non-boss mob groups with drops in default worlds at startup.
+Configure `tw_nodes_collecting` with matching map switches for Harvesting and Mining. Farming uses `tw_bots_mobs`.
+The required Eidolon level is the higher of the world and source levels. The owner must stay online and keep the item equipped.
+Resource hits deal 10% of the owner's DMG once per second, rounded down with a minimum of one.
+Workers walk up to 1200 units and skip targets within 800 units of a player, including the owner.
+If no local target is free, the worker waits 10–20 seconds before looking for a safe landing in the same work world.

@@ -207,3 +207,16 @@ void CEntityGatheringNode::Snap(int SnappingClient)
 
 	GS()->SnapPickup(SnappingClient, GetID(), m_Pos, GetPickupType(), 0);
 }
+
+bool CEntityGatheringNode::Harvest(int Damage, int& ItemID, int& Amount)
+{
+	if(!AvailableNode() || Damage <= 0 || m_pNode->m_vItems.isEmpty())
+		return false;
+	m_CurrentHealth -= Damage;
+	if(m_CurrentHealth > 0)
+		return false;
+	ItemID = m_pNode->m_vItems.getRandomElement();
+	Amount = m_pNode->GetItemAmount(ItemID) + rand() % 2;
+	SetSpawn(20);
+	return true;
+}

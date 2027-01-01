@@ -1,4 +1,5 @@
 #include "eidolon_ai.h"
+#include "eidolon_work.h"
 
 #include <game/server/entities/character_bot.h>
 #include <game/server/gamecontext.h>
@@ -23,6 +24,8 @@ bool CEidolonAI::CanDamage(CPlayer* pFrom)
 {
 	if(!pFrom)
 		return false;
+	if(EidolonWork::IsWorker(m_pPlayer))
+		return !pFrom->IsBot() || EidolonWork::CanHunt(m_pPlayer, static_cast<CPlayerBot*>(pFrom));
 
 	const auto* pOwner = m_pPlayer->GetEidolonOwner();
 	const auto* pOwnerCharacter = pOwner ? pOwner->GetCharacter() : nullptr;
@@ -35,7 +38,8 @@ bool CEidolonAI::CanDamage(CPlayer* pFrom)
 
 void CEidolonAI::OnSpawn()
 {
-	GS()->ScenarioPlayerManager()->RegisterScenario<CEidolonScenario>(m_ClientID);
+	if(!EidolonWork::IsWorker(m_pPlayer))
+		GS()->ScenarioPlayerManager()->RegisterScenario<CEidolonScenario>(m_ClientID);
 	m_pCharacter->m_Core.m_Solo = true;
 }
 
@@ -46,6 +50,11 @@ void CEidolonAI::OnDie(int Killer, int Weapon)
 	if(Weapon == WEAPON_WORLD)
 		return;
 
+	if(EidolonWork::IsWorker(m_pPlayer))
+	{
+		EidolonWork::OnDeath(m_pPlayer, Killer);
+		return;
+	}
 	auto* pOwner = m_pPlayer->GetEidolonOwner();
 	const int ItemID = m_pPlayer->m_EidolonItemID;
 	if (!pOwner || ItemID <= NOPE)
@@ -94,6 +103,11 @@ void CEidolonAI::OnTargetRules(float Radius)
 void CEidolonAI::Process()
 {
 	m_pCharacter->SetSafeFlags(SAFEFLAG_COLLISION_DISABLED);
+	if(EidolonWork::IsWorker(m_pPlayer))
+	{
+		EidolonWork::Process(m_pPlayer, m_pCharacter);
+		return;
+	}
 
 	const auto* pOwner = m_pPlayer->GetEidolonOwner();
 	if(!pOwner || !pOwner->GetCharacter())

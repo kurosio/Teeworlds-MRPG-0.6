@@ -24,6 +24,7 @@ void CWorldManager::InitCollectingNodes(Db::CResultSet Nodes)
 		const int SwitchID = Nodes.GetInt("SwitchID");
 		const std::string Type = Nodes.GetString("Type");
 		GatheringNode Node {};
+		Node.m_ID = ID;
 		Node.Name = Nodes.GetString("Name");
 		Node.Level = Nodes.GetInt("Level");
 		Node.Health = Nodes.GetInt("Health");
@@ -33,37 +34,7 @@ void CWorldManager::InitCollectingNodes(Db::CResultSet Nodes)
 			continue;
 		}
 
-		// sets an exact base amount. ChanceProcessor keeps the weighted selection.
-		const std::string Properties = Nodes.GetString("Properties");
-		const DBSet Items(Properties);
-		bool Valid = true;
-		for(const auto& Entry : Items.getItems())
-		{
-			int ItemID = 0, Amount = 0, End = 0;
-			double Chance = 0;
-			const bool HasAmount = sscanf(Entry.c_str(), "[%d/%d/%lf]%n", &ItemID, &Amount, &Chance, &End) == 3 && End == (int)Entry.size();
-			if(!HasAmount)
-			{
-				End = 0;
-				if(sscanf(Entry.c_str(), "[%d/%lf]%n", &ItemID, &Chance, &End) != 2 || End != (int)Entry.size())
-				{
-					Valid = false;
-					break;
-				}
-			}
-
-			if(!CItemDescription::Data().contains(ItemID) || !std::isfinite(Chance) || Chance <= 0 || Chance > 100 ||
-				(HasAmount && (Amount < 1 || Amount > 1000000)) || Node.m_vItems.hasElement(ItemID))
-			{
-				Valid = false;
-				break;
-			}
-
-			Node.m_vItems.addElement(ItemID, Chance);
-			if(HasAmount)
-				Node.m_vItemAmounts[ItemID] = Amount;
-		}
-		if(!Valid || Node.m_vItems.isEmpty())
+		if(!WorldDb::ReadDrops(Nodes.GetString("Properties"), Node))
 		{
 			dbg_msg("collecting", "invalid Properties for node #%d", ID);
 			continue;

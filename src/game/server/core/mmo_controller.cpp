@@ -17,7 +17,7 @@
 #include "components/bots/bot_manager.h"
 #include "components/crafting/craft_manager.h"
 #include "components/duties/duties_manager.h"
-#include "components/eidolons/eidolon_manager.h"
+#include "components/eidolon/eidolon_manager.h"
 #include "components/groups/group_manager.h"
 #include "components/guilds/guild_manager.h"
 #include "components/houses/house_manager.h"
@@ -232,6 +232,7 @@ bool CMmoController::OnSendMenuVotes(CPlayer* pPlayer, int Menulist) const
 		VPersonal.AddMenu(MENU_EQUIPMENT, "\u26B0 Equipments");
 		VPersonal.AddMenu(MENU_MODULES, "\u26B1 Modules");
 		VPersonal.AddMenu(MENU_INVENTORY, "\u205C Inventory");
+		VPersonal.AddMenu(MENU_EIDOLON, "Eidolon");
 		VoteWrapper::AddEmptyline(ClientID);
 
 		// Group & Social

@@ -10,6 +10,8 @@ class CEidolonManager : public MmoComponent, public IEventListener
 {
 	ScopedEventListener m_Events;
 	void OnPreInit() override;
+	void OnTick() override;
+	bool OnPlayerVoteCommand(CPlayer* pPlayer, const char* pCmd, const std::vector<std::any>& Extras, int ReasonNumber, const char* pReason) override;
 	void OnPlayerProfessionExperience(CPlayer* pPlayer, CProfession* pProfession, uint64_t& Experience) override;
 	bool OnSendMenuVotes(CPlayer* pPlayer, int Menulist) override;
 };

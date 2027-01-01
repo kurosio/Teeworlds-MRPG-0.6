@@ -9,7 +9,7 @@
  *
  * The scenario has no steps: it only owns the lifetime of the bot avatar, so it exists as
  * long as the bot, its character and its owner are alive. All the eidolon behaviour lives in
- * the bot AI (game/server/entities/ai_core/eidolon_ai.cpp), not in a step component.
+ * the bot AI (game/server/core/components/eidolon/eidolon_ai.cpp), not in a step component.
  */
 class CEidolonScenario final : public PlayerScenarioBase
 {

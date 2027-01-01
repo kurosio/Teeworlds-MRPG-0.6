@@ -3,8 +3,11 @@
 
 #include <engine/server/db/db_async.h>
 
+class MobBotInfo;
+
 namespace BotDb
 {
+	void ReadDrops(Db::CResultSet& MobBots, MobBotInfo& MobBot);
 	Db::CResultSet ListInfo();
 	Db::CResultSet ListQuestBots(int WorldID);
 	Db::CResultSet ListNpcBots(int WorldID);

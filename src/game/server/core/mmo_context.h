@@ -39,6 +39,7 @@ namespace ScenarioBlocks
 // gathering node
 struct GatheringNode
 {
+	int m_ID {};
 	int Level {};
 	int Health {};
 	std::string Name {};
@@ -598,6 +599,7 @@ enum EMenuList
 	// Eidolon Collection menus
 	MENU_EIDOLON,
 	MENU_EIDOLON_SELECT,
+	MENU_EIDOLON_WORK,
 
 	// Journal menus
 	MENU_JOURNAL_MAIN,

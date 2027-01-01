@@ -13,6 +13,10 @@
 #include <game/mapitems.h>
 #include <game/server/core/components/accounts/profession_bonuses.h>
 #include <game/server/core/components/crafting/craft_data.h>
+#include <game/server/core/components/eidolon/eidolon_inventory.h>
+#include <game/server/core/components/eidolon/eidolon_catalog.h>
+#include <game/server/core/components/eidolon/eidolon_search.h>
+#include <game/server/core/entities/items/gathering_node.h>
 #include <game/server/core/components/inventory/attribute_data.h>
 #include <game/server/gamecontext.h>
 #include <game/server/entities/character_bot.h>
@@ -341,9 +345,79 @@ struct TestArena
 	}
 };
 
+static void TestEidolonSearch()
+{
+	using namespace EidolonWork;
+	static_assert(GatherDamage(9) == 1 && GatherDamage(79) == 7 && GatherDamage(250) == 25);
+	static_assert(BlocksPoint(800.f * 800.f) && !BlocksPoint(801.f * 801.f));
+
+	SearchTimer Timer;
+	for(int i = 0; i < 100; ++i)
+	{
+		Timer.Miss(500, 50);
+		assert(Timer.m_Waiting && Timer.m_Next >= 1000 && Timer.m_Next <= 1500);
+		assert(!Timer.Due(Timer.m_Next - 1) && Timer.Due(Timer.m_Next));
+		Timer.Miss(1500, 50);
+		assert(Timer.m_Waiting && Timer.m_Next == 1550);
+		Timer.Found(1550, 50);
+		assert(!Timer.m_Waiting && Timer.m_Next == 1575);
+	}
+
+	TestArena Arena;
+	auto* pGS = &Arena.m_Game;
+	GatheringNode Ore;
+	Ore.m_ID = 42;
+	Ore.Health = 10;
+	Ore.m_vItems.addElement(51, 100);
+	const CEidolonSite Site {EEidolonTask::Mining, 0, Ore.m_ID, 1, "Ore", {51}};
+	const vec2 Origin(16, 16);
+	CEntityGatheringNode Near(&pGS->m_World, &Ore, Origin + vec2(1200, 0), CEntityGatheringNode::GATHERING_NODE_ORE);
+	CEntityGatheringNode Far(&pGS->m_World, &Ore, Origin + vec2(3000, 0), CEntityGatheringNode::GATHERING_NODE_ORE);
+	auto Local = FindPoint(pGS, Site, Origin, false);
+	assert(Local && Local->m_pNode == &Near);
+	assert(!FindPoint(pGS, Site, Origin - vec2(1, 0), false));
+
+	pGS->OnClientConnected(0);
+	auto* pPlayer = pGS->GetPlayer(0);
+	auto* pChar = new(0) CCharacter(&pGS->m_World);
+	pChar->Spawn(pPlayer, Near.GetPos() - vec2(800, 0));
+	TestPlayerCharacter::Attach(*pPlayer, pChar);
+	assert(!FindPoint(pGS, Site, Origin, false));
+	auto Remote = FindPoint(pGS, Site, Origin, true);
+	assert(Remote && Remote->m_pNode == &Far && !Occupied(pGS, Remote->m_Destination));
+	int ID, Amount;
+	assert(Far.Harvest(10, ID, Amount));
+	assert(!FindPoint(pGS, Site, Origin, true));
+	Arena.m_pServer->Advance(21);
+	Far.Tick();
+	assert(FindPoint(pGS, Site, Origin, true));
+}
+
 static void TestEidolonAndCombat()
 {
+	TestEidolonSearch();
 	TestArena Arena;
+	for(int Total = 0; Total <= 100; ++Total)
+	{
+		EidolonInventory::Items Bag {{1, Total / 3}, {2, Total / 3}, {3, Total - 2 * (Total / 3)}};
+		const auto Before = Bag;
+		auto Share = EidolonInventory::TakeShare(Bag);
+		assert(Share[1] + Share[2] + Share[3] == Total / 5);
+		for(const auto& [ID, Count] : Before)
+			assert(Bag[ID] >= 0 && Bag[ID] + Share[ID] == Count);
+	}
+	GatheringNode Ore;
+	Ore.Health = 6;
+	Ore.m_vItems.addElement(51, 100);
+	Ore.m_vItemAmounts[51] = 2;
+	CEntityGatheringNode Node(&Arena.m_Game.m_World, &Ore, vec2(16, 16), CEntityGatheringNode::GATHERING_NODE_ORE);
+	int ID = 0, Amount = 0;
+	assert(!Node.Harvest(3, ID, Amount));
+	assert(Node.Harvest(3, ID, Amount) && ID == 51 && Amount >= 2 && Amount <= 3);
+	assert(!Node.AvailableNode() && !Node.Harvest(6, ID, Amount));
+	Arena.m_pServer->Advance(21);
+	Node.Tick();
+	assert(Node.AvailableNode() == &Ore);
 	CEidolonInfoData Info;
 	assert(!Info.Load("invalid"));
 	assert(!Info.Load(R"({"eidolon":{"bot_id":-1}})"));

@@ -19,6 +19,7 @@
 #include <game/server/core/scenarios/managers/scenario_world_manager.h>
 
 #include <game/server/core/components/bots/bot_data.h>
+#include <game/server/core/components/eidolon/eidolon_work.h>
 #include <game/server/core/components/groups/group_data.h>
 #include <game/server/core/components/guilds/guild_manager.h>
 #include <game/server/core/components/quests/quest_manager.h>
@@ -2029,7 +2030,8 @@ bool CCharacter::IsAllowedPVP(int FromCID) const
 
 		if(pFrom->IsBot())
 		{
-			// can damage bot
+			if(EidolonWork::IsWorker(static_cast<const CPlayerBot*>(pFrom)))
+				return false;
 			const auto* pBotChar = dynamic_cast<CCharacterBotAI*>(pFrom->GetCharacter());
 			if(!pBotChar->AI()->CanDamage(m_pPlayer))
 				return false;

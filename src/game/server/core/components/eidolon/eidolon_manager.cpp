@@ -2,6 +2,8 @@
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "eidolon_manager.h"
+#include "eidolon_inventory.h"
+#include "eidolon_work.h"
 
 #include <game/server/gamecontext.h>
 #include <game/server/playerbot.h>
@@ -32,6 +34,8 @@ namespace
 
 void CEidolonManager::OnPreInit()
 {
+	EidolonWork::Reset();
+	EidolonCatalog::Load(Server());
 	for(const auto& [ID, Item] : CItemDescription::Data())
 	{
 		if(Item.IsType(ItemType::EquipEidolon) && !Item.Eidolon())
@@ -93,17 +97,145 @@ void CEidolonManager::OnPlayerProfessionExperience(CPlayer* pPlayer, CProfession
 		static_cast<CGS*>(Instance::GameServerPlayer(pPlayer->GetCID()))->Chat(pPlayer->GetCID(), "Your eidolon reached level {}!", Level);
 }
 
+namespace
+{
+	constexpr const char* s_aTasks[] = {"Harvesting", "Mining", "Farming"};
+
+	CPlayerItem* Equipped(CPlayer* pPlayer)
+	{
+		auto ID = pPlayer->GetEquippedSlotItemID(ItemType::EquipEidolon);
+		auto* pItem = ID ? pPlayer->GetItem(*ID) : nullptr;
+		return pItem && pItem->HasItem() && pItem->Info()->Eidolon() ? pItem : nullptr;
+	}
+
+	int LevelOf(CPlayerItem* pItem)
+	{
+		nlohmann::json Data;
+		int Level, Points;
+		uint64_t Experience;
+		return pItem && ReadProgress(pItem, Data, Level, Experience, Points) ? Level : 0;
+	}
+
+	void ShowSites(CPlayer* pPlayer, int Task)
+	{
+		if(Task < 0 || Task >= (int)std::size(s_aTasks))
+			return;
+		const int CID = pPlayer->GetCID();
+		auto* pItem = Equipped(pPlayer);
+		const int Level = LevelOf(pItem);
+		VoteWrapper V(CID, VWF_SEPARATE_OPEN, "{} | Eidolon level {}", s_aTasks[Task], Level);
+		const auto& Sites = EidolonCatalog::Sites();
+		int Count = 0;
+		for(int i = 0; i < (int)Sites.size(); ++i)
+		{
+			const auto& Site = Sites[i];
+			if((int)Site.m_Task != Task)
+				continue;
+			++Count;
+			const char* pWorld = Instance::Server()->GetWorldName(Site.m_World);
+			if(pItem && Level >= Site.m_Level && pItem->GetDurability() > 0 && !EidolonWork::Current(CID))
+				V.AddOption("EIDOLON_START", MakeAnyList(i, pItem->GetID()), "{} ({}) | Level {}", Site.m_Name, pWorld, Site.m_Level);
+			else
+				V.Add("{} ({}) | Level {}", Site.m_Name, pWorld, Site.m_Level);
+			std::string Drops;
+			for(int ID : Site.m_Drops)
+			{
+				if(!Drops.empty())
+					Drops += ", ";
+				Drops += CItemDescription::Data().at(ID).GetName();
+			}
+			V.Add("  - ({~})", Drops.c_str());
+		}
+		if(!Count)
+			V.Add("No work sites available.");
+	}
+}
+
+void CEidolonManager::OnTick()
+{
+	if(GS()->GetWorldID() != INITIALIZER_WORLD_ID)
+		return;
+	EidolonWork::Tick();
+	EidolonInventory::Tick();
+}
+
+bool CEidolonManager::OnPlayerVoteCommand(CPlayer* pPlayer, const char* pCmd, const std::vector<std::any>& Extras, int, const char*)
+{
+	const std::string_view Cmd(pCmd);
+	if(Cmd != "EIDOLON_START" && Cmd != "EIDOLON_RECALL" && Cmd != "EIDOLON_CLAIM")
+		return false;
+	const int CID = pPlayer->GetCID();
+	auto* pItem = Equipped(pPlayer);
+	if(Cmd == "EIDOLON_RECALL")
+		EidolonWork::Recall(pPlayer);
+	else if(pItem && !EidolonWork::Current(CID))
+	{
+		const EidolonInventory::Key Bag {pPlayer->Account()->GetID(), pItem->GetID()};
+		const int Index = GetIfExists<int>(Extras, 0, -1);
+		if(!EidolonInventory::Ready(Bag))
+			GS()->Chat(CID, "Wait for the inventory to load.");
+		else if(Cmd == "EIDOLON_CLAIM" && Index == pItem->GetID())
+			EidolonInventory::Deliver(Bag);
+		else if(Cmd == "EIDOLON_START" && Index >= 0 && Index < (int)EidolonCatalog::Sites().size() &&
+			GetIfExists<int>(Extras, 1, -1) == pItem->GetID())
+		{
+			const auto& Site = EidolonCatalog::Sites()[Index];
+			if(pItem->GetDurability() > 0 && LevelOf(pItem) >= Site.m_Level && pPlayer->GetCharacter())
+			{
+				EidolonWork::Start(pPlayer, pItem->GetID(), Site);
+				GS()->Chat(CID, "Eidolon preparing for work in {}.", Server()->GetWorldName(Site.m_World));
+			}
+		}
+	}
+	pPlayer->m_VotesData.UpdateVotes(MENU_EIDOLON);
+	return true;
+}
+
 bool CEidolonManager::OnSendMenuVotes(CPlayer* pPlayer, int Menulist)
 {
 	const int ClientID = pPlayer->GetCID();
+
+	if(Menulist == MENU_EIDOLON_WORK)
+	{
+		pPlayer->m_VotesData.SetLastMenuID(MENU_EIDOLON);
+		ShowSites(pPlayer, pPlayer->m_VotesData.GetExtraID().value_or(-1));
+		VoteWrapper::AddBackpage(ClientID);
+		return true;
+	}
 
 	if(Menulist == MENU_EIDOLON)
 	{
 		pPlayer->m_VotesData.SetLastMenuID(MENU_MAIN);
 
-		VoteWrapper VInfo(ClientID, VWF_SEPARATE_CLOSED, "Eidolon Collection Information");
-		VInfo.Add("Here you can see your collection of eidolons.");
-		VInfo.AddLine();
+		auto* pEquipped = Equipped(pPlayer);
+		const auto* pWork = EidolonWork::Current(ClientID);
+		VoteWrapper VInfo(ClientID, VWF_SEPARATE_OPEN, "Eidolon information");
+		if(pEquipped)
+		{
+			VInfo.Add("{} | Level {} | Durability {}%", pEquipped->Info()->Eidolon()->Bot()->m_aNameBot,
+				LevelOf(pEquipped), pEquipped->GetDurability());
+			if(pWork)
+				VInfo.Add("{} | {}", pWork->m_Name, Server()->GetWorldName(pWork->m_World));
+		}
+		else
+			VInfo.Add("Summon a companion from your collection below.");
+		VInfo.Add("Players who kill a worker receive 20% of its inventory by mail.");
+
+		VoteWrapper VJobs(ClientID, VWF_SEPARATE_OPEN, "Send to work");
+		if(pWork)
+			VJobs.AddOption("EIDOLON_RECALL", "Recall Eidolon");
+		else
+		{
+			if(pEquipped && pEquipped->GetDurability() <= 0)
+				VJobs.Add("Repair your Eidolon before sending it to work.");
+			for(int i = 0; i < (int)std::size(s_aTasks); ++i)
+				VJobs.AddMenu(MENU_EIDOLON_WORK, i, "{}", s_aTasks[i]);
+		}
+
+		if(pEquipped)
+			EidolonInventory::Show(pPlayer, pEquipped->GetID(), !pWork);
+		else
+			VoteWrapper(ClientID, VWF_SEPARATE_OPEN, "Eidolon inventory").Add("No companion equipped.");
 
 		std::vector<CPlayerItem*> Collection;
 		int Owned = 0;

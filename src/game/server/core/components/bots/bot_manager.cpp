@@ -66,26 +66,6 @@ namespace
 
 		return Bundle;
 	}
-
-	// parses "|v1|v2|v3|v4|v5|" style strings into a fixed-size array.
-	template <typename T, size_t N>
-	void ParsePipedValues(const std::string& Raw, T(&aOut)[N])
-	{
-		static_assert(N == 5, "Current drop schema expects exactly 5 slots");
-		if (Raw.empty())
-			return;
-
-		if constexpr (std::is_same_v<T, int>)
-		{
-			[[maybe_unused]] const int Read = std::sscanf(Raw.c_str(), "|%d|%d|%d|%d|%d|",
-				&aOut[0], &aOut[1], &aOut[2], &aOut[3], &aOut[4]);
-		}
-		else if constexpr (std::is_same_v<T, float>)
-		{
-			[[maybe_unused]] const int Read = std::sscanf(Raw.c_str(), "|%f|%f|%f|%f|%f|",
-				&aOut[0], &aOut[1], &aOut[2], &aOut[3], &aOut[4]);
-		}
-	}
 }
 
 // -----------------------------------------------------------------------------
@@ -272,16 +252,7 @@ void CBotManager::InitMobsBots(int WorldID)
 		MobBot.InitBehaviors(DBSet(MobBots.GetString("Behavior")));
 		MobBot.InitDebuffs(5, 5, 5.0f, DBSet(MobBots.GetString("Debuffs")));
 
-		// drop items
-		for (int i = 0; i < MAX_DROPPED_FROM_MOBS; ++i)
-		{
-			char aColumn[32];
-			str_format(aColumn, sizeof(aColumn), "it_drop_%d", i);
-			MobBot.m_aDropItem[i] = MobBots.GetInt(aColumn);
-		}
-		
-		ParsePipedValues(MobBots.GetString("it_drop_count"), MobBot.m_aValueItem);
-		ParsePipedValues(MobBots.GetString("it_drop_chance"), MobBot.m_aRandomItem);
+		BotDb::ReadDrops(MobBots, MobBot);
 
 		MobBot.m_SpawnCount = NumberOfMobs;
 		MobBotInfo::ms_aMobBot[MobID] = std::move(MobBot);

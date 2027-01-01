@@ -1,6 +1,7 @@
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "playerbot.h"
+#include <game/server/core/components/eidolon/eidolon_work.h>
 #include "core/balance/mob_scaling.h"
 #include "core/balance/tuning_store.h"
 
@@ -29,7 +30,7 @@ CPlayerBot::~CPlayerBot()
 {
 	// an actor borrows the appearance of a database bot: the quest state of that bot (and of the
 	// NPC that shares it) is not the actor's to reset
-	if(m_BotType != TYPE_BOT_ACTOR)
+	if(m_BotType != TYPE_BOT_ACTOR && m_BotType != TYPE_BOT_EIDOLON)
 		std::memset(DataBotInfo::ms_aDataBot[m_BotID].m_aActiveByQuest, 0, MAX_PLAYERS * sizeof(bool));
 }
 
@@ -95,7 +96,7 @@ void CPlayerBot::Tick()
 	{
 		if(m_pCharacter->IsAlive())
 		{
-			if(m_BotType == TYPE_BOT_EIDOLON)
+			if(m_BotType == TYPE_BOT_EIDOLON && !EidolonWork::IsWorker(this))
 			{
 				const auto* pOwner = GetEidolonOwner();
 				if(pOwner && pOwner->GetCharacter() && distance(pOwner->GetCharacter()->GetPos(), m_ViewPos) > 1000.f)
@@ -141,7 +142,10 @@ CPlayer* CPlayerBot::GetEidolonOwner() const
 	if(m_BotType != TYPE_BOT_EIDOLON)
 		return nullptr;
 
-	return GS()->GetPlayer(m_MobID);
+	if(!EidolonWork::IsWorker(this))
+		return GS()->GetPlayer(m_MobID);
+	auto* pGS = static_cast<CGS*>(Server()->GameServerPlayer(m_MobID));
+	return pGS ? pGS->GetPlayer(m_MobID, true) : nullptr;
 }
 
 float CPlayerBot::GetActiveDistance() const
@@ -176,7 +180,7 @@ bool CPlayerBot::IsActive() const
 {
 	if(m_pActorState)
 		return m_pActorState->m_ClientMask != 0 && !IsMarkedForDestroy();
-	return GS()->m_World.IsBotActive(m_ClientID);
+	return GS()->m_World.IsBotActive(m_ClientID) || EidolonWork::KeepActive(this);
 }
 
 bool CPlayerBot::IsConversational() const
@@ -389,7 +393,7 @@ void CPlayerBot::TryRespawn()
 	else if(m_BotType == TYPE_BOT_EIDOLON)
 	{
 		auto* pOwner = GetEidolonOwner();
-		if(!pOwner || !pOwner->GetCharacter())
+		if(!pOwner)
 			return;
 
 		if(pOwner->GetEquippedSlotItemID(ItemType::EquipEidolon) != m_EidolonItemID)
@@ -398,7 +402,14 @@ void CPlayerBot::TryRespawn()
 		const auto* pEidolon = pItem->Info()->Eidolon();
 		if(!pItem->HasItem() || pItem->GetDurability() <= 0 || !pEidolon || pEidolon->m_BotID != m_BotID)
 			return;
-		FinalSpawnPos = pOwner->GetCharacter()->GetPos();
+		if(pOwner->GS() == GS() && pOwner->GetCharacter())
+			FinalSpawnPos = pOwner->GetCharacter()->GetPos();
+		else if(EidolonWork::IsWorker(this))
+		{
+			vec2 Spawn;
+			if(GS()->m_pController->CanSpawn(SPAWN_HUMAN, &Spawn))
+				FinalSpawnPos = Spawn;
+		}
 	}
 	else if(m_BotType == TYPE_BOT_QUEST_MOB)
 	{
@@ -650,9 +661,8 @@ std::optional<int> CPlayerBot::GetEquippedSlotItemID(ItemType EquipID) const
 			return itemID;
 	}
 
-	// an actor always holds a hammer: a fighting actor whose database bot carries no weapon can
-	// still strike (FireHammer() needs an equipped hammer item)
-	if(m_BotType == TYPE_BOT_ACTOR && EquipID == ItemType::EquipHammer)
+	// FireHammer requires an equipped item even for unarmed bot templates.
+	if(EquipID == ItemType::EquipHammer && (m_BotType == TYPE_BOT_ACTOR || EidolonWork::IsWorker(this)))
 		return itHammer;
 
 	return std::nullopt;
@@ -698,7 +708,7 @@ int CPlayerBot::GetCurrentWorldID() const
 		case TYPE_BOT_MOB: return m_MobInfo.m_WorldID;
 		case TYPE_BOT_QUEST_MOB: return m_QuestMobInfo.m_WorldID;
 		case TYPE_BOT_NPC: return NpcBotInfo::ms_aNpcBot[m_MobID].m_WorldID;
-		case TYPE_BOT_EIDOLON: return Server()->GetClientWorldID(m_MobID);
+		case TYPE_BOT_EIDOLON: return GS()->GetWorldID();
 		case TYPE_BOT_QUEST: return QuestBotInfo::ms_aQuestBot[m_MobID].m_WorldID;
 		case TYPE_BOT_ACTOR: return m_pActorState ? m_pActorState->m_WorldID : -1;
 		default: return -1;
@@ -736,7 +746,7 @@ void CPlayerBot::HandlePathFinder()
 		int OwnerID = m_MobID;
 		const auto* pPlayerOwner = GS()->GetPlayer(OwnerID, true, true);
 
-		if(pPlayerOwner && m_TargetPos.has_value())
+		if(m_TargetPos && (pPlayerOwner || EidolonWork::IsWorker(this)))
 		{
 			GS()->PathFinder()->RequestPath(m_PathHandle, pChar->m_Core.m_Pos, m_TargetPos.value());
 		}

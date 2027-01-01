@@ -8,7 +8,7 @@
 #define PERCENT_MAXIMUM_ENCHANT 40
 
 #include "attribute_data.h"
-#include <game/server/core/components/eidolons/eidolon_info_data.h>
+#include <game/server/core/components/eidolon/eidolon_info_data.h>
 #include "random_box/random_box_data.h"
 #include "tools/effect_manager.h"
 #include <game/server/multipliers.h>
