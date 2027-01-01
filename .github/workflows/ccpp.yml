@@ -44,19 +44,31 @@ jobs:
       run: |
         sudo apt-get update -y
         sudo apt-get install pkg-config cmake libssl-dev libmariadb-dev libcurl4-openssl-dev libgtest-dev -y
-    - name: Build
+    - name: Configure
+      shell: bash
       env: ${{ matrix.env }}
       run: |
-        mkdir release
-        cd release
-        ${{ matrix.cmake-path }}cmake ${{ matrix.cmake-args }} -DCMAKE_BUILD_TYPE=Release -Werror=dev -Wno-error=non-target-directive -DDOWNLOAD_GTEST=ON -DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE=. ..
-        ${{ matrix.cmake-path }}cmake --build . --config Release ${{ matrix.build-args }} --target package_default --parallel
-        ${{ matrix.cmake-path }}cmake --build . --config Release ${{ matrix.build-args }} --target mmoteeworlds_srv --parallel
-    - name: Test server (Linux and Windows x64)
-      working-directory: release
+        cmake -S . -B release ${{ matrix.cmake-args }} -DCMAKE_BUILD_TYPE=Release -Werror=dev -Wno-error=non-target-directive -DDOWNLOAD_GTEST=ON -DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE=.
+    - name: Build server and relay package
+      shell: bash
+      run: cmake --build release --config Release --target package_default --parallel 2 2>&1 | tee release/package.log
+    - name: Build test runner
+      shell: bash
+      run: cmake --build release --config Release --target testrunner --parallel 2 2>&1 | tee release/test-build.log
+    - name: Run tests
+      shell: bash
+      run: ctest --test-dir release -C Release --output-on-failure --no-tests=error 2>&1 | tee release/test-run.log
+    - name: Annotate build or test failures
+      if: failure()
+      shell: bash
       run: |
-        cmake --build . --config Release --target testrunner --parallel
-        ctest -C Release --output-on-failure --no-tests=error
+        for log in release/test-run.log release/test-build.log release/package.log; do
+          if [[ -f "$log" ]]; then
+            grep -iE 'error([ :]| [A-Z]+[0-9]+)|failed|exception' "$log" | tail -15 |
+              while IFS= read -r line; do printf '::error::%s\n' "${line//%/%25}"; done || true
+            break
+          fi
+        done
     - name: Package(Linux)
       if: contains(matrix.os, 'ubuntu')
       run: |
