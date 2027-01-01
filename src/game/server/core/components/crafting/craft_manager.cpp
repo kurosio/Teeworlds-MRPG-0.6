@@ -3,6 +3,8 @@
 #include "craft_manager.h"
 
 #include "craft_db.h"
+#include <charconv>
+#include <limits>
 #include <game/server/gamecontext.h>
 #include <generated/server_data.h>
 
@@ -25,19 +27,39 @@ void CCraftManager::OnInitWorld(int WorldID)
 		// initialize required ingredients
 		CItemsContainer RequiredIngredients {};
 		DBSet ItemsSet(Crafts.GetString("RequiredItems"));
+		const CraftIdentifier ID = Crafts.GetInt("ID");
+		bool Valid = ItemValue > 0 && Price >= 0 && CItemDescription::Data().contains(ItemID);
 		for(const auto& Elem : ItemsSet.getItems())
 		{
-			int ItemID {};
-			int Value {};
-			if(sscanf(Elem.c_str(), "[%d/%d]", &ItemID, &Value) == 2)
+			int IngredientID {}, Amount {};
+			const char* pEnd = Elem.data() + Elem.size();
+			auto Number = std::from_chars(Elem.data() + 1, pEnd, IngredientID);
+			if(Elem.front() != '[' || Number.ec != std::errc{} || Number.ptr == pEnd || *Number.ptr != '/')
 			{
-				CItem Item(ItemID, Value);
-				RequiredIngredients.push_back(Item);
+				Valid = false;
+				break;
 			}
+			Number = std::from_chars(Number.ptr + 1, pEnd, Amount);
+			if(Number.ec != std::errc{} || Number.ptr != pEnd - 1 || Elem.back() != ']' ||
+				Amount <= 0 || IngredientID <= 0 || !CItemDescription::Data().contains(IngredientID))
+			{
+				Valid = false;
+				break;
+			}
+			auto It = std::ranges::find(RequiredIngredients, IngredientID, &CItem::GetID);
+			if(It == RequiredIngredients.end())
+				RequiredIngredients.emplace_back(IngredientID, Amount);
+			else if(Amount <= std::numeric_limits<int>::max() - It->GetValue())
+				It->SetValue(It->GetValue() + Amount);
+			else
+				Valid = false;
+		}
+		if(!Valid)
+		{
+			dbg_msg("craft", "Skipping invalid recipe %d", ID);
+			continue;
 		}
 
-		// initialize craft element
-		CraftIdentifier ID = Crafts.GetInt("ID");
 		auto* pCraftItem = CCraftItem::CreateElement(ID);
 		pCraftItem->Init(RequiredIngredients, CItem(ItemID, ItemValue), Price, WorldID);
 
@@ -78,12 +100,30 @@ void CCraftManager::CraftItem(CPlayer* pPlayer, CCraftItem* pCraft, int Value) c
 	const auto* pSkillCraft = pPlayer->GetSkill(SKILL_CRAFT_DISCOUNT);
 	Value = pCraft->GetItem()->Info()->IsEnchantable() ? 1 : Value;
 
+	// Validate the full batch before charging for any part of it.
+	const int NumPerCraft = pCraft->GetItem()->GetValue();
+	const int pricePerOne = pCraft->GetPrice(pPlayer);
+	const int ExtraChance = pSkillCraft->GetMod(SkillMod::MasterCraftExtraItemPct);
+	const int64_t MaxOutput = int64_t(NumPerCraft) * Value * (ExtraChance > 0 ? 2 : 1);
+	constexpr int MaxCount = std::numeric_limits<int>::max();
+	if(NumPerCraft <= 0 || pricePerOne < 0 || pricePerOne > MaxCount / Value ||
+		MaxOutput > MaxCount - int64_t(pPlayerCraftItem->GetValue()))
+	{
+		GS()->Chat(ClientID, "Craft batch is too large.");
+		return;
+	}
+
 	// check if we have all the necessary items
 	std::string missingItems;
 	for(const auto& RequiredItem : pCraft->GetRequiredItems())
 	{
 		const int playerItemCount = pPlayer->GetItem(RequiredItem)->GetValue();
 		const int requiredPerOne = RequiredItem.GetValue();
+		if(requiredPerOne <= 0 || requiredPerOne > MaxCount / Value)
+		{
+			GS()->Chat(ClientID, "Craft batch is too large.");
+			return;
+		}
 		const int totalRequiredCount = requiredPerOne * Value;
 
 		if(playerItemCount < totalRequiredCount)
@@ -100,7 +140,6 @@ void CCraftManager::CraftItem(CPlayer* pPlayer, CCraftItem* pCraft, int Value) c
 	}
 
 	// checking to see if there are enough funds for crafting
-	const int pricePerOne = pCraft->GetPrice(pPlayer);
 	const int totalCraftPrice = pricePerOne * Value;
 	if(!pPlayer->Account()->SpendCurrency(totalCraftPrice))
 		return;
@@ -114,12 +153,13 @@ void CCraftManager::CraftItem(CPlayer* pPlayer, CCraftItem* pCraft, int Value) c
 
 	// calculate extra crafted item
 	int ExtraCraftedItemCount = 0;
-	const int NumPerCraft = pCraft->GetItem()->GetValue();
-	for(int i = 0; i < Value; i++)
+	if(ExtraChance > 0)
 	{
-		float ChanceExtraItem = random_float(100.f);
-		if(ChanceExtraItem < pSkillCraft->GetMod(SkillMod::MasterCraftExtraItemPct))
-			ExtraCraftedItemCount += NumPerCraft;
+		for(int i = 0; i < Value; ++i)
+		{
+			if(random_float(100.f) < ExtraChance)
+				ExtraCraftedItemCount += NumPerCraft;
+		}
 	}
 
 	// add the crafted item to the player's inventory

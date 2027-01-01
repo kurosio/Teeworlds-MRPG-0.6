@@ -8,6 +8,12 @@
 #include <game/server/core/components/mails/mail_wrapper.h>
 #include <game/server/core/tools/db_async_context.h>
 
+static int AuctionMinimum(int Count, int UnitPrice)
+{
+	const int64_t Price = int64_t(maximum(0, Count)) * maximum(0, UnitPrice);
+	return static_cast<int>(std::min<int64_t>(Price, std::numeric_limits<int>::max()));
+}
+
 CAuctionManager::~CAuctionManager()
 {
 	for(auto*& pPtr : CAuctionSlot::Data())
@@ -171,7 +177,7 @@ void CAuctionManager::ShowCreateSlot(CPlayer* pPlayer) const
 	const ItemIdentifier ItemID = pItem->GetID();
 	const int SlotPrice = pAuctionData->GetPrice();
 	const int AvailableValue = Core()->InventoryManager()->GetUnfrozenItemValue(pPlayer, ItemID);
-	const int MinimalPrice = (Value * pItem->Info()->GetInitialPrice());
+	const int MinimalPrice = AuctionMinimum(Value, pItem->Info()->GetInitialPrice());
 
 	// information
 	VoteWrapper(ClientID).Add("Input number in reason.");
@@ -245,7 +251,7 @@ bool CAuctionManager::OnPlayerVoteCommand(CPlayer* pPlayer, const char* pCmd, co
 		const int AvailableValue = Core()->InventoryManager()->GetUnfrozenItemValue(pPlayer, ItemID);
 		ReasonNumber = minimum(ReasonNumber, AvailableValue);
 		ReasonNumber = maximum(ReasonNumber, 1);
-		const int MinimalPrice = (ReasonNumber * pPlayerItem->Info()->GetInitialPrice());
+		const int MinimalPrice = AuctionMinimum(ReasonNumber, pPlayerItem->Info()->GetInitialPrice());
 
 		// update value
 		pAuctionData->SetPrice(maximum(MinimalPrice, pAuctionData->GetPrice()));
@@ -266,7 +272,7 @@ bool CAuctionManager::OnPlayerVoteCommand(CPlayer* pPlayer, const char* pCmd, co
 
 		const CPlayerItem* pPlayerItem = pPlayer->GetItem(ItemID);
 		CAuctionSlot* pAuctionData = &pPlayer->GetSharedData().m_TempAuctionSlot;
-		const int MinimalPrice = (AvailableValue * pPlayerItem->Info()->GetInitialPrice());
+		const int MinimalPrice = AuctionMinimum(AvailableValue, pPlayerItem->Info()->GetInitialPrice());
 		pAuctionData->GetItem()->SetValue(AvailableValue);
 		pAuctionData->SetPrice(maximum(MinimalPrice, pAuctionData->GetPrice()));
 		pPlayer->m_VotesData.UpdateVotesIf(MENU_AUCTION_CREATE_SLOT);
@@ -277,7 +283,7 @@ bool CAuctionManager::OnPlayerVoteCommand(CPlayer* pPlayer, const char* pCmd, co
 	{
 		// initialize variables
 		CAuctionSlot* pAuctionData = &pPlayer->GetSharedData().m_TempAuctionSlot;
-		const int MinimalPrice = (pAuctionData->GetItem()->GetValue() * pAuctionData->GetItem()->Info()->GetInitialPrice());
+		const int MinimalPrice = AuctionMinimum(pAuctionData->GetItem()->GetValue(), pAuctionData->GetItem()->Info()->GetInitialPrice());
 
 		// update slot price
 		ReasonNumber = maximum(ReasonNumber, MinimalPrice);
@@ -289,7 +295,7 @@ bool CAuctionManager::OnPlayerVoteCommand(CPlayer* pPlayer, const char* pCmd, co
 	if(PPSTR(pCmd, "AUCTION_PRICE_MIN") == 0)
 	{
 		CAuctionSlot* pAuctionData = &pPlayer->GetSharedData().m_TempAuctionSlot;
-		const int MinimalPrice = (pAuctionData->GetItem()->GetValue() * pAuctionData->GetItem()->Info()->GetInitialPrice());
+		const int MinimalPrice = AuctionMinimum(pAuctionData->GetItem()->GetValue(), pAuctionData->GetItem()->Info()->GetInitialPrice());
 		pAuctionData->SetPrice(MinimalPrice);
 		pPlayer->m_VotesData.UpdateVotesIf(MENU_AUCTION_CREATE_SLOT);
 		return true;
@@ -363,6 +369,13 @@ void CAuctionManager::CreateSlot(CPlayer* pPlayer, CAuctionSlot* pAuctionData) c
 		GS()->Chat(ClientID, "Auction is full!");
 		return;
 	}
+
+	const auto* pListing = pAuctionData->GetItem();
+	const int Count = pListing->GetValue();
+	if(Count <= 0 || pAuctionData->GetPrice() <= 0 ||
+		int64_t(Count) * pListing->Info()->GetInitialPrice() > pAuctionData->GetPrice() ||
+		Count > Core()->InventoryManager()->GetUnfrozenItemValue(pPlayer, pListing->GetID()))
+		return;
 
 	// check tax price
 	if(pPlayer->Account()->GetTotalGold() < pAuctionData->GetTaxPrice())

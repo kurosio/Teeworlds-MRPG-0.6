@@ -337,6 +337,8 @@ int CPlayerBot::GetTotalRawAttributeValue(AttributeIdentifier ID) const
 	if(m_BotType == TYPE_BOT_EIDOLON)
 	{
 		const auto* pOwner = GetEidolonOwner();
+		if(!pOwner)
+			return 0;
 		AttributeValue = CalculateAttribute(ID, pOwner->Attributes().Value(AttributeIdentifier::EidolonPWR), false);
 	}
 	else if(m_BotType == TYPE_BOT_MOB)
@@ -390,15 +392,13 @@ void CPlayerBot::TryRespawn()
 		if(!pOwner || !pOwner->GetCharacter())
 			return;
 
-		if(auto EquippedItemIdOpt = pOwner->GetEquippedSlotItemID(ItemType::EquipEidolon);
-			EquippedItemIdOpt && *EquippedItemIdOpt == m_EidolonItemID)
-		{
-			auto* pOwnerItem = pOwner->GetItem(*EquippedItemIdOpt);
-			if(pOwnerItem->GetDurability() <= 0)
-				return;
-
-			FinalSpawnPos = pOwner->GetCharacter()->GetPos();
-		}
+		if(pOwner->GetEquippedSlotItemID(ItemType::EquipEidolon) != m_EidolonItemID)
+			return;
+		const auto* pItem = pOwner->GetItem(m_EidolonItemID);
+		const auto* pEidolon = pItem->Info()->Eidolon();
+		if(!pItem->HasItem() || pItem->GetDurability() <= 0 || !pEidolon || pEidolon->m_BotID != m_BotID)
+			return;
+		FinalSpawnPos = pOwner->GetCharacter()->GetPos();
 	}
 	else if(m_BotType == TYPE_BOT_QUEST_MOB)
 	{

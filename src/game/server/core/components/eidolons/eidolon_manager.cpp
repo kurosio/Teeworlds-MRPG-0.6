@@ -17,6 +17,8 @@ namespace
 		try
 		{
 			Level = Data.value("level", 1);
+			if(Data.contains("exp") && !Data.at("exp").is_number_unsigned())
+				return false;
 			Experience = Data.value("exp", uint64_t(0));
 			Points = Data.value("up", 0);
 			return Level >= 1 && Points >= 0;
@@ -30,6 +32,11 @@ namespace
 
 void CEidolonManager::OnPreInit()
 {
+	for(const auto& [ID, Item] : CItemDescription::Data())
+	{
+		if(Item.IsType(ItemType::EquipEidolon) && !Item.Eidolon())
+			dbg_msg("eidolon", "Cannot summon item %d: check Data.eidolon and tw_bots_info", ID);
+	}
 	m_Events.Init(this, IEventListener::PlayerProfessionExperience);
 	m_Events.Register();
 }
@@ -55,9 +62,11 @@ void CEidolonManager::OnPlayerProfessionExperience(CPlayer* pPlayer, CProfession
 
 	uint64_t Remaining = Experience;
 	const int OldLevel = Level;
-	while(Current >= TuningStore::Experience(Level) || Remaining >= TuningStore::Experience(Level) - Current)
+	uint64_t Need = TuningStore::Experience(Level);
+	while(Need && (Current >= Need || Remaining >= Need - Current))
 	{
-		const uint64_t Need = TuningStore::Experience(Level);
+		if(Level == std::numeric_limits<int>::max())
+			return;
 		if(Current >= Need)
 		{
 			Current -= Need;
@@ -67,12 +76,14 @@ void CEidolonManager::OnPlayerProfessionExperience(CPlayer* pPlayer, CProfession
 			Remaining -= Need - Current;
 			Current = 0;
 		}
-		++Level;
+		Need = TuningStore::Experience(++Level);
 		if(Points < std::numeric_limits<int>::max())
 			++Points;
 	}
 
-	const uint64_t Room = TuningStore::Experience(Level) - 1 - Current;
+	if(!Need)
+		return;
+	const uint64_t Room = Need - 1 - Current;
 	Current += std::min(Remaining, Room);
 	Data["level"] = Level;
 	Data["exp"] = Current;
@@ -80,21 +91,6 @@ void CEidolonManager::OnPlayerProfessionExperience(CPlayer* pPlayer, CProfession
 
 	if(pItem->SetStringData(Data.dump()) && Level > OldLevel)
 		static_cast<CGS*>(Instance::GameServerPlayer(pPlayer->GetCID()))->Chat(pPlayer->GetCID(), "Your eidolon reached level {}!", Level);
-}
-
-bool CEidolonManager::OnPlayerVoteCommand(CPlayer* pPlayer, const char* pCmd, const std::vector<std::any> &Extras, int ReasonNumber, const char* pReason)
-{
-	const int ClientID = pPlayer->GetCID();
-
-	if(PPSTR(pCmd, "EIDOLON_SELECT") == 0)
-	{
-        const int EidolonID = GetIfExists<int>(Extras, 0, NOPE);
-		m_EidolonItemSelected[ClientID] = EidolonID;
-		pPlayer->m_VotesData.UpdateVotes(MENU_EIDOLON_SELECT);
-		return true;
-	}
-
-	return false;
 }
 
 bool CEidolonManager::OnSendMenuVotes(CPlayer* pPlayer, int Menulist)
@@ -109,15 +105,23 @@ bool CEidolonManager::OnSendMenuVotes(CPlayer* pPlayer, int Menulist)
 		VInfo.Add("Here you can see your collection of eidolons.");
 		VInfo.AddLine();
 
-		std::pair EidolonSize = GetEidolonsSize(ClientID);
-		VoteWrapper VEidolon(ClientID, VWF_UNIQUE | VWF_STYLE_SIMPLE, "\u2727 My eidolons (own {} out of {}).", EidolonSize.first, EidolonSize.second);
-
-		for(auto& pEidolon : CEidolonInfoData::Data())
+		std::vector<CPlayerItem*> Collection;
+		int Owned = 0;
+		for(const auto& [ID, Item] : CItemDescription::Data())
 		{
-			CPlayerItem* pPlayerItem = pPlayer->GetItem(pEidolon.GetItemID());
-			const char* pCollectedInfo = (pPlayerItem->HasItem() ? "✔" : "\0");
-			const char* pUsedAtMoment = pPlayerItem->IsEquipped() ? Instance::Localize(pPlayer->GetCID(), "[summoned by you]") : "\0";
-			VEidolon.AddMenu(MENU_EIDOLON_SELECT, pEidolon.GetItemID(), "{} {} {}", pEidolon.GetDataBot()->m_aNameBot, pCollectedInfo, pUsedAtMoment);
+			if(!Item.Eidolon())
+				continue;
+			auto* pItem = pPlayer->GetItem(ID);
+			Owned += pItem->HasItem();
+			Collection.push_back(pItem);
+		}
+
+		VoteWrapper VEidolon(ClientID, VWF_UNIQUE | VWF_STYLE_SIMPLE, "\u2727 My eidolons (own {} out of {}).", Owned, Collection.size());
+		for(const auto* pItem : Collection)
+		{
+			const auto* pInfo = pItem->Info();
+			const char* pUsed = pItem->IsEquipped() ? Instance::Localize(ClientID, "[summoned by you]") : "";
+			VEidolon.AddMenu(MENU_EIDOLON_SELECT, pInfo->GetID(), "{} {} {}", pInfo->Eidolon()->Bot()->m_aNameBot, pItem->HasItem() ? "✔" : "", pUsed);
 		}
 
 		VoteWrapper::AddBackpage(ClientID);
@@ -137,7 +141,8 @@ bool CEidolonManager::OnSendMenuVotes(CPlayer* pPlayer, int Menulist)
 		}
 
 		// check valid eidolon info
-		const auto* pEidolonInfo = GS()->GetEidolonByItemID(EidolonID.value());
+		const auto It = CItemDescription::Data().find(*EidolonID);
+		const auto* pEidolonInfo = It != CItemDescription::Data().end() ? It->second.Eidolon() : nullptr;
 		if(!pEidolonInfo)
 		{
 			VoteWrapper::AddBackpage(ClientID);
@@ -145,11 +150,11 @@ bool CEidolonManager::OnSendMenuVotes(CPlayer* pPlayer, int Menulist)
 		}
 
 		// description about eidolon
-		const auto* pPlayerItem = pPlayer->GetItem(pEidolonInfo->GetItemID());
-		VoteWrapper VDesc(ClientID, VWF_SEPARATE_OPEN | VWF_STYLE_SIMPLE, "Descriptions of eidolon ({})", pEidolonInfo->GetDataBot()->m_aNameBot);
-		for(auto& Line : pEidolonInfo->GetLinesDescription())
+		const auto* pPlayerItem = pPlayer->GetItem(*EidolonID);
+		VoteWrapper VDesc(ClientID, VWF_SEPARATE_OPEN | VWF_STYLE_SIMPLE, "Descriptions of eidolon ({})", pEidolonInfo->Bot()->m_aNameBot);
+		for(const auto& Line : pEidolonInfo->m_Story)
 		{
-			VDesc.Add(Line.c_str());
+			VDesc.Add("{~}", Line.c_str());
 		}
 
 		VDesc.AddLine();
@@ -161,16 +166,11 @@ bool CEidolonManager::OnSendMenuVotes(CPlayer* pPlayer, int Menulist)
 
 		VDesc.AddLine();
 
-		// enchancements
-		VoteWrapper VEnchancement(ClientID, VWF_SEPARATE_OPEN | VWF_STYLE_SIMPLE, "Unlocking Enhancements");
-		VEnchancement.Add("Available soon.");
-		VEnchancement.AddLine();
-
 		// summoning
 		if(pPlayerItem->HasItem())
 		{
 			const char* pStateSummon = Instance::Localize(pPlayer->GetCID(), pPlayerItem->IsEquipped() ? "Call off the summoned" : "Summon");
-			VoteWrapper(ClientID).AddOption("TOGGLE_EQUIP", pEidolonInfo->GetItemID(), "{} {}", pStateSummon, pEidolonInfo->GetDataBot()->m_aNameBot);
+			VoteWrapper(ClientID).AddOption("TOGGLE_EQUIP", *EidolonID, "{} {}", pStateSummon, pEidolonInfo->Bot()->m_aNameBot);
 		}
 		else
 		{
@@ -182,21 +182,4 @@ bool CEidolonManager::OnSendMenuVotes(CPlayer* pPlayer, int Menulist)
 	}
 
 	return false;
-}
-
-std::pair<int, int> CEidolonManager::GetEidolonsSize(int ClientID) const
-{
-	int Collect = 0;
-	int Max = static_cast<int>(CEidolonInfoData::Data().size());
-
-	if(CPlayerItem::Data().find(ClientID) != CPlayerItem::Data().end())
-	{
-		for(auto& p : CPlayerItem::Data()[ClientID])
-		{
-			if(p.second.HasItem() && p.second.Info()->IsGroup(ItemGroup::Equipment) && p.second.Info()->IsType(ItemType::EquipEidolon))
-				Collect++;
-		}
-	}
-
-	return std::make_pair(Collect, Max);
 }

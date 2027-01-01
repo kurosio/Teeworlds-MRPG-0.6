@@ -224,9 +224,9 @@ void CPlayer::TryCreateEidolon()
 		return;
 
 	// try to create eidolon
-	if(const auto* pEidolonData = GS()->GetEidolonByItemID(eidolonItemID.value()))
+	if(const auto* pEidolonData = pItem->Info()->Eidolon())
 	{
-		if(auto pPlayerEidolon = GS()->CreateBot(TYPE_BOT_EIDOLON, pEidolonData->GetDataBotID(), m_ClientID))
+		if(auto pPlayerEidolon = GS()->CreateBot(TYPE_BOT_EIDOLON, pEidolonData->m_BotID, m_ClientID))
 		{
 			pPlayerEidolon->m_EidolonItemID = eidolonItemID.value();
 			m_EidolonCID = pPlayerEidolon->GetCID();

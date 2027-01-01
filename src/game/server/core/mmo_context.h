@@ -700,13 +700,6 @@ enum
 	itPotionManaRegen              = 14,    // Mana regeneration potion
 	itTinyHealthPotion             = 15,    // Tiny health potion
 
-	// eidolons
-	itEidolonOtohime               = 57,    // Eidolon
-	itEidolonMerrilee              = 59,    // Eidolon
-	itEidolonDryad                 = 80,    // Eidolon
-	itEidolonPigQueen              = 88,    // Eidolon
-	itEidolonNatsuki               = 436,   // Eidolon
-
 	// currency
 	itGold                         = 1,     // Money ordinary currency
 	itMaterial                     = 7,     // Scraping material

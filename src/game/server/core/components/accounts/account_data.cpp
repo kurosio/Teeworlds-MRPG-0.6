@@ -514,9 +514,9 @@ bool CAccountData::SpendCurrency(int Price, int CurrencyItemID)
 	if(!pPlayer)
 		return false;
 
-	// check is free
+	// A negative or overflowed charge must never be treated as free.
 	if(Price <= 0)
-		return true;
+		return Price == 0;
 
 	// initialize variables
 	auto* pCurrencyItem = pPlayer->GetItem(CurrencyItemID);

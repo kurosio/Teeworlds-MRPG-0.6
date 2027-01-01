@@ -1,5 +1,6 @@
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
+#include <span>
 #include "entity_manager.h"
 #include "gamecontext.h"
 #include <generated/server_data.h>
@@ -993,7 +994,9 @@ void CEntityManager::HealingRift(int ClientID, vec2 Position, float RiftRadius, 
 				std::vector<vec2> currentSerpentTargets;
 				std::vector<CCharacter*> potentialTargets;
 				const auto totalDamage = pOwner->Attributes().Value(AttributeIdentifier::DMG);
-				const auto vEntities = GS()->m_World.FindEntities(centerPos, riftRadius * 2.0f, 8, CGameWorld::ENTTYPE_CHARACTER);
+				CEntity* apFound[8];
+				const int NumFound = GS()->m_World.FindEntities(centerPos, riftRadius * 2.0f, apFound, 8, CGameWorld::ENTTYPE_CHARACTER);
+				const auto vEntities = std::span(apFound, NumFound);
 				for(auto* pEnt : vEntities)
 				{
 					auto* pTarget = dynamic_cast<CCharacter*>(pEnt);

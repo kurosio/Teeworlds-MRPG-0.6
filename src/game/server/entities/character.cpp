@@ -1,3 +1,4 @@
+#include <span>
 #include <game/server/core/components/accounts/profession_bonuses.h>
 #include <game/server/core/balance/tuning_store.h>
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
@@ -1122,16 +1123,12 @@ bool CCharacter::TakeDamage(vec2 Force, int Damage, int FromCID, int Weapon, int
 	if(IsCinematic() || (pAttacker && pAttacker->IsCinematic()))
 		return false;
 
-	// apply force
-	bool CanApplyForce = true;
-	if(
-            (ForceFlag & FORCE_FLAG_CANT_ALL) ||
-            ((ForceFlag & FORCE_FLAG_CANT_SELF) && m_ClientID == FromCID) ||
-            (!IsAllowedPVP(FromCID))
-        )
-		CanApplyForce = false;
+	// PVP checks include safe zones and a line trace through doors. Force and
+	// damage share the result, since applying velocity does not move the tee.
+	if(!IsAllowedPVP(FromCID))
+		return false;
 
-	if(CanApplyForce)
+	if(!(ForceFlag & FORCE_FLAG_CANT_ALL) && (!(ForceFlag & FORCE_FLAG_CANT_SELF) || m_ClientID != FromCID))
 	{
 		constexpr float MaximumVel = 24.f;
 		vec2 Temp = m_Core.m_Vel + Force;
@@ -1141,7 +1138,7 @@ bool CCharacter::TakeDamage(vec2 Force, int Damage, int FromCID, int Weapon, int
 
 
 	// check allowed can damage
-	if(m_ScenarioIncomingDamageDisabled || !IsAllowedPVP(FromCID))
+	if(m_ScenarioIncomingDamageDisabled)
 		return false;
 
 	if(pAttacker && pAttacker->m_ScenarioOutgoingDamageDisabled)
@@ -1654,7 +1651,9 @@ bool CCharacter::HandleHammerActions(vec2 Direction, vec2 ProjStartPos)
 	}
 
 	// gathering items
-	auto vGatheringItems = GameWorld()->FindEntities(m_Core.m_Pos, 16.f, 32, CGameWorld::ENTTYPE_GATHERING_NODE);
+	CEntity* apFound[32];
+	const int NumFound = GameWorld()->FindEntities(m_Core.m_Pos, 16.f, apFound, 32, CGameWorld::ENTTYPE_GATHERING_NODE);
+	const auto vGatheringItems = std::span(apFound, NumFound);
 	for(auto* pItem : vGatheringItems)
 	{
 		auto* pGatheringItem = dynamic_cast<CEntityGatheringNode*>(pItem);

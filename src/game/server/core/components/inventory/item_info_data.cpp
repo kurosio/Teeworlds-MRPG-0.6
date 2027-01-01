@@ -74,13 +74,8 @@ int CItemDescription::GetEnchantAttributeValue(AttributeIdentifier ID, int Encha
 		return 0;
 
 	const int PercentEnchant = translate_to_percent_rest(StatSize, PERCENT_OF_ENCHANT);
-	int EnchantStat = StatSize + (PercentEnchant * Enchant);
-
-	// the case when with percent will back 0
-	if(PercentEnchant <= 0)
-		EnchantStat += Enchant;
-
-	return EnchantStat;
+	const int64_t Bonus = int64_t(maximum(1, PercentEnchant)) * maximum(0, Enchant);
+	return static_cast<int>(std::min<int64_t>(StatSize + Bonus, std::numeric_limits<int>::max()));
 }
 
 std::optional<float> CItemDescription::GetEnchantAttributeChance(AttributeIdentifier ID, int Enchant) const
@@ -99,10 +94,13 @@ int CItemDescription::GetEnchantPrice(int EnchantLevel) const
 	{
 		if(Att.HasValue())
 		{
-			const float UpgradePriceInfluence = powf((float)maximum(1, Att.Info()->GetUpgradePrice() + 1), (float)(TuningStore::Int("attributes.upgrade")) / 100.f);
-			const float LevelInfluence = powf((float)maximum(1, EnchantLevel + 1), (float)(TuningStore::Int("attributes.increase")) / 100.f);
+			const float UpgradePriceInfluence = powf((float)(maximum(0, Att.Info()->GetUpgradePrice()) + 1.f), (float)(TuningStore::Int("attributes.upgrade")) / 100.f);
+			const float LevelInfluence = powf((float)(maximum(0, EnchantLevel) + 1.f), (float)(TuningStore::Int("attributes.increase")) / 100.f);
 			const float BaseAttributeCost = ((float)TuningStore::Int("attributes.price_factor") * UpgradePriceInfluence);
-			FinishedPrice += round_to_int(BaseAttributeCost * Att.GetValue() * LevelInfluence);
+			const float Cost = BaseAttributeCost * Att.GetValue() * LevelInfluence;
+			if(!std::isfinite(Cost) || Cost >= static_cast<float>(std::numeric_limits<int>::max() - FinishedPrice))
+				return std::numeric_limits<int>::max();
+			FinishedPrice += round_to_int(maximum(0.f, Cost));
 		}
 	}
 	return FinishedPrice;
@@ -121,6 +119,17 @@ void CItemDescription::InitData(const DBSet& GroupSet, const DBSet& TypeSet)
 
 	m_Group = Group;
 	m_Type = Type;
+
+	m_Eidolon.reset();
+	if(Group == ItemGroup::Equipment && Type == ItemType::EquipEidolon)
+	{
+		CEidolonInfoData Info;
+		if(Info.Load(m_Data))
+			m_Eidolon = std::move(Info);
+		else
+			dbg_msg("eidolon", "Invalid Data.eidolon on item %d", m_ID);
+		return;
+	}
 
 	// load data context for item
 	mystd::json::parse(m_Data, [this](nlohmann::json& pJson)
@@ -296,7 +305,10 @@ int CItemDescription::GetTotalAttributesLevel(int Enchant) const
 	for(auto& Attribute : m_aAttributes)
 	{
 		const int Value = GetEnchantAttributeValue(Attribute.GetID(), Enchant);
-		Total += (Value * Attribute.Info()->GetUpgradePrice());
+		const int64_t Cost = int64_t(Value) * maximum(0, Attribute.Info()->GetUpgradePrice());
+		if(Cost > std::numeric_limits<int>::max() - Total)
+			return std::numeric_limits<int>::max();
+		Total += static_cast<int>(Cost);
 	}
 
 	return Total;
