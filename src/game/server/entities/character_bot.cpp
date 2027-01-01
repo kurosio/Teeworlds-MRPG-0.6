@@ -3,6 +3,7 @@
 #include <game/collision.h>
 #include <game/server/core/tools/path_finder.h>
 #include "character_bot.h"
+#include <game/server/core/components/eidolon/eidolon_work.h>
 
 #include "ai_core/actor_ai.h"
 #include "ai_core/npc_ai.h"
@@ -103,17 +104,20 @@ bool CCharacterBotAI::TakeDamage(vec2 Force, int Dmg, int From, int Weapon, int 
 	if (!pFrom || !IsAllowedPVP(From))
 		return false;
 
-	// Resolve eidolon damage to its owner; never credit autonomous bots.
-	if (pFrom->IsBot())
+	// Working companions earn their own loot. Never attribute a remote kill
+	// to the owner or put a reusable bot slot in the player reward table.
+	auto* pAttackingBot = dynamic_cast<CPlayerBot*>(pFrom);
+	const bool WorkerAttack = EidolonWork::IsWorker(pAttackingBot);
+	if(WorkerAttack)
 	{
-		const auto* pFromBot = dynamic_cast<CPlayerBot*>(pFrom);
-		if (!pFromBot || pFromBot->GetBotType() != TYPE_BOT_EIDOLON)
+		if(!EidolonWork::CanHunt(pAttackingBot, m_pBotPlayer))
 			return false;
-
-		const auto* pOwner = pFromBot->GetEidolonOwner();
-		if (!pOwner || pOwner->IsBot() || !pOwner->GetCharacter())
+	}
+	else if(pAttackingBot && !EidolonWork::IsWorker(m_pBotPlayer))
+	{
+		const auto* pOwner = pAttackingBot->GetEidolonOwner();
+		if(!pOwner || !pOwner->GetCharacter() || pOwner->GS() != GS())
 			return false;
-
 		From = pOwner->GetCID();
 	}
 
@@ -123,7 +127,8 @@ bool CCharacterBotAI::TakeDamage(vec2 Force, int Dmg, int From, int Weapon, int 
 	const int AppliedDamage = maximum(0, HealthBefore - m_Health);
 	if (AppliedDamage > 0)
 	{
-		m_aDamageByPlayer[From] += AppliedDamage;
+		if(From < MAX_PLAYERS)
+			m_aDamageByPlayer[From] += AppliedDamage;
 		m_pAI->OnTakeDamage(AppliedDamage, From, Weapon);
 		m_LastDamageTick = Server()->Tick();
 
@@ -139,6 +144,8 @@ bool CCharacterBotAI::TakeDamage(vec2 Force, int Dmg, int From, int Weapon, int 
 
 	if (m_Health <= 0)
 	{
+		if(WorkerAttack)
+			EidolonWork::OnMobKilled(pAttackingBot, m_pBotPlayer);
 		m_DieForce = Force;
 		Die(From, Weapon);
 		return false;
@@ -713,7 +720,7 @@ void CCharacterBotAI::ExecuteMovement(const vec2& WayPos, int ActiveWayPoints, c
 	int WantedDir = m_PrevDirection;
 
 	const float DistToWaypoint = distance(WayPos, m_Pos);
-	if (ActiveWayPoints > 3 && DistToWaypoint > 10.0f)
+	if (DistToWaypoint > 10.0f && (ActiveWayPoints > 3 || EidolonWork::IsWorker(m_pBotPlayer)))
 	{
 		const vec2 DirToWaypoint = normalize(WayPos - m_Pos);
 		WantedDir = (DirToWaypoint.x < -0.1f) ? -1 : (DirToWaypoint.x > 0.1f ? 1 : 0);

@@ -2,6 +2,7 @@
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "player.h"
+#include <game/server/core/components/eidolon/eidolon_work.h>
 #include "broadcast_format.h"
 #include <base/color.h>
 #include <utility>
@@ -14,7 +15,7 @@
 #include "core/components/achievements/achievement_manager.h"
 #include "core/components/bots/bot_manager.h"
 #include "core/components/duties/dungeon_data.h"
-#include "core/components/eidolons/eidolon_info_data.h"
+#include "core/components/eidolon/eidolon_info_data.h"
 #include "core/components/guilds/guild_manager.h"
 #include "core/components/quests/quest_manager.h"
 #include "core/components/events/mini_events_manager.h"
@@ -211,7 +212,7 @@ CPlayerBot* CPlayer::GetEidolon() const
 
 void CPlayer::TryCreateEidolon()
 {
-	if(IsBot() || !IsAuthed() || !GetCharacter() || m_EidolonCID.has_value())
+	if(IsBot() || !IsAuthed() || !GetCharacter() || m_EidolonCID.has_value() || EidolonWork::Current(m_ClientID))
 		return;
 
 	// check valid equppied item id

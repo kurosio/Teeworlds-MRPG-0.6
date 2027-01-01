@@ -36,6 +36,8 @@ public:
 	void Tick() override;
 	void Snap(int SnappingClient) override;
 	bool TakeDamage(CPlayer* pPlayer);
+	const GatheringNode* AvailableNode() const { return !m_pHouse && m_SpawnTick == -1 && m_CurrentHealth > 0 ? m_pNode : nullptr; }
+	bool Harvest(int Damage, int& ItemID, int& Amount);
 
 private:
 	int GetPickupType() const;
