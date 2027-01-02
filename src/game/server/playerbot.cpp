@@ -142,10 +142,7 @@ CPlayer* CPlayerBot::GetEidolonOwner() const
 	if(m_BotType != TYPE_BOT_EIDOLON)
 		return nullptr;
 
-	if(!EidolonWork::IsWorker(this))
-		return GS()->GetPlayer(m_MobID);
-	auto* pGS = static_cast<CGS*>(Server()->GameServerPlayer(m_MobID));
-	return pGS ? pGS->GetPlayer(m_MobID, true) : nullptr;
+	return EidolonWork::Owner(this);
 }
 
 float CPlayerBot::GetActiveDistance() const

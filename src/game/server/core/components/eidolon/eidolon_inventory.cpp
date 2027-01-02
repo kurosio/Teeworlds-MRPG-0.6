@@ -144,35 +144,44 @@ namespace EidolonInventory
 			return DebitLoot(Tx, Bag, Op.m_Claim, Result.m_Items);
 		}
 
-		// Different pool connections may finish out of order. Queue a kill behind
-		// the last harvest and commit the debit and letter in the same transaction.
+		void RefreshInventory(Key Bag, int Killer)
+		{
+			auto* pGS = static_cast<CGS*>(Instance::GameServer());
+			if(!pGS)
+				return;
+			if(Killer)
+				pGS->ChatAccount(Killer, "Eidolon loot has been sent to your mailbox.");
+			if(auto* pOwner = pGS->GetPlayerByUserID(Bag.m_Account))
+				pOwner->m_VotesData.UpdateVotesIf(MENU_EIDOLON);
+		}
+
+		// Keep the front request queued through delivery so item events cannot start a second claim.
 		void Run(Key Bag)
 		{
-			auto Op = std::move(s_Bags.at(Bag).m_Queue.front());
-			const auto pClaimant = std::move(Op.m_pClaimant);
-			auto Snapshot = std::make_shared<Receipt>();
-			Db::Transaction(Kind, [Bag, Op, Snapshot](Db::CTransaction& Tx) {
-				return Apply(Tx, Bag, Op, *Snapshot);
-			}).Then([Bag, Snapshot, pClaimant, Granted = std::move(Op.m_Claim), Killer = Op.m_Killer](Db::CResultSet&& Result) mutable {
+			auto pOp = std::make_shared<InventoryOperation>(std::move(s_Bags.at(Bag).m_Queue.front()));
+			auto pReceipt = std::make_shared<Receipt>();
+			Db::Transaction(Kind, [Bag, pOp, pReceipt](Db::CTransaction& Tx) {
+				return Apply(Tx, Bag, *pOp, *pReceipt);
+			}).Then([Bag, pOp, pReceipt](Db::CResultSet&& Result) {
 				auto& State = s_Bags.at(Bag);
-				State.m_Queue.pop_front();
 				State.m_LastUse = Instance::Server()->Tick();
 				State.m_Failed = !Result.Ok();
+				int NotifiedKiller = 0;
 				if(Result.Ok())
-					State.m_Items = std::move(Snapshot->m_Items);
+				{
+					State.m_Items = std::move(pReceipt->m_Items);
+					if(pOp->m_pClaimant)
+						Receive(Bag, pOp->m_pClaimant->GetPlayer(true), std::move(pOp->m_Claim));
+					if(pReceipt->m_Mailed)
+						NotifiedKiller = pOp->m_Killer;
+				}
 				else
 					dbg_msg("eidolon", "Inventory transaction failed (database error %d).", Result.Error().m_Code);
+
+				State.m_Queue.pop_front();
 				if(!State.m_Queue.empty())
 					Run(Bag);
-				if(pClaimant && Result.Ok())
-					Receive(Bag, pClaimant->GetPlayer(true), std::move(Granted));
-				auto* pGS = static_cast<CGS*>(Instance::GameServer());
-				if(!pGS)
-					return;
-				if(Snapshot->m_Mailed && Result.Ok())
-					pGS->ChatAccount(Killer, "Eidolon loot has been sent to your mailbox.");
-				if(auto* pOwner = pGS->GetPlayerByUserID(Bag.m_Account))
-					pOwner->m_VotesData.UpdateVotesIf(MENU_EIDOLON);
+				RefreshInventory(Bag, NotifiedKiller);
 			});
 		}
 

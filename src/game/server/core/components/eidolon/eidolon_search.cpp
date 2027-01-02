@@ -103,14 +103,18 @@ namespace EidolonWork
 		if(Site.m_Task == EEidolonTask::Fishing)
 			return FindBank(pGS, Site.m_Source, From, RadiusSquared, Preferred, OwnerCID);
 
-		if(Hunt && Preferred && !Teleport)
+		if(Hunt && Preferred)
 		{
 			auto* pMob = dynamic_cast<CPlayerBot*>(pGS->GetPlayer(Preferred->m_MobCID));
 			if(ValidMob(pMob, Site.m_Source))
 			{
 				const vec2 Pos = pMob->GetCharacter()->GetPos();
 				if(distance_squared(From, Pos) <= RadiusSquared && !Occupied(pGS, Pos, OwnerCID))
-					return WorkPoint{Pos, {Pos, pMob->GetCID()}};
+				{
+					const auto Landing = Teleport ? FindLanding(pGS, Pos, OwnerCID) : std::optional<vec2>(Pos);
+					if(Landing)
+						return WorkPoint{*Landing, {Pos, pMob->GetCID()}};
+				}
 			}
 		}
 
@@ -147,7 +151,7 @@ namespace EidolonWork
 					continue;
 				Point.m_Destination = *Free;
 			}
-			if(PreferredNode || (Hunt && Preferred && Preferred->Matches(Point.m_Target)))
+			if(PreferredNode)
 				return Point;
 			Best = Dist;
 			Result = Point;

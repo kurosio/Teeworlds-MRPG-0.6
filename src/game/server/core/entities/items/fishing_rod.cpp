@@ -147,9 +147,9 @@ void CEntityFishingRod::TickWorker(CCharacter* pChar)
 	const vec2 Water = *m_WorkerTarget;
 	auto* pCollision = GS()->Collision();
 	auto* pNode = pCollision->GetFishNode(pCollision->GetSwitchTileNumber(Water).value_or(-1));
-	const auto* pSite = pBot ? EidolonWork::Current(pBot->GetBotMobID()) : nullptr;
+	const auto* pSite = EidolonWork::FishingSite(pBot, Water);
 	const vec2 Pos = pChar->GetPos();
-	if(!pSite || pSite->m_Task != EEidolonTask::Fishing || !EidolonWork::IsWorker(pBot) ||
+	if(!pSite ||
 		!pNode || pNode->m_ID != pSite->m_Source || pNode->m_vItems.isEmpty() ||
 		!pCollision->CheckPoint(Water, CCollision::COLFLAG_WATER) || !pChar->IsGrounded() ||
 		((Pos != m_Pos || !m_CastTicks) && !EidolonWork::CanCast(GS(), Pos, Water)))
@@ -308,7 +308,7 @@ void CEntityFishingRod::FishingTick(CPlayer* pPlayer, CProfession* pFisherman, G
 			int Value = pNode->GetItemAmount(ItemID) + rand() % 2;
 			if(m_WorkerTarget)
 			{
-				if(!EidolonWork::CatchFish(static_cast<CPlayerBot*>(pPlayer), pNode->m_ID, ItemID, Value))
+				if(!EidolonWork::CatchFish(static_cast<CPlayerBot*>(pPlayer), *m_WorkerTarget, ItemID, Value))
 				{
 					MarkForDestroy();
 					return;
